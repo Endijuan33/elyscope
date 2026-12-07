@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Elyscope terminal</title>
-<meta name="description" content="The Elyscope trading agent on Elysium, in the open: its wallet, profit, $ESCOPE burned and the latest signals.">
+<title>Elyscope</title>
+<meta name="description" content="Elyscope scans every new Montra launch on Elysium, checks it on chain, looks for a real builder on GitHub, and only then buys. In public.">
 <meta name="theme-color" content="#050a14">
 <meta name="color-scheme" content="dark">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -14,100 +14,141 @@
 <script src="/terminal.js" defer></script>
 </head>
 <body>
-<div class="waves" aria-hidden="true">
-  <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" focusable="false">
-    <defs>
-      <pattern id="chev" width="48" height="40" patternUnits="userSpaceOnUse">
-        <g fill="none" stroke="#17a4b2" stroke-linejoin="miter">
-          <path d="M0 18 L24 6 L48 18" stroke-width="3.2" stroke-opacity="0.2"/>
-          <path d="M0 24.5 L24 12.5 L48 24.5" stroke-width="1.4" stroke-opacity="0.14"/>
-          <path d="M0 30 L24 18 L48 30" stroke-width="1" stroke-opacity="0.1"/>
-        </g>
-      </pattern>
-    </defs>
-    <rect width="100%" height="100%" fill="url(#chev)"/>
-  </svg>
-</div>
-
-<div class="wrap">
-  <header class="top">
-    <div class="top-row">
+<div class="band">
+  <div class="waves" aria-hidden="true">
+    <svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" focusable="false">
+      <defs>
+        <pattern id="chev" width="168" height="84" patternUnits="userSpaceOnUse">
+          <g fill="none" stroke="#17a4b2" stroke-linejoin="miter" stroke-width="1.2">
+            <path d="M0 40 L84 4 L168 40" stroke-opacity="0.22"/>
+            <path d="M0 50 L84 14 L168 50" stroke-opacity="0.16"/>
+            <path d="M0 60 L84 24 L168 60" stroke-opacity="0.1"/>
+            <path d="M-84 82 L0 46 L84 82 L168 46 L252 82" stroke-opacity="0.12"/>
+          </g>
+        </pattern>
+      </defs>
+      <rect width="100%" height="100%" fill="url(#chev)"/>
+    </svg>
+  </div>
+  <div class="wrap">
+    <header class="top">
       <a class="brand" href="/" aria-label="Elyscope home">
         <img src="/logo.png" alt="" width="360" height="236">
         <span class="word">Elyscope</span><span class="ticker">$ESCOPE</span>
       </a>
       <nav class="nav" aria-label="Pages">
-        <a href="/" aria-current="page">Terminal</a>
+        <a href="/" aria-current="page">Home</a>
         <a href="/signals">Signals</a>
       </nav>
-    </div>
-    <div class="status-row">
-      <span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span>
-      <div class="badges" id="badges"></div>
-    </div>
-  </header>
+    </header>
 
+    <section class="hero" aria-labelledby="h-hero">
+      <div class="hero-text">
+        <h1 id="h-hero">Scans. Checks. Finds real builders. Then buys their coins.</h1>
+        <p class="hero-sub">Elyscope watches every new Montra launch on Elysium. It checks each token on chain, looks for a real builder on GitHub, and only then lets its agent buy, from a public wallet.</p>
+        <div class="hero-actions">
+          <a class="btn primary" href="#terminal">Live terminal</a>
+          <a class="btn" href="#builders">Builders List</a>
+        </div>
+        <p class="hero-status"><span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span><span class="badges" id="badges"></span></p>
+      </div>
+      <img class="hero-eye" src="/hero-eye.png" alt="" width="560" height="368">
+    </section>
+
+    <section class="counters" aria-label="Live counters">
+      <div class="counter"><span class="counter-value num" id="c-scanned">unknown</span><span class="counter-label">tokens scanned</span></div>
+      <div class="counter"><span class="counter-value num" id="c-skipped">unknown</span><span class="counter-label">tokens skipped</span></div>
+      <div class="counter"><span class="counter-value num" id="c-builders">unknown</span><span class="counter-label">builders verified</span></div>
+    </section>
+  </div>
+</div>
+
+<div class="wrap">
   <main>
-    <section class="hero" aria-labelledby="h-wallet">
-      <p class="lede">A trading agent on Elysium that buys only new launches with a real builder behind them, from a public wallet.</p>
+    <section class="section" aria-labelledby="h-how">
+      <h2 class="section-title" id="h-how">How it works</h2>
+      <ol class="steps">
+        <li class="step"><svg class="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="16" cy="16" r="3"/><path d="M10 10a8.5 8.5 0 0 0 0 12M22 10a8.5 8.5 0 0 1 0 12M6 6a14 14 0 0 0 0 20M26 6a14 14 0 0 1 0 20"/></svg><h3>Signal</h3><p>A new token launches on Montra. Elyscope sees it within minutes.</p></li>
+        <li class="step"><svg class="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M16 4l10 5.5v13L16 28 6 22.5v-13z"/><path d="M6 9.5L16 15l10-5.5M16 15v13"/></svg><h3>On-chain check</h3><p>Holders, bundled buys, liquidity and a real sell test, read from the chain.</p></li>
+        <li class="step"><svg class="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M11 9l-7 7 7 7M21 9l7 7-7 7M18 6l-4 20"/></svg><h3>GitHub check</h3><p>Is there a real repo with real work behind it? No GitHub link, no signal.</p></li>
+        <li class="step"><svg class="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="M14 9h13M14 16h13M14 23h13"/><path d="M4 9l2 2 4-4M4 16l2 2 4-4M4 23l2 2 4-4"/></svg><h3>Builders List</h3><p>Projects that pass every check land on the public Builders List.</p></li>
+        <li class="step"><svg class="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><circle cx="16" cy="16" r="12"/><path d="M16 22V10M11 15l5-5 5 5"/></svg><h3>Buy</h3><p>Only then may the agent buy, small and within hard limits.</p></li>
+      </ol>
+    </section>
+
+    <section class="section" aria-labelledby="h-act">
+      <div class="section-head"><h2 class="section-title" id="h-act">Latest decisions</h2><a class="more" href="/signals#all">All scanned launches</a></div>
+      <p class="section-sub">What Elyscope decided about the newest launches, and why.</p>
+      <div class="rows" id="activity"></div>
+    </section>
+
+    <section class="section" id="builders" aria-labelledby="h-builders">
+      <div class="section-head"><h2 class="section-title" id="h-builders">Builders List</h2><span class="muted" id="builders-note"></span></div>
+      <p class="section-sub">Launches that passed the on-chain checks and have a verified builder on GitHub.</p>
+      <div class="builders" id="builders-list"></div>
+    </section>
+
+    <section class="section" id="terminal" aria-labelledby="h-terminal">
+      <h2 class="section-title" id="h-terminal">Live terminal</h2>
       <div class="wallet-line">
-        <h1 class="label" id="h-wallet">Agent wallet</h1>
+        <span class="label">Agent wallet</span>
         <span class="wallet-addr" id="agent-addr">unknown</span>
         <button class="copy" id="copy-addr" type="button">Copy</button>
         <a id="agent-explorer" class="hidden" target="_blank" rel="noopener noreferrer">View on explorer</a>
       </div>
       <dl class="figures" id="figures"></dl>
+
+      <div id="trading" class="hidden">
+        <div class="chart-box" id="pnl-chart"></div>
+        <div id="positions-box" class="hidden">
+          <h3 class="sub-head">Open positions</h3>
+          <div class="rows" id="positions"></div>
+        </div>
+        <div id="trades-box" class="hidden">
+          <h3 class="sub-head">Recent trades</h3>
+          <div class="rows" id="trades"></div>
+          <details class="fold inline hidden" id="older-trades-box">
+            <summary>Older trades</summary>
+            <div class="rows" id="older-trades"></div>
+          </details>
+        </div>
+      </div>
+
+      <div class="folds">
+        <details class="fold hidden" id="journal-box">
+          <summary>Agent journal <span class="muted">every buy, skip and refusal</span></summary>
+          <div class="rows" id="decisions"></div>
+        </details>
+        <details class="fold hidden" id="payouts-box">
+          <summary>Buybacks and weekly payouts <span class="muted" id="burn-note"></span></summary>
+          <div id="burns-box">
+            <h3 class="sub-head">Buyback and burn</h3>
+            <div class="rows" id="burns"></div>
+          </div>
+          <div id="settlements-box">
+            <h3 class="sub-head">Weekly settlements</h3>
+            <div class="rows" id="settlements"></div>
+          </div>
+        </details>
+        <details class="fold">
+          <summary>Capital</summary>
+          <dl class="facts" id="capital"></dl>
+        </details>
+        <details class="fold">
+          <summary>Wallets and contracts</summary>
+          <dl class="facts wide" id="addresses"></dl>
+        </details>
+      </div>
     </section>
 
-    <section class="section" aria-labelledby="h-sig">
-      <div class="section-head"><h2 id="h-sig">Latest signals</h2><a class="more" href="/signals">All signals</a></div>
-      <p class="count-line" id="sig-count"></p>
-      <div class="rows" id="signals"></div>
-    </section>
-
-    <section class="section" aria-labelledby="h-trading">
-      <div class="section-head"><h2 id="h-trading">Trading</h2><span class="muted" id="trading-note"></span></div>
-      <div class="chart-box" id="pnl-chart"></div>
-      <h3 class="sub-head">Open positions</h3>
-      <div class="rows" id="positions"></div>
-      <h3 class="sub-head">Recent trades</h3>
-      <div class="rows" id="trades"></div>
-      <details class="fold inline" id="older-trades-box">
-        <summary>Older trades</summary>
-        <div class="rows" id="older-trades"></div>
-      </details>
-    </section>
-
-    <section class="section" aria-labelledby="h-more">
-      <div class="section-head"><h2 id="h-more">More details</h2></div>
-      <details class="fold">
-        <summary>Agent journal <span class="muted">every buy, skip and refusal</span></summary>
-        <div class="rows" id="decisions"></div>
-      </details>
-      <details class="fold">
-        <summary>Buybacks and weekly payouts <span class="muted" id="burn-note"></span></summary>
-        <h3 class="sub-head">Buyback and burn</h3>
-        <div class="rows" id="burns"></div>
-        <h3 class="sub-head">Weekly settlements</h3>
-        <div class="rows" id="settlements"></div>
-      </details>
-      <details class="fold">
-        <summary>Capital</summary>
-        <dl class="facts" id="capital"></dl>
-      </details>
-      <details class="fold">
-        <summary>Rules</summary>
-        <ol class="rules" id="rules"></ol>
-      </details>
-      <details class="fold">
-        <summary>Wallets and contracts</summary>
-        <dl class="facts wide" id="addresses"></dl>
-      </details>
+    <section class="section" aria-labelledby="h-rules">
+      <h2 class="section-title" id="h-rules">The rules</h2>
+      <ol class="rules" id="rules"></ol>
     </section>
   </main>
 
   <footer class="foot">
-    <p>Public testing. Not financial advice. Unknown numbers show as unknown.</p>
+    <p>Public testing. Not financial advice.</p>
     <p class="updated" id="updated">Loading</p>
     <noscript><p>This page needs JavaScript for the live numbers.</p></noscript>
   </footer>

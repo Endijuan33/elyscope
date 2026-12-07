@@ -3,6 +3,7 @@
  *
  * - GET and HEAD only; any other method answers 405. There is no write endpoint.
  * - JSON: /signals.json /state.json /trades.json /decisions.json /burns.json /settlements.json
+ *   /builders.json (the Builders List) /activity.json (latest decisions in plain words)
  * - Pages: / (terminal) and /signals, plus a fixed list of static files loaded at start
  *   (no path from the URL ever reaches the filesystem).
  * - Per-IP token bucket (about 60 requests a minute), a short in-memory cache per
@@ -21,6 +22,8 @@ import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { errMsg, logger } from '../log.js';
 import {
+  activityJson,
+  buildersJson,
   burnsJson,
   currentMode,
   decisionsJson,
@@ -87,6 +90,7 @@ const STATIC_ROUTES: Record<string, string> = {
   '/terminal.js': 'terminal.js',
   '/signals.js': 'signals.js',
   '/logo.png': 'logo.png',
+  '/hero-eye.png': 'hero-eye.png',
   '/favicon-32.png': 'favicon-32.png',
   '/favicon.ico': 'favicon-32.png',
   '/icon-192.png': 'icon-192.png',
@@ -218,8 +222,18 @@ export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
 // ---------------------------------------------------------------------------
 // JSON endpoints
 
-type ApiRoute = '/signals.json' | '/state.json' | '/trades.json' | '/decisions.json' | '/burns.json' | '/settlements.json';
+type ApiRoute =
+  | '/signals.json'
+  | '/state.json'
+  | '/trades.json'
+  | '/decisions.json'
+  | '/burns.json'
+  | '/settlements.json'
+  | '/builders.json'
+  | '/activity.json';
 const API_ROUTES: ReadonlySet<string> = new Set<ApiRoute>([
+  '/builders.json',
+  '/activity.json',
   '/signals.json',
   '/state.json',
   '/trades.json',
@@ -255,6 +269,14 @@ function apiRequest(path: ApiRoute, params: URLSearchParams): { key: string; bui
     }
     case '/state.json':
       return { key: path, build: () => stateJson() };
+    case '/builders.json': {
+      const limit = intParam(params.get('limit'), 100, 1, 100);
+      return { key: `${path}?limit=${limit}`, build: () => buildersJson(limit) };
+    }
+    case '/activity.json': {
+      const limit = intParam(params.get('limit'), 10, 1, 25);
+      return { key: `${path}?limit=${limit}`, build: () => activityJson(limit) };
+    }
     default: {
       const q = pageQuery(params, 100, 500);
       const key = `${path}?mode=${q.mode}&limit=${q.limit}&before=${q.before ?? ''}`;

@@ -1,10 +1,9 @@
 /*
- * The Elyscope terminal. First screen: status, the agent wallet with its
- * balance, profit, $ESCOPE burned and the latest signals. Below: trading
- * (chart, open positions, trades), then folded sections for the journal,
- * buybacks and settlements, capital, rules, and wallets and contracts.
- * Refreshes every 12 seconds (state and trades each time, the rest every
- * third time).
+ * The Elyscope home page: hero, live counters, how it works, the latest
+ * decisions in plain words, the Builders List, then the live terminal
+ * (wallet, key numbers, trading) and the rules. Empty things stay hidden
+ * until there is something to show. Refreshes every 12 seconds (state and
+ * trades each time, the rest every third time).
  */
 'use strict';
 
@@ -15,6 +14,7 @@
   const SVG = 'http://www.w3.org/2000/svg';
   const RECENT_TRADES = 8;
   let state = null;
+  const shown = { chart: false, positions: false, trades: false, burns: false, settlements: false };
   let tick = 0;
   let backoff = 0;
 
@@ -51,12 +51,26 @@
     box.appendChild(h('p', { class: 'empty', text }));
   }
 
+  function show(id, on) {
+    $(id).classList.toggle('hidden', !on);
+  }
+
+  /** Trading and payouts appear only once there is something in them. */
+  function updateVisibility() {
+    show('trading', shown.chart || shown.positions || shown.trades);
+    show('positions-box', shown.positions);
+    show('trades-box', shown.trades);
+    show('payouts-box', shown.burns || shown.settlements);
+    show('burns-box', shown.burns);
+    show('settlements-box', shown.settlements);
+  }
+
   // ---- state
 
   function renderWallet(st) {
     const a = st.agent || {};
     const box = E.clear($('agent-addr'));
-    box.appendChild(E.short(a.address, null, 8, 6));
+    box.appendChild(E.short(a.address, null, 6, 4));
     const ex = $('agent-explorer');
     if (a.explorerUrl) {
       ex.setAttribute('href', a.explorerUrl);
@@ -81,25 +95,24 @@
       const wv = a.walletValue || {};
       box.appendChild(figure('Wallet value', E.hype(wv.hype), 'With open positions, ' + (E.isUnknown(wv.usd) ? 'USD value unknown' : E.usd(wv.usd))));
     }
+    // Profit and burns show once they exist, so a fresh agent does not read as dead.
     const pr = st.profit || {};
-    const pnl = E.signedHype(pr.realizedHype);
-    box.appendChild(figure('Profit', pnl.text, pr.closed ? E.plural(pr.closed, 'closed trade') + ', ' + pr.wins + ' in profit' : 'No closed trades yet', pnl.cls));
+    if (pr.closed) {
+      const pnl = E.signedHype(pr.realizedHype);
+      box.appendChild(figure('Profit', pnl.text, E.plural(pr.closed, 'closed trade') + ', ' + pr.wins + ' in profit', pnl.cls));
+    }
     const b = st.burned || {};
-    const tokenKnown = st.addresses && st.addresses.token !== E.UNKNOWN;
-    box.appendChild(figure('$ESCOPE burned', E.fmtDec(b.tokens, 2), b.count ? E.plural(b.count, 'burn') : tokenKnown ? 'No burns yet' : 'Token not launched yet'));
+    if (b.count) box.appendChild(figure('$ESCOPE burned', E.fmtDec(b.tokens, 2), E.plural(b.count, 'burn')));
   }
 
   function renderChart(st) {
     const box = E.clear($('pnl-chart'));
     const pr = st.profit || {};
     const series = pr.series || [];
-    $('trading-note').textContent = series.length ? 'Profit from closed trades, in HYPE' : '';
-    if (!series.length) {
-      box.classList.add('is-empty');
-      box.appendChild(h('p', { class: 'empty', text: 'The profit chart starts after the first closed trade.' }));
-      return;
-    }
-    box.classList.remove('is-empty');
+    shown.chart = series.length > 0;
+    updateVisibility();
+    if (!series.length) return;
+    box.appendChild(h('div', { class: 'chart-label', text: 'Profit from closed trades, in HYPE' }));
     // Drawn at the box's own pixel width, so the labels stay readable on a phone.
     const W = Math.max(280, Math.round(box.clientWidth) || 600);
     const H = W < 480 ? 170 : 200;
@@ -177,7 +190,8 @@
   function renderPositions(st) {
     const box = E.clear($('positions'));
     const open = (st.positions && st.positions.open) || [];
-    if (!open.length) return empty(box, 'No open positions.');
+    shown.positions = open.length > 0;
+    updateVisibility();
     for (const p of open) {
       box.appendChild(
         row(
@@ -200,10 +214,10 @@
     const p = st.price || {};
     box.appendChild(E.fact('Starting capital', E.isUnknown(c.startingUsd) ? E.UNKNOWN : E.usd(c.startingUsd)));
     box.appendChild(E.fact('Capital in', E.hype(c.inHype)));
-    box.appendChild(E.fact('Fees in', E.hype(c.feesInHype) + (c.feeDeposits ? ' (' + E.plural(c.feeDeposits, 'deposit') + ')' : '')));
-    box.appendChild(E.fact('Paid out', E.hype(c.takenOutHype)));
-    box.appendChild(E.fact('High-water mark', hw.hype ? E.hype(hw.hype) + ' (week ' + hw.week + ')' : 'none yet'));
-    box.appendChild(E.fact('Open positions', String(pos.count) + (lim ? ' of ' + lim.maxOpenPositions : '')));
+    if (c.feeDeposits) box.appendChild(E.fact('Fees in', E.hype(c.feesInHype) + ' (' + E.plural(c.feeDeposits, 'deposit') + ')'));
+    if (E.sign(c.takenOutHype) !== 0) box.appendChild(E.fact('Paid out', E.hype(c.takenOutHype)));
+    if (hw.hype) box.appendChild(E.fact('High-water mark', E.hype(hw.hype) + ' (week ' + hw.week + ')'));
+    if (pos.count) box.appendChild(E.fact('Open positions', String(pos.count) + (lim ? ' of ' + lim.maxOpenPositions : '')));
     box.appendChild(E.fact('HYPE price', E.usd(p.hypeUsd)));
   }
 
@@ -317,14 +331,15 @@
     const older = E.clear($('older-trades'));
     const list = (data && data.trades) || [];
     $('older-trades-box').classList.toggle('hidden', list.length <= RECENT_TRADES);
-    if (!list.length) return empty(box, 'No trades yet.');
+    shown.trades = list.length > 0;
+    updateVisibility();
     list.forEach((t, i) => (i < RECENT_TRADES ? box : older).appendChild(tradeRow(t)));
   }
 
   function renderDecisions(data) {
     const box = E.clear($('decisions'));
     const list = (data && data.decisions) || [];
-    if (!list.length) return empty(box, 'Nothing in the journal yet.');
+    show('journal-box', list.length > 0);
     for (const d of list) {
       const tone = d.action === 'buy' ? 'tone-accent' : d.action === 'sell' ? 'tone-eye' : d.action === 'refused' ? 'tone-bad' : 'muted';
       const title = [h('span', { class: tone, text: E.actionLabel(d.action) }), ' ', d.token ? E.tokenLabel(d.name, d.symbol, d.token) : 'agent'];
@@ -332,25 +347,67 @@
     }
   }
 
-  function renderSignals(data) {
-    const box = E.clear($('signals'));
-    const list = (data && data.signals) || [];
-    const line = E.clear($('sig-count'));
-    if (data && data.counts) line.append(E.countLine(data.counts, false), ' ', h('a', { href: '/signals#all', text: 'See all scanned launches' }));
-    if (!list.length) return empty(box, 'No signals yet. A launch becomes a signal when it passes the on-chain checks and has a GitHub repo with no red flag.');
-    for (const sg of list) {
-      const b = sg.builder || {};
-      const score = typeof sg.onchain.score === 'number' ? 'On-chain ' + sg.onchain.score : 'On-chain score unknown';
+  /** "$SOUL", or the name, or a short address. */
+  function ticker(x) {
+    if (x.symbol) return '$' + x.symbol;
+    if (x.name) return x.name;
+    return E.shortHex(x.token, 6, 4);
+  }
+
+  const VERB = { buy: 'bought', sell: 'sold', skip: 'skipped', refused: 'refused' };
+  const VERB_TONE = { buy: 'tone-good', sell: 'tone-eye', skip: 'muted', refused: 'tone-bad' };
+
+  function renderActivity(data) {
+    const box = E.clear($('activity'));
+    const list = (data && data.activity) || [];
+    if (!list.length) return empty(box, 'No decisions yet. Elyscope is watching for the next launch.');
+    for (const a of list) {
+      const link = a.dexscreenerUrl || a.montraUrl;
+      const name = link ? E.ext(link, ticker(a)) : h('span', { text: ticker(a) });
+      if (name) name.setAttribute('title', a.name || a.token);
+      let why = a.why;
+      if (a.kind === 'buy') why = a.sizeHype ? E.hype(a.sizeHype) : '';
       box.appendChild(
-        row(
-          E.tokenLabel(sg.name, sg.symbol, sg.token),
-          dots(builderSpan(b), score, E.time(sg.scannedAt)),
-          null,
-          null,
-          [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(b.githubUrl, 'GitHub')],
+        h(
+          'div',
+          { class: 'act' },
+          h('div', { class: 'act-text' }, h('span', { class: 'act-name' }, name), ' ', h('span', { class: VERB_TONE[a.kind] || 'muted', text: VERB[a.kind] || a.kind }), why ? ', ' + why : ''),
+          E.time(a.at),
         ),
       );
     }
+  }
+
+  function renderBuilders(data) {
+    const box = E.clear($('builders-list'));
+    const list = (data && data.builders) || [];
+    $('builders-note').textContent = list.length ? E.plural(list.length, 'project') : '';
+    if (!list.length) {
+      box.appendChild(h('p', { class: 'empty-line', text: 'No builder has passed all checks yet. Elyscope keeps watching.' }));
+      return;
+    }
+    for (const b of list) {
+      const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
+      const checked = E.isUnknown(b.checkedAt) ? E.UNKNOWN : E.day(b.checkedAt);
+      box.appendChild(
+        h(
+          'article',
+          { class: 'card builder' },
+          h('div', { class: 'card-top' }, h('h3', { class: 'card-title', text: E.tokenLabel(b.name, b.symbol, b.token) }), h('span', { class: 'status-active', text: b.status })),
+          h('div', { class: 'card-addr' }, E.short(b.token, b.montraUrl, 6, 4), E.copyButton(b.token)),
+          h('dl', { class: 'facts grid' }, E.fact('On-chain score', String(b.onchainScore)), E.fact('Builder score', String(b.builderScore)), E.fact('Checked', checked, 'plain')),
+          E.isUnknown(b.evidence) ? null : h('p', { class: 'card-note', text: E.plain(b.evidence) }),
+          h('div', { class: 'row-links' }, repo ? E.ext(b.githubUrl, 'GitHub ' + repo) : null, E.ext(b.xUrl, 'X'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')),
+        ),
+      );
+    }
+  }
+
+  function renderCounters(data) {
+    const c = (data && data.counters) || {};
+    $('c-scanned').textContent = E.int(c.scanned);
+    $('c-skipped').textContent = E.int(c.skipped);
+    $('c-builders').textContent = E.int(c.buildersVerified);
   }
 
   const BURN_STATUS = { done: 'done', simulated: 'test run', failed: 'failed', pending: 'pending' };
@@ -358,8 +415,9 @@
   function renderBurns(data) {
     const box = E.clear($('burns'));
     const list = (data && data.burns) || [];
-    $('burn-note').textContent = data ? E.fmtDec(data.totalBurned, 2) + ' $ESCOPE burned' : '';
-    if (!list.length) return empty(box, 'No buybacks yet.');
+    $('burn-note').textContent = list.length ? E.fmtDec(data.totalBurned, 2) + ' $ESCOPE burned' : '';
+    shown.burns = list.length > 0;
+    updateVisibility();
     for (const b of list) {
       box.appendChild(
         row(
@@ -378,7 +436,8 @@
   function renderSettlements(data) {
     const box = E.clear($('settlements'));
     const list = (data && data.settlements) || [];
-    if (!list.length) return empty(box, 'No weekly settlements yet.');
+    shown.settlements = list.length > 0;
+    updateVisibility();
     for (const x of list) {
       const profit = E.signedHype(x.profitHype);
       // A rolled or skipped week pays nothing: no split to show.
@@ -408,7 +467,13 @@
       });
     const jobs = [load('/state.json', renderState), load('/trades.json?limit=40', renderTrades)];
     if (full) {
-      jobs.push(load('/signals.json?status=signal&limit=5', renderSignals), load('/decisions.json?limit=25', renderDecisions), load('/burns.json?limit=20', renderBurns), load('/settlements.json?limit=12', renderSettlements));
+      jobs.push(
+        load('/activity.json?limit=10', renderActivity),
+        load('/builders.json', (d) => {
+          renderCounters(d);
+          renderBuilders(d);
+        }),
+        load('/decisions.json?limit=25', renderDecisions), load('/burns.json?limit=20', renderBurns), load('/settlements.json?limit=12', renderSettlements));
     }
     const results = await Promise.allSettled(jobs);
     const failed = results.filter((r) => r.status === 'rejected').length;

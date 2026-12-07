@@ -49,7 +49,7 @@ vi.mock('../../src/chain.js', async (importOriginal) => {
 
 import { db, now, useTestDb } from '../../src/db.js';
 import { setHypeUsdForTest } from '../../src/price.js';
-import { isSiteSignal } from '../../src/web/data.js';
+import { isSiteSignal, isVerifiedBuilder, plainReason } from '../../src/web/data.js';
 import { createWebServer, type WebOptions } from '../../src/web/server.js';
 import { insertAll, POOL, T } from '../posting/fixtures.js';
 
@@ -266,6 +266,99 @@ describe('JSON endpoints', () => {
     expect(isSiteSignal({ onchain_status: 'skip', builder_verdict: 'ok', github_url: gh })).toBe(false);
   });
 
+  it('/builders.json: the Builders List, every pass with builder verdict ok and a GitHub link, plus the live counters', async () => {
+    const own = await start({ cacheTtlMs: 0 });
+    const facts = db().prepare('select builder_facts from signals where token = ?').get(T.good) as { builder_facts: string | null };
+    db().prepare('update signals set builder_facts = ? where token = ?').run(JSON.stringify({ context: { handle: 'zelysium_labs' } }), T.good);
+    try {
+      const j = JSON.parse((await call(own.port, '/builders.json')).body);
+      // nasty is 'ok' but its link is javascript:, redFlag/unknown/noGithub are not 'ok'.
+      expect(j.builders.map((b: { token: string }) => b.token)).toEqual([T.good]);
+      expect(j.builders[0]).toMatchObject({
+        name: 'Zelysium',
+        symbol: 'ZELYSIUM',
+        githubUrl: 'https://github.com/zelysium-labs/zelysium-protocol',
+        xUrl: 'https://x.com/zelysium_labs',
+        onchainScore: 84,
+        builderScore: 72,
+        evidence: '4 contributors, commits over 3 months',
+        status: 'active',
+        montraUrl: `https://montramarkets.xyz/token/${T.good}`,
+        dexscreenerUrl: `https://dexscreener.com/elysium/${POOL.good}`,
+      });
+      expect(typeof j.builders[0].checkedAt).toBe('number');
+      // skipped = refused + skipped on chain + passes without GitHub + red flags
+      expect(j.counters).toEqual({ scanned: 7, skipped: 5, buildersVerified: 1 });
+      // A stored handle that is not a plain X handle never becomes a link.
+      db().prepare('update signals set builder_facts = ? where token = ?').run(JSON.stringify({ context: { handle: 'evil.example/x' } }), T.good);
+      expect(JSON.parse((await call(own.port, '/builders.json')).body).builders[0].xUrl).toBeNull();
+      expectNoSecrets(await call(own.port, '/builders.json'), '/builders.json');
+    } finally {
+      db().prepare('update signals set builder_facts = ? where token = ?').run(facts.builder_facts, T.good);
+      await own.close();
+    }
+  });
+
+  it('isVerifiedBuilder: only an on-chain pass with verdict ok and a safe GitHub link', () => {
+    const gh = 'https://github.com/a/b';
+    expect(isVerifiedBuilder({ onchain_status: 'pass', builder_verdict: 'ok', github_url: gh })).toBe(true);
+    for (const v of ['weak', 'unknown', 'none', 'red_flag', null]) {
+      expect(isVerifiedBuilder({ onchain_status: 'pass', builder_verdict: v, github_url: gh }), String(v)).toBe(false);
+    }
+    expect(isVerifiedBuilder({ onchain_status: 'pass', builder_verdict: 'ok', github_url: 'javascript:alert(1)' })).toBe(false);
+    expect(isVerifiedBuilder({ onchain_status: 'refused', builder_verdict: 'ok', github_url: gh })).toBe(false);
+  });
+
+  it('/activity.json: the latest decisions in plain words, newest first, one row per token', async () => {
+    const own = await start({ cacheTtlMs: 0 });
+    try {
+      const j = JSON.parse((await call(own.port, '/activity.json')).body);
+      const by = (t: string) => j.activity.find((x: { token: string }) => x.token === t);
+      expect(new Set(j.activity.map((x: { token: string }) => x.token))).toEqual(new Set([T.refused, T.noGithub, T.redFlag, T.lowScore, T.nasty]));
+      expect(by(T.refused)).toMatchObject({ kind: 'refused', why: 'bundled buys 41%', symbol: 'BNDL' });
+      expect(by(T.noGithub)).toMatchObject({ kind: 'skip', why: 'no GitHub' });
+      expect(by(T.redFlag)).toMatchObject({ kind: 'skip', why: 'builder red flag', dexscreenerUrl: `https://dexscreener.com/elysium/${POOL.redFlag}` });
+      for (const a of j.activity) expect(a.why).not.toMatch(/_|buyWithoutGithub|dry/);
+      for (let i = 1; i < j.activity.length; i++) expect(j.activity[i - 1].at).toBeGreaterThanOrEqual(j.activity[i].at);
+
+      // The agent's own newer decision replaces the scanner's row for that token.
+      const id = Number(
+        db()
+          .prepare(
+            `insert into decisions (at, token, action, stage, reason, onchain_score, builder_score, builder_verdict, github_url, size_wei, size_usd, data_json, dry_run)
+             values (?, ?, 'buy', 'send', 'bought at full size', 84, 72, 'ok', null, '160000000000000000', 10, null, 1)`,
+          )
+          .run(now() + 5, T.good).lastInsertRowid,
+      );
+      db()
+        .prepare(
+          `insert into decisions (at, token, action, stage, reason, onchain_score, builder_score, builder_verdict, github_url, size_wei, size_usd, data_json, dry_run)
+           values (?, ?, 'skip', 'gate', 'builder none: no buy while buyWithoutGithub is off', 76, null, 'none', null, null, null, null, 1)`,
+        )
+        .run(now() + 4, T.noGithub);
+      const k = JSON.parse((await call(own.port, '/activity.json?limit=3')).body);
+      expect(k.activity).toHaveLength(3);
+      expect(k.activity[0]).toMatchObject({ token: T.good, kind: 'buy', why: '', sizeHype: '0.16' });
+      expect(k.activity[1]).toMatchObject({ token: T.noGithub, kind: 'skip', why: 'no GitHub' });
+      expect(k.activity.filter((x: { token: string }) => x.token === T.noGithub)).toHaveLength(1);
+      db().prepare('delete from decisions where id >= ?').run(id);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('plainReason: stored reasons in a few plain words', () => {
+    expect(plainReason('builder none: no buy while buyWithoutGithub is off')).toBe('no GitHub');
+    expect(plainReason('builder red_flag: never buy')).toBe('builder red flag');
+    expect(plainReason('0 holders (< 20)')).toBe('no holders yet');
+    expect(plainReason('1 holder (< 20)')).toBe('only 1 holder');
+    expect(plainReason('13 holders (< 20)')).toBe('only 13 holders');
+    expect(plainReason('not in the Montra API yet')).toBe('not listed on Montra yet');
+    expect(plainReason('refused: bundles 41% (3 wallets)')).toBe('bundled buys 41%');
+    expect(plainReason('take profit 2x (50%)')).toBe('take profit 2x (50%)');
+    expect(plainReason(null)).toBe('unknown');
+  });
+
   it('/signals.json: the DexScreener link of the Montra pool, only where the scan stored a pool id', async () => {
     const j = JSON.parse((await call(srv.port, '/signals.json?status=all')).body);
     const by = (t: string) => j.signals.find((x: { token: string }) => x.token === t);
@@ -381,6 +474,7 @@ describe('pages and static files', () => {
       '/terminal.js': 'text/javascript; charset=utf-8',
       '/signals.js': 'text/javascript; charset=utf-8',
       '/logo.png': 'image/png',
+      '/hero-eye.png': 'image/png',
       '/favicon-32.png': 'image/png',
       '/favicon.ico': 'image/png',
       '/icon-192.png': 'image/png',

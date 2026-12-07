@@ -124,7 +124,7 @@
   function shortHex(x, head, tail) {
     const a = head || 6;
     const b = tail || 4;
-    return typeof x === 'string' && x.length > a + b + 2 ? x.slice(0, a) + '...' + x.slice(-b) : String(x || UNKNOWN);
+    return typeof x === 'string' && x.length > a + b + 2 ? x.slice(0, a) + '\u2026' + x.slice(-b) : String(x || UNKNOWN);
   }
 
   function ago(sec) {

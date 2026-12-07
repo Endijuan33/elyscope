@@ -300,6 +300,185 @@ export function signalsVersion(): string {
 }
 
 // ---------------------------------------------------------------------------
+// /builders.json: the Builders List, a read-only view derived from stored scans
+
+/** True when a stored scan is on the Builders List: an on-chain pass with builder verdict 'ok' and a GitHub link. */
+export function isVerifiedBuilder(row: SignalFacts): boolean {
+  return row.onchain_status === 'pass' && asVerdict(row.builder_verdict) === 'ok' && safeGithubUrl(row.github_url) !== null;
+}
+
+/** The project's X profile, when the builder check stored a handle for it (builder_facts.context.handle). */
+function xProfileUrl(facts: unknown): string | null {
+  let v: unknown = null;
+  try {
+    v = typeof facts === 'string' ? JSON.parse(facts) : null;
+  } catch {
+    v = null;
+  }
+  const ctx = v && typeof v === 'object' ? (v as { context?: unknown }).context : null;
+  const handle = ctx && typeof ctx === 'object' ? (ctx as { handle?: unknown }).handle : null;
+  return typeof handle === 'string' && /^[A-Za-z0-9_]{1,15}$/.test(handle) ? `https://x.com/${handle}` : null;
+}
+
+export interface Counters {
+  /** Every launch the scanner stored. */
+  scanned: number;
+  /** Launches that failed a check: refused or skipped on chain, no GitHub link, or a builder red flag. */
+  skipped: number;
+  /** Entries on the Builders List. */
+  buildersVerified: number;
+}
+
+export function buildersJson(limit = 100) {
+  const rows = (
+    db()
+      .prepare(
+        `select * from signals where onchain_status = 'pass' and builder_verdict = 'ok' and coalesce(github_url, '') <> ''
+         order by coalesce(builder_checked_at, scanned_at) desc, token asc`,
+      )
+      .all() as SignalRow[]
+  ).filter(isVerifiedBuilder);
+  const c = signalCounts();
+  const counters: Counters = {
+    scanned: c.scanned,
+    skipped: c.refused + c.skipped + c.noGithub + c.redFlag,
+    buildersVerified: rows.length,
+  };
+  const pools = dexscreenerLinks(rows.slice(0, limit).map((r) => r.token));
+  const builders = rows.slice(0, limit).map((row) => {
+    const v = signalView(row);
+    return {
+      token: v.token,
+      name: v.name,
+      symbol: v.symbol,
+      githubUrl: v.builder.githubUrl,
+      xUrl: xProfileUrl(row.builder_facts),
+      onchainScore: v.onchain.score ?? UNKNOWN,
+      builderScore: v.builder.score ?? UNKNOWN,
+      checkedAt: v.builder.checkedAt ?? UNKNOWN,
+      evidence: publicText(v.builder.reasons[0], 160) ?? UNKNOWN,
+      status: 'active' as const,
+      montraUrl: montraTokenUrl(v.token),
+      dexscreenerUrl: pools.get(v.token) ?? null,
+    };
+  });
+  return { generatedAt: now(), count: builders.length, counters, builders };
+}
+
+// ---------------------------------------------------------------------------
+// /activity.json: the latest decisions in plain words (agent journal plus scanner results)
+
+export type ActivityKind = 'buy' | 'sell' | 'skip' | 'refused';
+
+export interface ActivityRow {
+  at: number;
+  token: string;
+  name: string | null;
+  symbol: string | null;
+  kind: ActivityKind;
+  /** Why, in a few plain words ("no GitHub", "only 3 holders"). Empty for a buy. */
+  why: string;
+  sizeHype: string | null;
+  montraUrl: string;
+  dexscreenerUrl: string | null;
+}
+
+/** A stored reason in plain words for a visitor: no switch names, no internal codes. */
+export function plainReason(reason: unknown): string {
+  const r = publicText(reason, 200) ?? '';
+  if (!r) return UNKNOWN;
+  if (/red[_ ]flag/i.test(r)) return 'builder red flag';
+  if (/builder (verdict )?none|no github/i.test(r)) return 'no GitHub';
+  const holders = /^(\d+) holders? \(< ?\d+\)/i.exec(r);
+  if (holders) return holders[1] === '0' ? 'no holders yet' : `only ${holders[1]} holder${holders[1] === '1' ? '' : 's'}`;
+  if (/not in the montra api yet/i.test(r)) return 'not listed on Montra yet';
+  const bundles = /^bundles? (\d+(?:\.\d+)?)%/i.exec(r.replace(/^(refused|skip(ped)?):\s*/i, ''));
+  if (bundles) return `bundled buys ${bundles[1]}%`;
+  return r
+    .replace(/^(refused|skip(ped)?):\s*/i, '')
+    .replace(/\bbuyWithoutGithub\b/g, 'buying without GitHub')
+    .replace(/\bdry[_ ]run\b/gi, 'test mode')
+    .replace(/_/g, ' ');
+}
+
+export function activityJson(limit = 10) {
+  const d = db();
+  const m = modeClause(currentMode(), 'd.dry_run');
+  const decisions = d
+    .prepare(
+      `select d.at, d.token, d.action, d.reason, d.builder_verdict, d.size_wei, s.name, s.symbol
+       from decisions d left join signals s on s.token = lower(d.token)
+       where ${m.sql} and d.token is not null and d.action in ('buy', 'sell', 'skip', 'refused')
+       order by d.id desc limit ?`,
+    )
+    .all(...m.params, limit * 5) as Array<{
+    at: number;
+    token: string;
+    action: string;
+    reason: string;
+    builder_verdict: string | null;
+    size_wei: string | null;
+    name: string | null;
+    symbol: string | null;
+  }>;
+  const scans = d.prepare('select * from signals order by scanned_at desc, token asc limit ?').all(limit * 5) as SignalRow[];
+
+  const out: ActivityRow[] = [];
+  for (const r of decisions) {
+    if (!isAddress(r.token)) continue;
+    const kind = r.action as ActivityKind;
+    const verdict = asVerdict(r.builder_verdict);
+    let why = kind === 'buy' ? '' : plainReason(r.reason);
+    if ((kind === 'skip' || kind === 'refused') && verdict === 'none') why = 'no GitHub';
+    if ((kind === 'skip' || kind === 'refused') && verdict === 'red_flag') why = 'builder red flag';
+    out.push({
+      at: r.at,
+      token: r.token.toLowerCase(),
+      name: safeName(r.name, 60),
+      symbol: safeName(r.symbol?.replace(/^\$+/, ''), 20),
+      kind,
+      why,
+      sizeHype: kind === 'buy' ? decOrNull(r.size_wei) : null,
+      montraUrl: montraTokenUrl(r.token.toLowerCase()),
+      dexscreenerUrl: null,
+    });
+  }
+  for (const row of scans) {
+    const v = signalView(row);
+    let kind: ActivityKind;
+    let why: string;
+    if (v.onchain.status === 'refused' || v.onchain.status === 'skip') {
+      kind = v.onchain.status === 'refused' ? 'refused' : 'skip';
+      why = plainReason(v.onchain.reasons[0]);
+    } else if (v.onchain.status === 'pass' && v.builder.verdict === 'red_flag') {
+      kind = 'skip';
+      why = 'builder red flag';
+    } else if (v.onchain.status === 'pass' && v.builder.checked && !v.builder.githubUrl) {
+      kind = 'skip';
+      why = 'no GitHub';
+    } else continue;
+    out.push({
+      at: Math.max(v.scannedAt, v.builder.checkedAt ?? 0),
+      token: v.token,
+      name: v.name,
+      symbol: v.symbol,
+      kind,
+      why,
+      sizeHype: null,
+      montraUrl: montraTokenUrl(v.token),
+      dexscreenerUrl: dexscreenerPoolUrl(v.poolId),
+    });
+  }
+  // Newest first, one row per token: the agent's own decision wins over the scanner's when both are newest.
+  out.sort((a, b) => b.at - a.at);
+  const seen = new Set<string>();
+  const rows = out.filter((r) => (seen.has(r.token) ? false : (seen.add(r.token), true))).slice(0, limit);
+  const pools = dexscreenerLinks(rows.map((r) => r.token));
+  for (const r of rows) r.dexscreenerUrl = r.dexscreenerUrl ?? pools.get(r.token) ?? null;
+  return { generatedAt: now(), count: rows.length, activity: rows };
+}
+
+// ---------------------------------------------------------------------------
 // /trades.json
 
 export interface PageQuery {
