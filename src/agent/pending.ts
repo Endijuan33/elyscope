@@ -39,6 +39,8 @@ export const DROPPED_AFTER_SEC = 900;
 export interface PendingSale {
   tradeId: number;
   close: boolean;
+  /** Close after this sale and keep the rest as a moonbag. */
+  moonbag?: boolean;
   exitReason: string;
   label: string;
   kind: string | null;
@@ -197,6 +199,7 @@ async function confirmedSell(t: TradeRow, out: bigint | null, gas: bigint, ctx: 
     note: `confirmed after a receipt timeout${out === null ? '; HYPE received unknown' : ''}`,
     tradeId: t.id,
     close: sale?.close ?? false,
+    moonbag: sale?.moonbag ?? false,
     exitReason: sale?.exitReason ?? 'exit',
     tpHit: sale?.tpHit ?? [],
     peakValueWei: sale?.peakValueWei ? big(sale.peakValueWei) : null,

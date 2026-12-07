@@ -5,6 +5,7 @@
  *   paper balance = capital + simulated sell amount_out - simulated buy amount_in - settlements
  * and realized PnL = proceeds - cost of closed positions.
  */
+import { fmtAmount } from '../units.js';
 import { db, now, toJson } from '../db.js';
 import { logger } from '../log.js';
 import type { UsdPrice } from '../price.js';
@@ -275,6 +276,8 @@ export interface SellRecord {
   tradeId?: number;
   /** Sell everything left and close the position. */
   close: boolean;
+  /** Close the position after this sale and keep the tokens left in the wallet as a moonbag. */
+  moonbag?: boolean;
   exitReason: string;
   tpHit: number[];
   /** Peak value of tokens_left before this sale (rescaled to what is left after it). */
@@ -317,16 +320,18 @@ export function recordSell(s: SellRecord): SellResult {
     }
     const before = big(p.tokens_left);
     let left = before - s.tokensSold;
-    if (left < 0n || s.close) left = 0n;
+    if (left < 0n || (s.close && !s.moonbag)) left = 0n;
     const needsReview = s.amountOut === null;
     const proceeds = big(p.proceeds_wei) + (s.amountOut ?? 0n) - (s.gasWei ?? 0n);
     const tpDone = [...new Set([...parseTpDone(p.tp_done), ...s.tpHit])].sort((a, b) => a - b);
     const peak = left > 0n && s.peakValueWei !== null && before > 0n ? (s.peakValueWei * left) / before : null;
-    const closed = left === 0n && !needsReview;
+    const closed = (left === 0n || s.moonbag === true) && !needsReview;
     const exitReason = needsReview
       ? `proceeds unknown after ${s.txHash ?? 'the sale'}: review by hand before trusting PnL`
       : closed
-        ? s.exitReason
+        ? left > 0n
+          ? `${s.exitReason}, moonbag kept: ${fmtAmount(left)} tokens`
+          : s.exitReason
         : p.exit_reason;
     db()
       .prepare(

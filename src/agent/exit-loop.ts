@@ -218,6 +218,7 @@ async function manageOne(row: PositionRow, ctx: TickContext): Promise<ExitOutcom
         sellTokens: left,
         full: true,
         tpHit: [],
+        keepMoonbag: false,
       }
     : decided;
 
@@ -346,6 +347,7 @@ async function executeSell(
     savePendingSale(p.id, {
       tradeId,
       close: amount >= left,
+      moonbag: d.keepMoonbag,
       exitReason: d.label ?? d.kind ?? 'exit',
       label,
       kind: d.kind,
@@ -410,6 +412,7 @@ async function executeSell(
     status: out.dryRun ? 'simulated' : 'confirmed',
     note: [out.note, gasNote].filter(Boolean).join('; ') || null,
     close: amount >= left,
+    moonbag: d.keepMoonbag,
     exitReason: d.label ?? d.kind ?? 'exit',
     tpHit: d.tpHit,
     peakValueWei: d.peakValueWei,

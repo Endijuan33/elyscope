@@ -34,12 +34,28 @@ export const riskSchema = z.object({
   exits: z.object({
     /** null = no stop loss (owner decision 2026-12-07); a number is the loss in % that sells. */
     stopLossPct: z.number().max(0).nullable(),
-    trailingStopPct: z.number().positive(),
+    /** null = off. */
+    trailingStopPct: z.number().positive().nullable(),
+    /**
+     * Each rung sells either sellPct % of the tokens bought, or (sellCostMultiple)
+     * enough tokens to take out cost x sellCostMultiple (e.g. 1.1 = initial + 10%),
+     * and keeps the rest as a moonbag.
+     */
     takeProfit: z.array(
-      z.object({ atMultiple: z.number().gt(1), sellPct: z.number().gt(0).max(100) }),
+      z
+        .object({
+          atMultiple: z.number().gt(1),
+          sellPct: z.number().gt(0).max(100).optional(),
+          sellCostMultiple: z.number().gt(0).optional(),
+        })
+        .refine((r) => (r.sellPct === undefined) !== (r.sellCostMultiple === undefined), 'set exactly one of sellPct or sellCostMultiple'),
     ),
-    liquidityBreakPct: z.number().positive(),
-    timeStopHours: z.number().positive(),
+    /** null = off. */
+    liquidityBreakPct: z.number().positive().nullable(),
+    /** null = off. */
+    timeStopHours: z.number().positive().nullable(),
+    /** Share of the position that is never sold (moonbag), in % of the tokens left. 0 = may sell everything. */
+    moonbagPct: z.number().min(0).max(100).default(0),
   }),
   posting: z.object({
     maxPostsPerHour: z.number().int().positive(),

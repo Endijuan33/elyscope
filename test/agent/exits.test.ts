@@ -8,6 +8,7 @@ const RULES: ExitRules = {
   takeProfit: [{ atMultiple: 2, sellPct: 50 }],
   liquidityBreakPct: 30,
   timeStopHours: 48,
+  moonbagPct: 0,
 };
 
 const E18 = 10n ** 18n;
@@ -168,5 +169,56 @@ describe('no quote', () => {
 
   it('holds when nothing is left', () => {
     expect(decideExit(input({ tokensLeft: 0n }), RULES).action).toBe('hold');
+  });
+});
+
+describe('owner rules 2026-12-07: never cut losses, at 3x take out the initial + 10%, keep a moonbag', () => {
+  const OWNER: ExitRules = {
+    stopLossPct: null,
+    trailingStopPct: null,
+    takeProfit: [{ atMultiple: 3, sellCostMultiple: 1.1 }],
+    liquidityBreakPct: null,
+    timeStopHours: null,
+    moonbagPct: 10,
+  };
+
+  it('never sells at a loss: deep drop, a liquidity break, a refused pool or a week open', () => {
+    expect(decideExit(input({ quote: at(0.1) }), OWNER).action).toBe('hold');
+    expect(decideExit(input({ quote: at(0.5), lastGoodQuote: at(1) }), OWNER).action).toBe('hold');
+    expect(decideExit(input({ quote: null, noQuote: { kind: 'refused', reason: 'too big' } }), OWNER).action).toBe('hold');
+    expect(decideExit(input({ now: T0 + 7 * 86_400, quote: at(0.8) }), OWNER).action).toBe('hold');
+    expect(decideExit(input({ now: T0 + 7 * 86_400, quote: null }), OWNER).action).toBe('hold');
+  });
+
+  it('holds under 3x, even after a big run and a fall back (no trailing stop)', () => {
+    expect(decideExit(input({ quote: at(2.9) }), OWNER).action).toBe('hold');
+    expect(decideExit(input({ quote: at(1.5), peakValueWei: at(2.9).hypeOut }), OWNER).action).toBe('hold');
+  });
+
+  it('at 3x sells just enough to take out 1.1x the cost, then closes and keeps the rest as a moonbag', () => {
+    const d = decideExit(input({ quote: at(3) }), OWNER);
+    expect(d).toMatchObject({ action: 'sell', kind: 'take_profit', full: false, keepMoonbag: true, tpHit: [3] });
+    // 1.1 HYPE at 3e-6 HYPE per token = 366,666.67 tokens (rounded up).
+    const want = (11n * BOUGHT) / 30n;
+    expect(d.sellTokens >= want && d.sellTokens <= want + 1n).toBe(true);
+    expect(d.label).toBe('take profit 3x (the initial + 10%)');
+  });
+
+  it('at 10x sells fewer tokens for the same 1.1x and keeps more', () => {
+    const d = decideExit(input({ quote: at(10) }), OWNER);
+    const want = (11n * BOUGHT) / 100n;
+    expect(d.sellTokens >= want && d.sellTokens <= want + 1n).toBe(true);
+    expect(d.keepMoonbag).toBe(true);
+  });
+
+  it('never sells the moonbag share, whatever the rung asks for', () => {
+    const greedy: ExitRules = { ...OWNER, takeProfit: [{ atMultiple: 1.05, sellCostMultiple: 1 }] };
+    const d = decideExit(input({ quote: at(1.06) }), greedy);
+    expect(d.sellTokens).toBe(BOUGHT - BOUGHT / 10n);
+    expect(d.keepMoonbag).toBe(true);
+  });
+
+  it('after the rung is done it only holds', () => {
+    expect(decideExit(input({ quote: at(20), tpDone: [3] }), OWNER).action).toBe('hold');
   });
 });

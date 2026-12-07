@@ -73,6 +73,7 @@ export const SPEC_RISK: Risk = {
     takeProfit: [{ atMultiple: 2, sellPct: 50 }],
     liquidityBreakPct: 30,
     timeStopHours: 48,
+    moonbagPct: 0,
   },
   posting: { maxPostsPerHour: 6, minScore: 60 },
   capital: { startingUsd: 100 },

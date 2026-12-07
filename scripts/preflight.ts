@@ -69,7 +69,7 @@ async function main(): Promise<void> {
         `daily loss stop ${risk.dailyLossStopUsd} USD, drawdown stop ${risk.totalDrawdownStopPct}%, gas reserve ${risk.gasReserveHype} HYPE, ` +
         `slippage ${risk.slippageBps / 100}%, min on-chain score ${risk.minOnchainScore}, buyWithoutGithub ${risk.buyWithoutGithub} ` +
         `(no GitHub ${risk.noGithubSizePct}%, weak ${risk.weakBuilderSizePct}%), stop loss ${risk.exits.stopLossPct === null ? "off" : `${risk.exits.stopLossPct}%`}, ` +
-        `trailing ${risk.exits.trailingStopPct}%, time stop ${risk.exits.timeStopHours}h`,
+        `trailing ${risk.exits.trailingStopPct === null ? 'off' : `${risk.exits.trailingStopPct}%`}, time stop ${risk.exits.timeStopHours === null ? 'off' : `${risk.exits.timeStopHours}h`}, moonbag ${risk.exits.moonbagPct}%`,
     );
   } catch (e) {
     add('FAIL', 'risk limits', `config/risk.json invalid, sendTx refuses everything: ${errMsg(e)}`);

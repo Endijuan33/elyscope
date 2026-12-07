@@ -15,10 +15,11 @@
   "buyMaxSignalAgeSec": 300,
   "exits": {
     "stopLossPct": null,
-    "trailingStopPct": 25,
-    "takeProfit": [{ "atMultiple": 2, "sellPct": 50 }],
-    "liquidityBreakPct": 30,
-    "timeStopHours": 48
+    "trailingStopPct": null,
+    "takeProfit": [{ "atMultiple": 3, "sellCostMultiple": 1.1 }],
+    "liquidityBreakPct": null,
+    "timeStopHours": null,
+    "moonbagPct": 10
   },
   "posting": { "maxPostsPerHour": 6, "minScore": 60 },
   "capital": { "startingUsd": 100 },

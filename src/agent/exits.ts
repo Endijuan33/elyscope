@@ -6,15 +6,20 @@
  *
  * With a sell quote, checked in this order; the first that fires decides:
  *   1. liquidity break: the sell quote per token fell more than
- *      exits.liquidityBreakPct since the last good quote (the previous loop).
+ *      exits.liquidityBreakPct since the last good quote (the previous loop). Off when null.
  *   2. stop loss: multiple at or under 1 + exits.stopLossPct / 100 (off when stopLossPct is null).
  *   3. trailing stop: once armed, multiple at or under the peak multiple x
  *      (1 - exits.trailingStopPct / 100). It arms after the first take-profit,
  *      or once the peak is high enough that the trail level is at or above
  *      entry (peak >= 1 / (1 - trail)), so the stop loss rules before that.
- *   4. time stop: open for exits.timeStopHours.
- *   5. take-profit ladder: each rung { atMultiple, sellPct } sells sellPct% of
- *      the tokens bought once; the rest rides the trailing stop.
+ *   4. time stop: open for exits.timeStopHours. Off when null. The trailing stop is off when null.
+ *   5. take-profit ladder: each rung sells once, either { atMultiple, sellPct }:
+ *      sellPct% of the tokens bought, or { atMultiple, sellCostMultiple }: enough
+ *      tokens to take out cost x sellCostMultiple (1.1 = initial + 10%).
+ * Moonbag (exits.moonbagPct > 0): no sale ever takes the last moonbagPct% of the
+ * tokens left. When the last take-profit rung is done, the position closes with
+ * the rest kept in the wallet as a moonbag (keepMoonbag), so it frees its slot
+ * and counts as a closed trade (proceeds - cost) for the settlement.
  *
  * Without a sell quote, by why there is none:
  *   refused       the pool or hook refused this sale (it cannot absorb it): a
@@ -67,6 +72,8 @@ export interface ExitDecision {
   full: boolean;
   /** Take-profit rungs this sale completes. */
   tpHit: number[];
+  /** Close the position after this sale and keep the tokens left as a moonbag. */
+  keepMoonbag: boolean;
   multiple: number | null;
   peakMultiple: number | null;
   /** Peak to store (value of tokensLeft at the best price seen). */
@@ -87,8 +94,11 @@ const x = (m: number | null): string => (m === null ? 'unknown' : `${m.toFixed(3
 
 export function decideExit(i: ExitInput, rules: ExitRules): ExitDecision {
   const ageSec = i.now - i.openedAt;
-  const timeDue = ageSec >= rules.timeStopHours * 3600;
+  const timeDue = rules.timeStopHours !== null && ageSec >= rules.timeStopHours * 3600;
   const timeLabel = `time stop ${rules.timeStopHours}h`;
+  const moonbagPct = rules.moonbagPct ?? 0;
+  // The most any single sale may take: everything, or everything but the moonbag.
+  const maxSell = moonbagPct > 0 ? i.tokensLeft - (i.tokensLeft * BigInt(Math.round(moonbagPct * 100))) / 10_000n : i.tokensLeft;
   const hours = `${(ageSec / 3600).toFixed(1)} h`;
 
   const decision = (
@@ -97,9 +107,9 @@ export function decideExit(i: ExitInput, rules: ExitRules): ExitDecision {
     label: string | null,
     reason: string,
     v: Pick<ExitDecision, 'multiple' | 'peakMultiple' | 'peakValueWei' | 'lastGoodQuote'>,
-    sale: { tokens: bigint; full: boolean; tpHit?: number[] } = { tokens: 0n, full: false },
-  ): ExitDecision => ({ action, kind, label, reason, sellTokens: sale.tokens, full: sale.full, tpHit: sale.tpHit ?? [], ...v });
-  const all = { tokens: i.tokensLeft, full: true };
+    sale: { tokens: bigint; full: boolean; tpHit?: number[]; keepMoonbag?: boolean } = { tokens: 0n, full: false },
+  ): ExitDecision => ({ action, kind, label, reason, sellTokens: sale.tokens, full: sale.full, tpHit: sale.tpHit ?? [], keepMoonbag: sale.keepMoonbag ?? false, ...v });
+  const all = moonbagPct > 0 ? { tokens: maxSell, full: false, keepMoonbag: true } : { tokens: i.tokensLeft, full: true };
 
   if (i.tokensLeft <= 0n) {
     return decision('hold', null, null, 'nothing left to sell', {
@@ -120,7 +130,7 @@ export function decideExit(i: ExitInput, rules: ExitRules): ExitDecision {
       lastGoodQuote: i.lastGoodQuote,
     };
     const why = i.noQuote ?? { kind: 'unknown' as const, reason: 'no quote' };
-    if (why.kind === 'refused') {
+    if (why.kind === 'refused' && rules.liquidityBreakPct !== null) {
       return decision('sell', 'liquidity_break', 'liquidity break', `the pool refuses this sale (${why.reason}): sell what it can absorb`, kept, all);
     }
     if (why.kind === 'unknown' && timeDue) {
@@ -155,7 +165,7 @@ export function decideExit(i: ExitInput, rules: ExitRules): ExitDecision {
     const ratioE6 = (q.hypeOut * lg.tokensIn * E6) / (lg.hypeOut * q.tokensIn);
     dropPct = (1 - Number(ratioE6) / 1e6) * 100;
   }
-  const liquidityBreak = dropPct !== null && dropPct > rules.liquidityBreakPct;
+  const liquidityBreak = rules.liquidityBreakPct !== null && dropPct !== null && dropPct > rules.liquidityBreakPct;
   const v = { multiple, peakMultiple, peakValueWei: peak, lastGoodQuote: liquidityBreak ? i.lastGoodQuote : q };
 
   if (liquidityBreak) {
@@ -171,9 +181,9 @@ export function decideExit(i: ExitInput, rules: ExitRules): ExitDecision {
   if (rules.stopLossPct !== null && multiple !== null && multiple <= 1 + rules.stopLossPct / 100) {
     return decision('sell', 'stop_loss', `stop loss ${rules.stopLossPct}%`, `price ${x(multiple)} of entry, at or under the ${rules.stopLossPct}% stop`, v, all);
   }
-  const trailFactor = 1 - rules.trailingStopPct / 100;
+  const trailFactor = rules.trailingStopPct === null ? 0 : 1 - rules.trailingStopPct / 100;
   const armAt = trailFactor > 0 ? 1 / trailFactor : Number.POSITIVE_INFINITY;
-  const armed = i.tpDone.length > 0 || (peakMultiple !== null && peakMultiple >= armAt);
+  const armed = rules.trailingStopPct !== null && (i.tpDone.length > 0 || (peakMultiple !== null && peakMultiple >= armAt));
   if (armed && multiple !== null && peakMultiple !== null && multiple <= peakMultiple * trailFactor) {
     return decision(
       'sell',
@@ -193,18 +203,35 @@ export function decideExit(i: ExitInput, rules: ExitRules): ExitDecision {
       .sort((a, b) => a.atMultiple - b.atMultiple)
       .filter((r) => !done.has(r.atMultiple) && multiple >= r.atMultiple);
     if (hit.length > 0) {
-      const pct = Math.min(100, hit.reduce((a, r) => a + r.sellPct, 0));
-      let sell = (i.tokensBought * BigInt(Math.round(pct * 100))) / 10_000n;
-      if (sell > i.tokensLeft) sell = i.tokensLeft;
+      // Tokens per rung: a share of the tokens bought, or enough to take out cost x m.
+      let sell = 0n;
+      const parts: string[] = [];
+      for (const r of hit) {
+        if (r.sellCostMultiple !== undefined) {
+          const target = (i.costWei * BigInt(Math.round(r.sellCostMultiple * 10_000))) / 10_000n;
+          // The full-position quote is the worst average price, so this takes out at least the target.
+          sell += q.hypeOut > 0n ? (target * q.tokensIn + q.hypeOut - 1n) / q.hypeOut : 0n;
+          parts.push(r.sellCostMultiple === 1 ? 'the initial' : `the initial + ${Math.round((r.sellCostMultiple - 1) * 100)}%`);
+        } else {
+          sell += (i.tokensBought * BigInt(Math.round((r.sellPct ?? 0) * 100))) / 10_000n;
+          parts.push(`${r.sellPct}% of the tokens bought`);
+        }
+      }
+      if (sell > maxSell) sell = maxSell;
       if (sell > 0n) {
         const top = hit[hit.length - 1]!;
+        const rungsLeft = rules.takeProfit.filter((r) => !done.has(r.atMultiple) && !hit.includes(r)).length;
+        const keepMoonbag = moonbagPct > 0 && rungsLeft === 0;
+        const what = parts.join(' and ');
         return decision(
           'sell',
           'take_profit',
-          `take profit ${top.atMultiple}x (${pct}%)`,
-          `price ${x(multiple)} reached ${hit.map((r) => `${r.atMultiple}x`).join(', ')}: sell ${pct}% of the tokens bought, the rest rides the trailing stop`,
+          hit.every((r) => r.sellCostMultiple === undefined)
+            ? `take profit ${top.atMultiple}x (${Math.min(100, hit.reduce((a, r) => a + (r.sellPct ?? 0), 0))}%)`
+            : `take profit ${top.atMultiple}x (${what})`,
+          `price ${x(multiple)} reached ${hit.map((r) => `${r.atMultiple}x`).join(', ')}: sell ${what}${keepMoonbag ? ', keep the rest as a moonbag' : ''}`,
           v,
-          { tokens: sell, full: sell >= i.tokensLeft, tpHit: hit.map((r) => r.atMultiple) },
+          { tokens: sell, full: moonbagPct === 0 && sell >= i.tokensLeft, tpHit: hit.map((r) => r.atMultiple), keepMoonbag },
         );
       }
     }
