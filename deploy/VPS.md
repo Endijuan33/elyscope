@@ -8,6 +8,7 @@ yourself; never paste a private key into a chat, a ticket or a screenshot.
 | Unit | Does | Wallet keys it holds |
 | --- | --- | --- |
 | `elyscope-scan` | watches Montra launches, on-chain and builder checks | none |
+| `elyscope-hl` | Hyperliquid signals only: new HyperEVM and HyperCore spot tokens, checks and the builder check (the agent never trades them) | none |
 | `elyscope-poster` | The public Telegram bot (anyone sends `/start` to get every signal and call, `/stop` to leave), subscriber broadcasts, X posts, owner commands `/pause` `/resume` `/kill` `/approve` | none |
 | `elyscope-web` | the public terminal on `127.0.0.1:3044` (nginx in front) | none |
 | `elyscope-agent` | the trading agent | `AGENT` |
@@ -126,6 +127,7 @@ sudo cp deploy/systemd/elyscope-*.service /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now elyscope-web elyscope-scan elyscope-poster
 sudo systemctl enable --now elyscope-jobs elyscope-agent
+sudo systemctl enable --now elyscope-hl   # optional: Hyperliquid signals (no keys, never traded)
 systemctl status 'elyscope-*' --no-pager
 ```
 

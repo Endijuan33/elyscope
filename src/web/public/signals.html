@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Elyscope signals</title>
-<meta name="description" content="New Montra launches on Elysium that pass the on-chain checks and have a real GitHub repo behind them.">
+<meta name="description" content="New launches on Elysium (Montra) and Hyperliquid that pass the checks and have a real GitHub repo behind them.">
 <meta name="theme-color" content="#050a14">
 <meta name="color-scheme" content="dark">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -47,7 +47,7 @@
     <section class="hero hero-small" aria-labelledby="h-list">
       <div class="hero-text">
         <h1 id="h-list">Signals</h1>
-        <p class="hero-sub">New Montra launches that pass the on-chain checks and have a GitHub repo with no builder red flag. No GitHub link, no signal.</p>
+        <p class="hero-sub">New Montra launches on Elysium, and new Hyperliquid tokens (HyperEVM and HyperCore spot), that pass the checks and have a GitHub repo with no builder red flag. No GitHub link, no signal. Hyperliquid is signals only: the agent does not trade it.</p>
         <p class="hero-status"><span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span><span class="badges" id="badges"></span></p>
       </div>
     </section>
@@ -57,6 +57,11 @@
 <div class="wrap">
   <main>
     <section class="section first" aria-label="Signal list">
+      <div class="chain-filter t-tabs" role="group" aria-label="Which chain">
+        <button type="button" class="t-tab" data-chain="all" aria-pressed="true">All chains</button>
+        <button type="button" class="t-tab" data-chain="elysium" aria-pressed="false">Elysium</button>
+        <button type="button" class="t-tab" data-chain="hyperliquid" aria-pressed="false">Hyperliquid</button>
+      </div>
       <p class="count-line" id="count-line"></p>
       <div class="cards" id="list"></div>
     </section>

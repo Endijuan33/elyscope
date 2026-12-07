@@ -16,6 +16,7 @@
     "gen-wallets:test": "tsx scripts/gen-wallets.ts --test",
     "check-chain": "tsx scripts/check-chain.ts",
     "scan": "tsx src/services/scan.ts",
+    "hl": "tsx src/services/hl.ts",
     "poster": "tsx src/services/poster.ts",
     "web": "tsx src/services/web.ts",
     "agent": "ELYSCOPE_KEY_ROLES=AGENT tsx src/services/agent.ts",

@@ -11,6 +11,35 @@
   const h = E.h;
   const $ = (id) => document.getElementById(id);
   let backoff = 0;
+  /** The chain filter: 'all', 'elysium' (Montra) or 'hyperliquid' (HyperEVM and HyperCore spot, signals only). */
+  let chain = 'all';
+  let lastSignals = null;
+  let lastAll = null;
+
+  const isHl = (x) => x && (x.chain === 'hyperevm' || x.chain === 'hypercore');
+  const SIGNAL_ONLY = 'Signal only, the agent does not trade this.';
+
+  function inChain(x) {
+    if (chain === 'hyperliquid') return isHl(x);
+    if (chain === 'elysium') return !isHl(x);
+    return true;
+  }
+
+  /** The chain of a row in words: "Elysium (Montra)", "Hyperliquid (HyperEVM)", "Hyperliquid (HyperCore spot)". */
+  function chainText(x) {
+    return x.chainLabel || (isHl(x) ? 'Hyperliquid' : 'Elysium (Montra)');
+  }
+
+  /** The count line of the chosen chain (both chains added up for "all"). */
+  function countsFor(d) {
+    const cc = d && d.chainCounts;
+    if (!cc) return (d && d.counts) || null;
+    if (chain === 'elysium') return cc.elysium;
+    if (chain === 'hyperliquid') return cc.hyperliquid;
+    const out = {};
+    for (const k of Object.keys(cc.elysium || {})) out[k] = (Number(cc.elysium[k]) || 0) + (Number((cc.hyperliquid || {})[k]) || 0);
+    return out;
+  }
 
   const VERDICT = { ok: 'ok', weak: 'weak', unknown: 'unknown', none: 'no GitHub', red_flag: 'red flag' };
 
@@ -54,11 +83,12 @@
       'article',
       { class: 'card' },
       h('div', { class: 'card-top' }, h('h2', { class: 'card-title', text: E.tokenLabel(sg.name, sg.symbol, sg.token) }), E.time(sg.scannedAt)),
+      h('p', { class: 'chain-note' }, chainText(sg), isHl(sg) ? '. ' + SIGNAL_ONLY : null),
       h('div', { class: 'card-addr' }, E.short(sg.token, sg.montraUrl, 8, 6), E.copyButton(sg.token)),
       h(
         'dl',
         { class: 'facts grid' },
-        E.fact('On-chain score', typeof onchain.score === 'number' ? String(onchain.score) : E.UNKNOWN),
+        E.fact(isHl(sg) ? 'Check score' : 'On-chain score', typeof onchain.score === 'number' ? String(onchain.score) : E.UNKNOWN),
         E.fact('Builder', builderValue(b), toneCls + ' plain'),
         E.fact('Holders', E.int(n.holders)),
         E.fact('Top 10 hold', E.pct(n.top10Pct)),
@@ -84,13 +114,16 @@
   }
 
   function render(data) {
+    lastSignals = data;
     if (data && data.liveMarket && !E.isUnknown(data.liveMarket)) live = data.liveMarket;
     const box = E.clear($('list'));
-    const list = (data && data.signals) || [];
+    const list = ((data && data.signals) || []).filter(inChain);
     const line = E.clear($('count-line'));
-    if (data && data.counts) {
-      line.appendChild(E.countLine(data.counts, true));
-      $('all-note').textContent = data.counts.scanned ? E.int(data.counts.scanned) : '';
+    const counts = countsFor(data);
+    if (counts) {
+      line.appendChild(E.countLine(counts, true));
+      if (chain === 'hyperliquid') line.appendChild(h('span', { text: ' Hyperliquid tokens are signals only, the agent does not trade them.' }));
+      $('all-note').textContent = counts.scanned ? E.int(counts.scanned) : '';
     }
     if (!list.length) {
       box.appendChild(h('p', { class: 'empty', text: 'No signals yet. The scanner keeps watching every new launch.' }));
@@ -114,8 +147,9 @@
   }
 
   function renderAll(data) {
+    lastAll = data;
     const box = E.clear($('all-list'));
-    const list = (data && data.signals) || [];
+    const list = ((data && data.signals) || []).filter(inChain);
     if (!list.length) {
       box.appendChild(h('p', { class: 'empty', text: 'Nothing scanned yet.' }));
       return;
@@ -142,6 +176,7 @@
               { class: 'row-sub' },
               h('span', { class: st.cls, text: st.text }),
               reason ? ': ' + reason : null,
+              ', ' + chainText(sg),
               cap ? ', MCap at scan ' + cap : null,
               capNow ? ', now ' + capNow : null,
               capNow && m ? [' (', h('span', { class: m.cls, text: m.text }), ')'] : null,
@@ -162,6 +197,15 @@
     const failed = results.filter((r) => r.status === 'rejected');
     if (failed.some((r) => r.reason && r.reason.rateLimited)) backoff = 2;
     E.setUpdated(failed.length === 0, failed.length);
+  }
+
+  for (const b of document.querySelectorAll('.t-tab[data-chain]')) {
+    b.addEventListener('click', () => {
+      chain = b.getAttribute('data-chain') || 'all';
+      for (const x of document.querySelectorAll('.t-tab[data-chain]')) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+      if (lastSignals) render(lastSignals);
+      if (lastAll) renderAll(lastAll);
+    });
   }
 
   // The full scan list loads only when someone opens it.

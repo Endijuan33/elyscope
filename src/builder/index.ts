@@ -14,6 +14,7 @@ import type { Address } from '../config.js';
 import { now } from '../db.js';
 import { errMsg, logger } from '../log.js';
 import * as api from '../montra/api.js';
+import type { ApiLinks } from '../montra/api.js';
 import { getLaunch, getSignal, saveBuilder, type BuilderRecord } from '../scan/store.js';
 import { evaluateBuilder, type BuilderContext } from './checks.js';
 import { collectFacts, listOwnerRepos, type BuilderFacts } from './collect.js';
@@ -87,6 +88,103 @@ async function resolveOwner(owner: RepoRef, d: Discovery): Promise<RepoRef | nul
   return pickBest(candidates, d.ids).best;
 }
 
+/** What the link-based builder check needs: the project's name, symbol and published links. */
+export interface BuilderInput {
+  name: string | null;
+  symbol: string | null;
+  links: ApiLinks | null;
+  /** Unix seconds of the launch, null when unknown. */
+  launchedAt: number | null;
+}
+
+/** A builder outcome with the facts to store next to it. */
+export interface BuilderResult {
+  outcome: BuilderOutcome;
+  facts: Record<string, unknown>;
+}
+
+/**
+ * The builder check on a project's links, with no database access: discovery,
+ * the GitHub facts, the checks and the score. The Montra path (runBuilderCheck)
+ * and the Hyperliquid watcher (src/hl) both use it and store the result in
+ * their own tables. Never runs fetched code. Throws only on a programming error.
+ */
+export async function checkBuilderLinks(input: BuilderInput, opts: { fetchPage?: PageFetcher; nowSec?: number } = {}): Promise<BuilderResult> {
+  const at = opts.nowSec ?? now();
+  const done = (outcome: BuilderOutcome, facts: Record<string, unknown>): BuilderResult => ({ outcome, facts });
+
+  const d = await discoverRepo({ name: input.name, symbol: input.symbol, links: input.links }, opts.fetchPage);
+  const discovery = discoveryFacts(d);
+  const site = projectWebsite(input.links?.website);
+  const ctx: BuilderContext = {
+    ...d.ids,
+    launchedAt: input.launchedAt,
+    nowSec: at,
+    websiteHost: site ? site.hostname.replace(/^www\./, '') : null,
+  };
+
+  if (!d.chosen && !d.owner) {
+    if (d.websiteTransient) {
+      return done(
+        { verdict: 'unknown', score: null, reasons: ['no GitHub link found yet: website not readable'], githubUrl: null, githubSource: null, githubOthers: d.others, retryable: true },
+        { discovery },
+      );
+    }
+    const xNote = d.log.includes('x bio not readable') ? ' (x bio not readable)' : '';
+    return done(
+      { verdict: 'none', score: null, reasons: [`no GitHub link found${xNote}`], githubUrl: null, githubSource: null, githubOthers: d.others, retryable: false },
+      { discovery },
+    );
+  }
+
+  const link = (d.chosen ?? d.owner)!;
+  const base = { githubUrl: link.url, githubSource: link.source, githubOthers: d.others };
+  if (!githubToken()) {
+    if (!warnedNoToken) {
+      warnedNoToken = true;
+      log.warn('github skipped: no token (set GITHUB_TOKEN, a read-only public-repo token)');
+    }
+    return done({ ...base, verdict: 'unknown', score: null, reasons: ['github skipped: no token'], retryable: false }, { discovery });
+  }
+
+  try {
+    let repoRef = d.chosen;
+    if (!repoRef && d.owner) {
+      repoRef = await resolveOwner(d.owner, d);
+      if (!repoRef) {
+        return done(
+          { ...base, verdict: 'red_flag', score: 0, reasons: ['GitHub profile has no public repos'], retryable: false },
+          { discovery, ownerRepos: 0 },
+        );
+      }
+    }
+    const ref = repoRef!;
+    const facts = await collectFacts(ref.owner, ref.repo!);
+    const out = { githubUrl: ref.url, githubSource: ref.source, githubOthers: d.others };
+    const core = facts.repo && (facts.commits === null || facts.contributors === null || facts.tree === null) && facts.failed.length;
+    if ((!facts.repo && ![404, 410, 451].includes(facts.repoStatus)) || core) {
+      return done(
+        { ...out, verdict: 'unknown', score: null, reasons: [`github API failed: ${facts.failed[0] ?? `HTTP ${facts.repoStatus}`}`], retryable: true },
+        { discovery, facts: factsSummary(facts) },
+      );
+    }
+    const checks = evaluateBuilder(facts, ctx);
+    const s = scoreBuilder(checks);
+    return done({ ...out, verdict: s.verdict, score: s.score, reasons: s.reasons, retryable: false }, {
+      discovery,
+      context: ctx,
+      facts: factsSummary(facts),
+      checks,
+      github: githubState(),
+    });
+  } catch (e) {
+    const ge = e instanceof GithubError ? e : null;
+    const reason = ge ? ge.message : `github check failed: ${errMsg(e)}`;
+    if (!ge) log.error('builder check error', { project: input.symbol ?? input.name, error: errMsg(e) });
+    return done({ ...base, verdict: 'unknown', score: null, reasons: [reason], retryable: ge ? ge.retryable : true }, { discovery });
+  }
+}
+
 export async function runBuilderCheck(tokenIn: Address | string, opts: BuilderOptions = {}): Promise<BuilderOutcome> {
   const token = tokenIn.toLowerCase();
   const sig = getSignal(token);
@@ -127,74 +225,9 @@ export async function runBuilderCheck(tokenIn: Address | string, opts: BuilderOp
     );
   }
 
-  const d = await discoverRepo({ name: card.name, symbol: card.symbol, links: card.links }, opts.fetchPage);
-  const discovery = discoveryFacts(d);
-  const site = projectWebsite(card.links?.website);
-  const ctx: BuilderContext = {
-    ...d.ids,
-    launchedAt: launch?.launched_at ?? card.launchedAt ?? null,
-    nowSec: at,
-    websiteHost: site ? site.hostname.replace(/^www\./, '') : null,
-  };
-
-  if (!d.chosen && !d.owner) {
-    if (d.websiteTransient) {
-      return finish(
-        { verdict: 'unknown', score: null, reasons: ['no GitHub link found yet: website not readable'], githubUrl: null, githubSource: null, githubOthers: d.others, retryable: true },
-        { discovery },
-      );
-    }
-    const xNote = d.log.includes('x bio not readable') ? ' (x bio not readable)' : '';
-    return finish(
-      { verdict: 'none', score: null, reasons: [`no GitHub link found${xNote}`], githubUrl: null, githubSource: null, githubOthers: d.others, retryable: false },
-      { discovery },
-    );
-  }
-
-  const link = (d.chosen ?? d.owner)!;
-  const base = { githubUrl: link.url, githubSource: link.source, githubOthers: d.others };
-  if (!githubToken()) {
-    if (!warnedNoToken) {
-      warnedNoToken = true;
-      log.warn('github skipped: no token (set GITHUB_TOKEN, a read-only public-repo token)');
-    }
-    return finish({ ...base, verdict: 'unknown', score: null, reasons: ['github skipped: no token'], retryable: false }, { discovery });
-  }
-
-  try {
-    let repoRef = d.chosen;
-    if (!repoRef && d.owner) {
-      repoRef = await resolveOwner(d.owner, d);
-      if (!repoRef) {
-        return finish(
-          { ...base, verdict: 'red_flag', score: 0, reasons: ['GitHub profile has no public repos'], retryable: false },
-          { discovery, ownerRepos: 0 },
-        );
-      }
-    }
-    const ref = repoRef!;
-    const facts = await collectFacts(ref.owner, ref.repo!);
-    const out = { githubUrl: ref.url, githubSource: ref.source, githubOthers: d.others };
-    const core = facts.repo && (facts.commits === null || facts.contributors === null || facts.tree === null) && facts.failed.length;
-    if ((!facts.repo && ![404, 410, 451].includes(facts.repoStatus)) || core) {
-      return finish(
-        { ...out, verdict: 'unknown', score: null, reasons: [`github API failed: ${facts.failed[0] ?? `HTTP ${facts.repoStatus}`}`], retryable: true },
-        { discovery, facts: factsSummary(facts) },
-      );
-    }
-    const checks = evaluateBuilder(facts, ctx);
-    const s = scoreBuilder(checks);
-    return finish({ ...out, verdict: s.verdict, score: s.score, reasons: s.reasons, retryable: false }, {
-      discovery,
-      context: ctx,
-      facts: factsSummary(facts),
-      checks,
-      github: githubState(),
-    });
-  } catch (e) {
-    const ge = e instanceof GithubError ? e : null;
-    const reason = ge ? ge.message : `github check failed: ${errMsg(e)}`;
-    if (!ge) log.error('builder check error', { token, error: errMsg(e) });
-    return finish({ ...base, verdict: 'unknown', score: null, reasons: [reason], retryable: ge ? ge.retryable : true }, { discovery });
-  }
+  const r = await checkBuilderLinks(
+    { name: card.name, symbol: card.symbol, links: card.links, launchedAt: launch?.launched_at ?? card.launchedAt ?? null },
+    { fetchPage: opts.fetchPage, nowSec: at },
+  );
+  return finish(r.outcome, r.facts);
 }

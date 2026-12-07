@@ -297,7 +297,9 @@ function apiRequest(path: ApiRoute, params: URLSearchParams): { key: string; bui
       const s = params.get('status');
       const status = s === 'all' || s === 'signal' ? s : 'pass';
       const limit = intParam(params.get('limit'), 100, 1, 100);
-      return { key: `${path}?status=${status}&limit=${limit}`, build: () => signalsJson({ status, limit }) };
+      const c = params.get('chain');
+      const chain = c === 'elysium' || c === 'hyperliquid' ? c : 'all';
+      return { key: `${path}?status=${status}&limit=${limit}&chain=${chain}`, build: () => signalsJson({ status, limit, chain }) };
     }
     case '/state.json':
       return { key: path, build: () => stateJson() };

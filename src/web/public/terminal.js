@@ -22,6 +22,8 @@
   let backoff = 0;
   let tab = 'all';
   let query = '';
+  /** The chain filter of the launch feed: 'all', 'elysium' (Montra) or 'hyperliquid' (HyperEVM and HyperCore spot, signals only). */
+  let chain = 'all';
   let expanded = false;
   const FIRST_ROWS = 20;
   const feeds = { all: null, signal: null, pass: null };
@@ -83,6 +85,35 @@
     if (x.symbol) return '$' + x.symbol;
     if (x.name) return x.name;
     return E.shortHex(x.token, 6, 4);
+  }
+
+  // ---- chains: Elysium (Montra, traded by the agent) and Hyperliquid (signals only)
+
+  const isHl = (x) => x && (x.chain === 'hyperevm' || x.chain === 'hypercore');
+  const HL_TITLE = 'Hyperliquid: signal only, the agent does not trade this';
+
+  /** A small chain label next to a ticker: only Hyperliquid rows carry one (Elysium is the default). */
+  function chainTag(x) {
+    if (!isHl(x)) return null;
+    return h('span', { class: 'chain-tag', title: (x.chainLabel || 'Hyperliquid') + '. Signal only, the agent does not trade this.', text: x.chain === 'hypercore' ? 'HL spot' : 'HyperEVM' });
+  }
+
+  function inChain(x) {
+    if (chain === 'hyperliquid') return isHl(x);
+    if (chain === 'elysium') return !isHl(x);
+    return true;
+  }
+
+  /** The count line of the chosen chain (both chains added up for "all"). */
+  function countsFor(d) {
+    if (!d) return null;
+    const cc = d.chainCounts;
+    if (!cc) return d.counts || null;
+    if (chain === 'elysium') return cc.elysium;
+    if (chain === 'hyperliquid') return cc.hyperliquid;
+    const out = {};
+    for (const k of Object.keys(cc.elysium || {})) out[k] = (Number(cc.elysium[k]) || 0) + (Number((cc.hyperliquid || {})[k]) || 0);
+    return out;
   }
 
   // ---- header counts, status, pulse
@@ -428,8 +459,8 @@
     const capNow = mcap(n.marketCapNowUsd);
     const mult = E.multiple(n.multiple);
     const live = feeds.all && feeds.all.liveMarket;
-    const name = h('div', { class: 'tk' }, h('span', { class: 'tk-sym', text: ticker(sg) }), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'tk-name', text: sg.name }) : null);
-    name.setAttribute('title', sg.token);
+    const name = h('div', { class: 'tk' }, h('span', { class: 'tk-sym', text: ticker(sg) }), chainTag(sg), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'tk-name', text: sg.name }) : null);
+    name.setAttribute('title', isHl(sg) ? sg.token + ' (' + HL_TITLE + ')' : sg.token);
     const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub'), xLink(sg.xUrl)].filter(Boolean);
     const why = sg.why && sg.why !== E.UNKNOWN ? sg.why : null;
     return h(
@@ -450,7 +481,7 @@
   function currentList() {
     const src = tab === 'signal' ? feeds.signal : tab === 'pass' ? feeds.pass : feeds.all;
     if (!src) return null;
-    let list = src.signals || [];
+    let list = (src.signals || []).filter(inChain);
     if (tab === 'refused') list = list.filter((x) => x.onchain && x.onchain.status === 'refused');
     if (tab === 'skip') list = list.filter((x) => x.onchain && x.onchain.status === 'skip');
     if (query) {
@@ -473,15 +504,18 @@
     const list = currentList();
     const note = $('feed-note');
     const all = feeds.all;
-    if (all && all.counts) renderCounts(all.counts);
+    const counts = countsFor(all);
+    if (counts) renderCounts(counts);
     if (!list) {
       note.textContent = 'Loading';
       return;
     }
-    const total = all && all.counts ? all.counts.scanned : null;
+    const total = counts ? counts.scanned : null;
+    const shown = all ? (all.signals || []).filter(inChain).length : 0;
+    const where = chain === 'hyperliquid' ? ' Hyperliquid tokens are signals only, the agent does not trade them.' : '';
     $('feed-count').textContent = String(list.length);
-    if (tab === 'all' || tab === 'refused' || tab === 'skip') note.textContent = 'Latest ' + ((all && all.count) || 0) + (typeof total === 'number' ? ' of ' + E.int(total) + ' scanned launches' : ' scanned launches') + (query ? ', matching your search' : '') + '.';
-    else note.textContent = (tab === 'signal' ? 'Launches with every check passed and a GitHub repo.' : 'Every launch that passed the on-chain checks.') + (query ? ' Matching your search.' : '');
+    if (tab === 'all' || tab === 'refused' || tab === 'skip') note.textContent = 'Latest ' + shown + (typeof total === 'number' ? ' of ' + E.int(total) + ' scanned launches' : ' scanned launches') + (query ? ', matching your search' : '') + '.' + where;
+    else note.textContent = (tab === 'signal' ? 'Launches with every check passed and a GitHub repo.' : 'Every launch that passed the on-chain checks.') + (query ? ' Matching your search.' : '') + where;
     if (!list.length) {
       body.appendChild(h('tr', { class: 'none' }, h('td', { colspan: '9', text: query ? 'Nothing matches your search.' : EMPTY[tab] })));
       return;
@@ -528,7 +562,7 @@
     const live = feeds.all && feeds.all.liveMarket;
     const heldList = (state && state.positions && state.positions.held) || [];
     const held = heldList.some((p) => p.token && sg.token && p.token.toLowerCase() === sg.token.toLowerCase());
-    const name = h('div', { class: 'sg-name', title: sg.token }, h('span', { class: 'sg-sym', text: ticker(sg) }), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'sg-full', text: sg.name }) : null);
+    const name = h('div', { class: 'sg-name', title: sg.token }, h('span', { class: 'sg-sym', text: ticker(sg) }), chainTag(sg), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'sg-full', text: sg.name }) : null);
     const why = sg.why && sg.why !== E.UNKNOWN ? sg.why : null;
     const reason = isPass && why ? why : b.verdict === 'none' ? null : (b.reasons || [])[0];
     const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(b.githubUrl, 'GitHub'), xLink(sg.xUrl)].filter(Boolean);
@@ -579,7 +613,7 @@
     // Only passes the agent really did not buy: never one it holds or has sold (older rules bought some).
     const pos = (state && state.positions) || {};
     const owned = new Set([...(pos.held || []), ...(pos.closed || [])].map((p) => String(p.token || '').toLowerCase()));
-    const passes = pass ? (pass.signals || []).filter((x) => !x.isSignal && !owned.has(String(x.token || '').toLowerCase())).slice(0, list.length ? 3 : PASS_CARDS) : [];
+    const passes = pass ? (pass.signals || []).filter((x) => !isHl(x) && !x.isSignal && !owned.has(String(x.token || '').toLowerCase())).slice(0, list.length ? 3 : PASS_CARDS) : [];
     const showPasses = list.length < 4 && passes.length > 0;
     passBox.classList.toggle('hidden', !showPasses);
     const passList = E.clear($('msig-pass'));
@@ -590,7 +624,7 @@
   function renderTabCounts() {
     const held = state && state.positions && state.positions.held;
     $('m-count-holdings').textContent = held && held.length ? String(held.length) : '';
-    const c = feeds.all && feeds.all.counts;
+    const c = feeds.all && countsFor(feeds.all);
     $('m-count-signals').textContent = c && typeof c.signals === 'number' && c.signals > 0 ? E.int(c.signals) : '';
   }
 
@@ -699,7 +733,7 @@
 
   function setTab(next) {
     tab = next;
-    for (const b of document.querySelectorAll('.t-tab')) b.setAttribute('aria-selected', b.getAttribute('data-tab') === tab ? 'true' : 'false');
+    for (const b of document.querySelectorAll('.t-tab[data-tab]')) b.setAttribute('aria-selected', b.getAttribute('data-tab') === tab ? 'true' : 'false');
     renderFeed();
     if ((tab === 'signal' || tab === 'pass') && !feeds[tab]) loadFeed(tab).catch(() => E.setUpdated(false, 1));
   }
@@ -991,7 +1025,15 @@
     keepTop();
   }
 
-  for (const b of document.querySelectorAll('.t-tab')) b.addEventListener('click', () => setTab(b.getAttribute('data-tab')));
+  for (const b of document.querySelectorAll('.t-tab[data-tab]')) b.addEventListener('click', () => setTab(b.getAttribute('data-tab')));
+  for (const b of document.querySelectorAll('.t-tab[data-chain]')) {
+    b.addEventListener('click', () => {
+      chain = b.getAttribute('data-chain') || 'all';
+      for (const x of document.querySelectorAll('.t-tab[data-chain]')) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+      renderFeed();
+      renderSignals();
+    });
+  }
   let searchTimer = 0;
   $('feed-search').addEventListener('input', (ev) => {
     clearTimeout(searchTimer);

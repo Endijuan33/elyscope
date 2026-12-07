@@ -273,6 +273,45 @@ create table if not exists settlements (
   unique (week, dry_run)
 );
 
+-- Hyperliquid tokens (src/hl): SIGNALS ONLY. A separate table on purpose: the
+-- trading agent reads only \`signals\` (Montra on Elysium) and never this one, so a
+-- Hyperliquid token can never be bought. key = '<chain>:<address>'.
+create table if not exists hl_signals (
+  key text primary key,
+  chain text not null,                   -- 'hyperevm' | 'hypercore'
+  address text not null,                 -- ERC-20 address (hyperevm) or token id (hypercore), lowercase
+  name text,
+  symbol text,
+  coin text,                             -- HyperCore spot pair, e.g. '@1199'
+  pool text,                             -- HyperEVM pool address (or the DexScreener pair)
+  dex text,
+  source text not null,                  -- 'hyperevm_rpc' | 'geckoterminal' | 'dexscreener' | 'hl_info'
+  created_at integer,                    -- launch: first pool (hyperevm) or deploy time (hypercore)
+  first_seen_at integer not null,
+  status text not null default 'new',    -- 'new' | 'old' (not new when first seen: never scanned) | 'pass' | 'refused' | 'skip'
+  score integer,
+  reasons text,                          -- JSON string[]
+  checks_json text,
+  market_json text,                      -- latest HlMarket
+  links_json text,                       -- latest HlLinks
+  raw_json text,                         -- token info and HyperCore details the checks used
+  scanned_at integer,
+  info_at integer,                       -- last GeckoTerminal token info read
+  first_pass_at integer,
+  github_url text,
+  github_source text,
+  github_others text,
+  builder_score integer,
+  builder_verdict text,                  -- 'ok' | 'weak' | 'none' | 'unknown' | 'red_flag'
+  builder_reasons text,
+  builder_facts text,
+  builder_checked_at integer,
+  updated_at integer not null
+);
+create index if not exists hl_signals_status on hl_signals(status, scanned_at);
+create index if not exists hl_signals_created on hl_signals(coalesce(created_at, first_seen_at));
+create index if not exists hl_signals_symbol on hl_signals(lower(symbol));
+
 create table if not exists alerts (
   id integer primary key autoincrement,
   at integer not null,

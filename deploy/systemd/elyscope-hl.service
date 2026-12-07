@@ -1,0 +1,49 @@
+# /etc/systemd/system/elyscope-hl.service
+# Elyscope Hyperliquid watcher: HyperEVM and HyperCore spot signals only (no keys).
+# Signals only: the trading agent never reads what this writes (hl_signals), so it
+# never buys on Hyperliquid. Install: see deploy/VPS.md. Holds no wallet key at all: ELYSCOPE_KEY_ROLES below is the
+# only place that grants keys (src/env.ts ignores any value in .env).
+[Unit]
+Description=Elyscope Hyperliquid watcher: HyperEVM and HyperCore spot signals only (no keys)
+Documentation=file:/opt/elyscope-core/deploy/VPS.md
+Wants=network-online.target
+After=network-online.target
+# Restart=always must never give up.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=elyscope
+Group=elyscope
+WorkingDirectory=/opt/elyscope-core
+ExecStart=/usr/bin/node dist/src/services/hl.js
+Environment=NODE_ENV=production
+Environment=ELYSCOPE_KEY_ROLES=
+# Absolute paths: the compiled code would otherwise resolve these under dist/.
+# Not secrets. dotenv never overrides them, so .env cannot move them either.
+Environment=ELYSCOPE_ENV_FILE=/opt/elyscope-core/.env
+Environment=DB_PATH=/opt/elyscope-core/data/elyscope.sqlite
+Environment=RISK_FILE=/opt/elyscope-core/config/risk.json
+Environment=KILL_FILE=/opt/elyscope-core/KILL
+Restart=always
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+# data/ only (SQLite needs to write its WAL files even to read). This process
+# never creates KILL, so the repo root, the code and .env stay read-only.
+ReadWritePaths=/opt/elyscope-core/data
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

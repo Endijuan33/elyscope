@@ -21,6 +21,7 @@ import { liveMarket, marketMultiple, safeXUrl, type FeedToken } from './live-mar
 import { copyWalletsByPosition } from './copy-data.js';
 import { collapseJournal, EXIT_RULES_SINCE, plainExitReason, plainNote, plainReason, type JournalEntry, type JournalRow } from './plain.js';
 import { publicText } from './sanitize.js';
+import { hlCounts, hlSignalRows, hlVersion } from '../hl/web.js';
 
 export { plainReason };
 
@@ -366,9 +367,14 @@ export function lastScanAt(): number | null {
  */
 export type SignalsStatus = 'signal' | 'pass' | 'all';
 
+/** Which chains /signals.json lists: 'elysium' (Montra), 'hyperliquid' (HyperEVM and HyperCore spot, signals only) or both. */
+export type SignalsChain = 'all' | 'elysium' | 'hyperliquid';
+
 export interface SignalsQuery {
   status: SignalsStatus;
+  /** Per chain: 'all' lists up to `limit` rows of each chain, newest launch first. */
   limit: number;
+  chain?: SignalsChain;
 }
 
 type SignalFacts = Pick<SignalRow, 'onchain_status' | 'builder_verdict' | 'github_url'>;
@@ -441,6 +447,33 @@ export function shownOnchainScore(status: string, score: number | null, firstRea
 }
 
 export function signalsJson(q: SignalsQuery) {
+  const chain: SignalsChain = q.chain ?? 'all';
+  const elysium = chain === 'hyperliquid' ? [] : elysiumSignalRows(q);
+  // Hyperliquid rows (src/hl): signals only, the agent never trades them. Their post links by "hl:<chain>:<address>".
+  const hlRows = chain === 'elysium' ? [] : hlSignalRows(q.status, q.limit);
+  const hlPosts = postLinks(
+    'signal',
+    hlRows.map((r) => r.ref),
+  );
+  const hyperliquid = hlRows.map(({ ref, ...r }) => ({ ...r, post: hlPosts.get(ref) ?? null }));
+  const when = (r: { launchedAt: unknown; scannedAt: unknown }): number => num(r.launchedAt) ?? num(r.scannedAt) ?? 0;
+  // Merged newest launch first; with one chain the rows keep their own order.
+  const signals = elysium.length && hyperliquid.length ? [...elysium, ...hyperliquid].sort((a, b) => when(b) - when(a)) : [...elysium, ...hyperliquid];
+  const elyCounts = signalCounts();
+  return {
+    generatedAt: now(),
+    status: q.status,
+    chain,
+    count: signals.length,
+    /** The Elysium (Montra) counts, as before; chainCounts has both chains. */
+    counts: elyCounts,
+    chainCounts: { elysium: elyCounts, hyperliquid: hlCounts() },
+    liveMarket: liveMarketInfo(),
+    signals,
+  };
+}
+
+function elysiumSignalRows(q: SignalsQuery) {
   // Newest launch first: the launch time Montra reported, else when the watcher first saw
   // it, else the scan. Never the time of the latest re-scan, which moves old launches up.
   const rows = (
@@ -458,12 +491,14 @@ export function signalsJson(q: SignalsQuery) {
   const launched = launchTimes(rows.map((r) => r.token));
   const xLinks = storedXLinks(rows.map((r) => r.token));
   const calls = callMarketCaps(rows.map((r) => r.token));
-  const signals = rows.map((row) => {
+  return rows.map((row) => {
     const v = signalView(row);
     const n = v.numbers;
     const isSignal = isSiteSignal(row);
     const m = marketNow(v.token, n.marketCapUsd, calls.get(v.token) ?? null);
     return {
+      chain: 'elysium' as const,
+      chainLabel: 'Elysium (Montra)',
       token: v.token,
       name: v.name,
       symbol: v.symbol,
@@ -503,7 +538,6 @@ export function signalsJson(q: SignalsQuery) {
       post: posts.get(v.token) ?? null,
     };
   });
-  return { generatedAt: now(), status: q.status, count: signals.length, counts: signalCounts(), liveMarket: liveMarketInfo(), signals };
 }
 
 /** A cheap fingerprint of the signals table, to know when data/signals.json must be rewritten. */
@@ -514,7 +548,7 @@ export function signalsVersion(): string {
     s: number | null;
   };
   const p = db().prepare(`select count(*) n from posts where kind = 'signal'`).get() as { n: number };
-  return `${r.n}:${r.u ?? 0}:${r.s ?? 0}:${p.n}`;
+  return `${r.n}:${r.u ?? 0}:${r.s ?? 0}:${p.n}:${hlVersion()}`;
 }
 
 // ---------------------------------------------------------------------------

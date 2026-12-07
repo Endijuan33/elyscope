@@ -1,8 +1,9 @@
 /**
  * Poster service (`pnpm poster`): holds no wallet key.
  *
- * - every 15 s: new passing signals -> publish('signal'), and data/signals.json
- *   rewritten when the signals changed;
+ * - every 15 s: new passing signals -> publish('signal'), then the Hyperliquid
+ *   signals (src/hl, Telegram only, signals only, never traded) under the same
+ *   hourly limit, and data/signals.json rewritten when the signals changed;
  * - Telegram long polling: /start /stop /help for anyone (the public signal
  *   bot), and the owner commands (/pause /resume /kill /approve /status);
  * - every 2 s: pending subscriber broadcasts are sent (also the ones queued by
@@ -15,6 +16,7 @@ import { errMsg, logger } from '../log.js';
 import { drainBroadcasts } from '../posting/broadcast.js';
 import { pollCommandsOnce } from '../posting/commands.js';
 import { postPendingSignals } from '../posting/loop.js';
+import { postPendingHlSignals } from '../hl/post.js';
 import { botConfigured } from '../posting/telegram.js';
 import { syncSignalsFile } from '../web/signals-file.js';
 
@@ -40,6 +42,12 @@ async function signalLoop(): Promise<void> {
       if (r.posted || r.stoppedBy) log.info('signal pass', { ...r });
     } catch (err) {
       log.error('signal pass failed', { error: errMsg(err) });
+    }
+    try {
+      const r = await postPendingHlSignals();
+      if (r.posted || (r.stoppedBy && r.stoppedBy !== 'paused')) log.info('hyperliquid signal pass', { ...r });
+    } catch (err) {
+      log.error('hyperliquid signal pass failed', { error: errMsg(err) });
     }
     try {
       if (syncSignalsFile()) log.debug('data/signals.json written');

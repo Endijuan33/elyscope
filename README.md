@@ -59,6 +59,7 @@ pnpm install
 pnpm check-chain        # read-only: chain id, registry addresses, ABIs
 pnpm gen-wallets        # on the server only: AGENT, BUYBACK, DEPLOYER
 pnpm scan               # watch launches, on-chain check, builder check
+pnpm hl                 # Hyperliquid signals only (HyperEVM, HyperCore spot): checks, builder check, never traded
 pnpm poster             # Telegram and X posts, owner commands
 pnpm web                # the public terminal on WEB_HOST:WEB_PORT
 pnpm agent              # the trading agent (dry-run unless DRY_RUN=false)

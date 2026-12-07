@@ -105,6 +105,38 @@ export async function publish<K extends PostKind>(kind: K, ref: string, payload:
   }
 }
 
+/** The ref of a Hyperliquid signal post: "hl:<chain>:<address or token id>". Never a bare address, so never a Montra ref. */
+export const HL_SIGNAL_REF = /^hl:(hyperevm:0x[0-9a-f]{40}|hypercore:0x[0-9a-f]{32})$/;
+
+/**
+ * Posts a Hyperliquid signal (src/hl): Telegram only (bot subscribers and the
+ * optional extra chat), never X. The caller builds the message from its stored
+ * hl_signals row and checks the signal rule itself (pass, GitHub link, no red
+ * flag). Same gates as a Montra signal: PAUSED, dedupe per ref, the shared
+ * hourly signal limit, POST_DRY_RUN. Signals only: it never writes a 'call'
+ * row, so the send function can never buy because of it. Never throws.
+ */
+export async function publishHlSignal(ref: string, msg: Formatted): Promise<PublishResult> {
+  const key = `signal:${ref}`;
+  const prev = inFlight.get(key) ?? Promise.resolve();
+  const run = prev
+    .catch(() => undefined)
+    .then((): Promise<PublishResult> | PublishResult => {
+      if (!HL_SIGNAL_REF.test(ref)) return refuse('signal', ref, 'invalid Hyperliquid signal ref', 'warn');
+      if (isPaused()) return refuse('signal', ref, 'paused');
+      return deliverFormatted('signal', ref, { ...msg, x: null, xReply: null }, config.postDryRun);
+    });
+  inFlight.set(key, run);
+  try {
+    return await run;
+  } catch (err) {
+    log.error('publish failed', { kind: 'signal', ref, error: errMsg(err) });
+    return { posted: false, postIds: [], reason: `error: ${errMsg(err)}` };
+  } finally {
+    if (inFlight.get(key) === run) inFlight.delete(key);
+  }
+}
+
 function refuse(kind: PostKind, ref: string, reason: string, level: 'info' | 'warn' = 'info'): PublishResult {
   log[level]('not posted', { kind, ref, reason });
   return { posted: false, postIds: [], reason };
@@ -182,6 +214,16 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
     default:
       return refuse(kind, ref, `unknown kind ${String(kind)}`, 'warn');
   }
+  return deliverFormatted(kind, ref, msg, dryRun);
+}
+
+/**
+ * The channel part of publish(): dedupe, the hourly signal limit, Telegram
+ * (bot subscribers and the optional extra chat) and X. Shared by publish() and
+ * publishHlSignal(), so a Hyperliquid signal counts against the same hourly
+ * limit and the same one-post-per-ref rule as a Montra signal.
+ */
+async function deliverFormatted(kind: PostKind, ref: string, msg: Formatted, dryRun: boolean): Promise<PublishResult> {
   if (msg.x && hasLink(msg.x)) return refuse(kind, ref, 'internal: the X main post would contain a link', 'warn');
 
   const wantX = X_KINDS.has(kind) && config.xEnabled && msg.x !== null;

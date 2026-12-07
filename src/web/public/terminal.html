@@ -112,7 +112,7 @@
         <div class="p-head">
           <div>
             <h2 class="p-label" id="h-feed">Launch feed</h2>
-            <p class="p-sub">Every new Montra launch the scanner checked, newest launch first.</p>
+            <p class="p-sub">Every new launch the scanner checked on Elysium (Montra) and Hyperliquid, newest launch first. Hyperliquid is signals only.</p>
           </div>
           <span class="p-count num" id="feed-count"></span>
         </div>
@@ -125,6 +125,11 @@
               <button type="button" role="tab" class="t-tab" data-tab="pass" aria-selected="false">Passed</button>
               <button type="button" role="tab" class="t-tab" data-tab="refused" aria-selected="false">Refused</button>
               <button type="button" role="tab" class="t-tab" data-tab="skip" aria-selected="false">Skipped</button>
+            </div>
+            <div class="t-tabs t-chains" role="group" aria-label="Which chain">
+              <button type="button" class="t-tab" data-chain="all" aria-pressed="true">All chains</button>
+              <button type="button" class="t-tab" data-chain="elysium" aria-pressed="false">Elysium</button>
+              <button type="button" class="t-tab" data-chain="hyperliquid" aria-pressed="false" title="HyperEVM and HyperCore spot. Signal only, the agent does not trade these.">Hyperliquid</button>
             </div>
             <input class="t-search" id="feed-search" type="search" placeholder="Search name, ticker or address" aria-label="Search the launch feed" autocomplete="off" spellcheck="false">
           </div>
