@@ -9,7 +9,7 @@
  *   blocking the caller; the poster also drains every few seconds, which picks
  *   up a broadcast another process left behind (crash, restart, one-shot job).
  * - One process sends at a time: a lease in kv (LEASE_KEY) that is renewed
- *   while sending and expires on its own if the holder dies. That keeps the
+ *   before every message and expires on its own if the holder dies. That keeps the
  *   overall rate under Telegram's limit even with several processes.
  * - Limits: at most MAX_PER_SEC messages per second overall and one message
  *   per chat per PER_CHAT_GAP_MS. A 429 pauses the broadcast for retry_after,
@@ -253,6 +253,13 @@ export async function drainBroadcasts(deps: DrainDeps = {}): Promise<DrainResult
         continue;
       }
       for (const chatId of chats) {
+        // Renewed before every message, not once per batch: one slow send (up to the 15 s
+        // request timeout) is shorter than the lease, a batch of slow sends is not. A lease
+        // that ran out mid-batch let a second process send the same broadcast again.
+        if (!takeLease(nowMs(), LEASE_MS)) {
+          res.busy = true;
+          return res;
+        }
         const { outcome, telegramDown } = await sendOne(b, chatId, d);
         progress.run(chatId, outcome === 'sent' ? 1 : 0, outcome === 'failed' ? 1 : 0, outcome === 'blocked' ? 1 : 0, b.id);
         res[outcome] += 1;

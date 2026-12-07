@@ -23,7 +23,7 @@ vi.mock('../../src/config.js', async (importOriginal) => {
 });
 
 import { config, secrets } from '../../src/config.js';
-import { db, kvSet, now, useTestDb } from '../../src/db.js';
+import { db, kvGet, kvSet, now, useTestDb } from '../../src/db.js';
 import {
   broadcastIdle,
   drainBroadcasts,
@@ -362,6 +362,45 @@ describe('broadcasts', () => {
     kvSet(LEASE_KEY, `other-process ${Date.now() - 1}`); // expired: the holder died
     expect((await drainBroadcasts(fakeClock().deps)).sent).toBe(1);
     expect(broadcastRow(post).status).toBe('done');
+  });
+
+  it('keeps its lease through a batch of slow sends, so no second process sends the same broadcast', async () => {
+    addSubscribers([7001, 7002, 7003, 7004, 7005]);
+    const post = queued('6:1');
+    let t = Date.now();
+    const leaseValidAtSend: boolean[] = [];
+    const r = await drainBroadcasts({
+      nowMs: () => t,
+      sleep: async (ms) => {
+        t += ms;
+      },
+      send: async () => {
+        // What another process sees when it looks for the lease right now.
+        const until = Number((kvGet(LEASE_KEY) ?? '').split(' ')[1]);
+        leaseValidAtSend.push(until > t);
+        t += 12_000; // Telegram answers slowly, under its 15 s request timeout
+      },
+    });
+    expect(r).toMatchObject({ sent: 5, busy: false });
+    expect(leaseValidAtSend).toEqual([true, true, true, true, true]);
+    expect(broadcastRow(post)).toMatchObject({ status: 'done', sent: 5 });
+  });
+
+  it('stops at once when another process holds the lease mid-batch', async () => {
+    addSubscribers([8001, 8002, 8003]);
+    const post = queued('7:1');
+    const got: string[] = [];
+    const clock = fakeClock();
+    const r = await drainBroadcasts({
+      ...clock.deps,
+      send: async (chatId) => {
+        got.push(chatId);
+        if (chatId === '8001') kvSet(LEASE_KEY, `other-process ${clock.deps.nowMs() + 30_000}`);
+      },
+    });
+    expect(got).toEqual(['8001']); // 8002 and 8003 are the other process's to send
+    expect(r.busy).toBe(true);
+    expect(broadcastRow(post)).toMatchObject({ status: 'pending', sent: 1, cursor: 8001 });
   });
 });
 
