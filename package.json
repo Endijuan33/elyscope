@@ -1,0 +1,53 @@
+{
+  "name": "elyscope-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Elyscope: Montra launch signals, builder checks, a risk-capped trading agent, buyback and weekly settlement on Elysium.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "gen-wallets": "tsx scripts/gen-wallets.ts",
+    "gen-wallets:test": "tsx scripts/gen-wallets.ts --test",
+    "check-chain": "tsx scripts/check-chain.ts",
+    "scan": "tsx src/services/scan.ts",
+    "poster": "tsx src/services/poster.ts",
+    "web": "tsx src/services/web.ts",
+    "agent": "ELYSCOPE_KEY_ROLES=AGENT tsx src/services/agent.ts",
+    "jobs": "ELYSCOPE_KEY_ROLES=AGENT,BUYBACK tsx src/services/jobs.ts",
+    "jobs:run": "ELYSCOPE_KEY_ROLES=AGENT,BUYBACK tsx src/jobs/run.ts",
+    "capital": "tsx scripts/capital.ts",
+    "launch": "ELYSCOPE_KEY_ROLES=DEPLOYER tsx scripts/launch.ts",
+    "launch:test": "ELYSCOPE_KEY_ROLES=DEPLOYER,TEST_AGENT,TEST_BUYBACK,TEST_TRADER tsx scripts/launch.ts --test",
+    "verify-splitter": "tsx scripts/verify-splitter.ts",
+    "preflight": "tsx scripts/preflight.ts",
+    "self-test": "ELYSCOPE_KEY_ROLES=AGENT tsx scripts/self-test.ts",
+    "dryrun-report": "tsx scripts/dryrun-report.ts"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "dotenv": "^16.6.1",
+    "viem": "^2.58.10",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^20.19.43",
+    "eslint": "^9.39.5",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^3.2.7"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "better-sqlite3",
+      "esbuild"
+    ]
+  }
+}

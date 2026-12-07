@@ -1,0 +1,42 @@
+{
+  "maxTradeUsd": 10,
+  "maxOpenPositions": 3,
+  "maxTradesPerDay": 10,
+  "dailyLossStopUsd": -10,
+  "totalDrawdownStopPct": -50,
+  "gasReserveHype": 0.1,
+  "slippageBps": 150,
+  "minOnchainScore": 70,
+  "buyWithoutGithub": false,
+  "noGithubSizePct": 50,
+  "weakBuilderSizePct": 75,
+  "maxSellImpactPct": 5,
+  "callMaxAgeSec": 600,
+  "exits": {
+    "stopLossPct": -35,
+    "trailingStopPct": 25,
+    "takeProfit": [{ "atMultiple": 2, "sellPct": 50 }],
+    "liquidityBreakPct": 30,
+    "timeStopHours": 48
+  },
+  "posting": { "maxPostsPerHour": 6, "minScore": 60 },
+  "capital": { "startingUsd": 100 },
+  "fees": { "schedule": "every 6h" },
+  "buyback": {
+    "schedule": "daily 21:00",
+    "minBalanceHype": 0.25,
+    "maxClipHype": 0.5,
+    "maxClipImpactPct": 2
+  },
+  "settlement": {
+    "schedule": "weekly sun 20:00",
+    "minProfitUsd": 20,
+    "buybackPct": 60,
+    "costsPct": 10,
+    "staysPct": 30,
+    "liveApprovalsRequired": 2
+  },
+  "launch": { "maxFirstBuyHype": 0 },
+  "testTrade": { "maxHype": 0.05 },
+  "timezone": "Africa/Tunis"
+}

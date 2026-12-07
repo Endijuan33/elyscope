@@ -1,0 +1,171 @@
+{
+ "address": "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9",
+ "name": "Hermes",
+ "symbol": "HERMES",
+ "imageUrl": "https://api.montramarkets.xyz/metadata/bb0c65fd-60f5-4a46-b460-1a2c08016ef5/image",
+ "creator": "0x5de2e99dc37431b8aa15419d50345a38e030cd18",
+ "poolId": "0x3fe54b898fbf73073b994e23112fee747657b97f5fdcca27424a1c00b4d641a8",
+ "quote": {
+  "address": "0x0000000000000000000000000000000000000000",
+  "symbol": "HYPE",
+  "decimals": 18,
+  "native": true,
+  "usd": 62.652,
+  "usdSource": "hypercore",
+  "usdAt": 1796591461431
+ },
+ "supply": "1000000000000000000000000000",
+ "burned": "21979765599457067780743470",
+ "price": "0.000006174255727277873519140979430661",
+ "priceUsd": 0.0003868294698254134,
+ "marketCap": "6038.547033641200535488081905941716910768",
+ "marketCapUsd": 378327.0487516885,
+ "volume24h": "10304469504452929554435",
+ "volume24hUsd": 645595.623364608,
+ "change24hPct": null,
+ "holders": 782,
+ "swaps": 7863,
+ "launchedAt": 1796585008000,
+ "lastTradeAt": 1796591493000,
+ "totalFeePips": 50000,
+ "recipient": "0x3ebd5cfb130cbf604847f530197c9ffd5d505062",
+ "recipientKind": "splitter",
+ "liquiditySealed": false,
+ "rewardsReceived": "0",
+ "trend": 38.094352,
+ "volume1h": "3975486210883621271801",
+ "volume1hUsd": 249072.16202892,
+ "traders1h": 152,
+ "graduation": {
+  "stage": "graduated",
+  "progressBps": 10000,
+  "graduatedAt": 1796585192000
+ },
+ "lpLine": {
+  "progressBps": 10000,
+  "active": false,
+  "activeAt": null
+ },
+ "montra": null,
+ "description": "The house token of HERMES, 500x to 1,000x perps on Elysium. hermesliquid.xyz",
+ "metadata": {
+  "name": "Hermes",
+  "image": "ipfs://bafkreihrsf4jmgumvece2romwzcuadgosnlm6w6kdticpke25mtjkzpazi",
+  "symbol": "HERMES",
+  "twitter": "https://x.com/hermesliquid",
+  "website": "https://hermesliquid.xyz/",
+  "description": "The house token of HERMES, 500x to 1,000x perps on Elysium. hermesliquid.xyz"
+ },
+ "metadataUri": "ipfs://bafkreigze3yhz6pvpgaz52i3tikwu77wfxrtwdirah4oycezclpxs265vy",
+ "launchTx": "0x5226ea9d24ac203dd855b4a6277ec2ae2114503103f41a4af1a9df70e5e9270a",
+ "launchBlock": 18709902,
+ "firstBuy": {
+  "in": "1000000000000000000",
+  "out": "21979765599457067780739644"
+ },
+ "pool": {
+  "hook": "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec",
+  "quoteIsCurrency0": true,
+  "tickSpacing": 200,
+  "totalFeePips": 50000,
+  "totalFeeMinPips": 18000,
+  "protocolFeePips": 4000,
+  "lpFeePips": 10000,
+  "feeLocked": true,
+  "feeFixed": true,
+  "lastFeeChangeAt": null,
+  "earlyBuyFeeStartPips": 0,
+  "earlyBuyFeeWindow": 0,
+  "earlyBuyFeeUntil": 0,
+  "liquidityPolicy": "0x0000000000000000000000000000000000000000",
+  "liquiditySealed": false,
+  "seed": {
+   "tickLower": -887200,
+   "tickUpper": 169800,
+   "liquidity": "205600513195795932137885",
+   "dust": "3826"
+  },
+  "lpFeeChargedPips": 0,
+  "graduationTicks": 28200,
+  "graduationTick": 141600,
+  "graduatedBlock": 18711480,
+  "lpLineTicks": 49600,
+  "lpLineTick": 120200,
+  "lpActiveBlock": null
+ },
+ "stats": {
+  "swaps": 7863,
+  "buys": 4456,
+  "sells": 3407,
+  "volume": "10304469504452929554435",
+  "hookFees": "529398574051551310151",
+  "protocolFees": "42351885924124101485",
+  "creatorFees": "487046688127427208666",
+  "creatorClaimed": "466087489707912304013",
+  "harvestedQuote": "0",
+  "burnedTokens": "21979765599457067780743470",
+  "outsideLiquidityEvents": 63,
+  "firstTradeAt": 1796585008000
+ },
+ "rewards": {
+  "received": "0",
+  "claimed": "0",
+  "pushed": "0",
+  "bounties": "0",
+  "distributions": 0,
+  "lastDistributionAt": null,
+  "periodFinish": null,
+  "streamDuration": 3600,
+  "pushBountyBps": 25,
+  "pushFloor": "0"
+ },
+ "splitter": {
+  "address": "0x3ebd5cfb130cbf604847f530197c9ffd5d505062",
+  "recipients": [
+   "0x60fb766829a5352a06a372df150693037f16cec8",
+   "0xe05e05dc80572e8a946442ecfa6f9a7de02965f3"
+  ],
+  "shares": [
+   2174,
+   7826
+  ]
+ },
+ "config": {
+  "id": 3,
+  "totalFeePips": 50000,
+  "lpFeePips": 10000,
+  "protocolFeePips": 4000
+ },
+ "live": {
+  "sqrtPriceX96": "32283162427393106131225155174025",
+  "tick": 120205,
+  "poolLpFee": 0,
+  "activeLiquidity": "208301920203862750236187",
+  "totalFee": 50000,
+  "lpFee": 0,
+  "protocolFee": 4000,
+  "creatorFee": 46000,
+  "effectiveTotalFee": "50000",
+  "buyFee": 50000,
+  "buyEffectiveTotalFee": "50000",
+  "coreProtocolFeeZeroForOne": 0,
+  "coreProtocolFeeOneForZero": 0,
+  "pendingCreator": "21309840998212783118",
+  "tab": "0",
+  "harvestableQuote": "0",
+  "harvestableToken": "0",
+  "pendingProtocol": "1853029652018502773",
+  "creatorClaimable": "21309840998212783118",
+  "lpLineHeldSeconds": 249,
+  "lpLineHoldSeconds": 600
+ },
+ "liquidity": {
+  "active": "205600513195795932137885",
+  "outside": "0",
+  "outsideShareBps": 0,
+  "outsidePositions": 21,
+  "briefPositions": 0,
+  "rivalPools": 0,
+  "rivalShare24hBps": 0
+ }
+}

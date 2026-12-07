@@ -1,0 +1,65 @@
+/** Reads of the scanner's signals table (phase 1 + 1b) for the agent. */
+import { db } from '../db.js';
+import type { SignalMeta } from './journal.js';
+import { AGENT_PARAMS } from './params.js';
+
+export interface SignalRow {
+  token: string;
+  name: string | null;
+  symbol: string | null;
+  scanned_at: number;
+  onchain_status: string;
+  onchain_score: number;
+  onchain_reasons: string;
+  github_url: string | null;
+  builder_score: number | null;
+  builder_verdict: string | null;
+  builder_reasons: string | null;
+  builder_checked_at: number | null;
+  updated_at: number;
+}
+
+const COLUMNS = `s.token, s.name, s.symbol, s.scanned_at, s.onchain_status, s.onchain_score, s.onchain_reasons, s.github_url,
+  s.builder_score, s.builder_verdict, s.builder_reasons, s.builder_checked_at, s.updated_at`;
+
+/** Signals scanned within signalMaxAgeSec that the agent has not traded in this mode yet, newest first. */
+export function candidateSignals(nowSec: number, dryRun: boolean): SignalRow[] {
+  return db()
+    .prepare(
+      // Only on-chain PASS signals are buy candidates. Taking every recent signal let
+      // the ~330 junk launches an hour fill all the slots and starve the rare pass
+      // (seen live: the only pass of a 4 h window was never evaluated).
+      `select ${COLUMNS} from signals s
+       where s.scanned_at >= ?
+         and s.onchain_status = 'pass'
+         and not exists (select 1 from positions p where p.token = lower(s.token) and p.dry_run = ?)
+       order by s.scanned_at desc
+       limit ?`,
+    )
+    .all(nowSec - AGENT_PARAMS.signalMaxAgeSec, dryRun ? 1 : 0, AGENT_PARAMS.maxCandidates) as SignalRow[];
+}
+
+export function signalByToken(token: string): SignalRow | undefined {
+  return db()
+    .prepare(`select ${COLUMNS} from signals s where s.token = ?`)
+    .get(token.toLowerCase()) as SignalRow | undefined;
+}
+
+export function metaOf(sig: SignalRow | undefined, fallbackVerdict: string | null = null): SignalMeta {
+  return {
+    onchainScore: sig?.onchain_score ?? null,
+    builderScore: sig?.builder_score ?? null,
+    builderVerdict: sig?.builder_verdict ?? fallbackVerdict,
+    githubUrl: sig?.github_url ?? null,
+  };
+}
+
+/** A JSON string[] column, tolerant of bad data. */
+export function parseReasons(json: string | null): string[] {
+  try {
+    const v: unknown = JSON.parse(json ?? '[]');
+    return Array.isArray(v) ? v.map((x) => String(x)) : [];
+  } catch {
+    return [];
+  }
+}

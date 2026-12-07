@@ -1,0 +1,296 @@
+/**
+ * SQLite storage (better-sqlite3, WAL). One file shared by every process:
+ * scanner, agent, poster, jobs and the read-only web server.
+ *
+ * Conventions:
+ * - Addresses are stored lowercase.
+ * - On-chain amounts are stored as decimal strings of wei / token base units
+ *   (bigint safe). Use toWei()/fromWei() helpers, never floats, for amounts.
+ * - Timestamps are unix seconds.
+ * - A value that is not known is NULL, never 0.
+ */
+import Database from 'better-sqlite3';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { config } from './config.js';
+
+export type DB = Database.Database;
+
+const SCHEMA = `
+create table if not exists kv (
+  k text primary key,
+  v text not null,
+  updated_at integer not null
+);
+
+-- every Montra launch the watcher has seen (TokenLaunched + API cross-check)
+create table if not exists launches (
+  token text primary key,
+  creator text,
+  pool_id text,
+  config_id integer,
+  quote text,
+  fee_recipient text,
+  fee_locked integer,
+  first_buy_in text,
+  first_buy_out text,
+  block_number integer,
+  tx_hash text,
+  log_index integer,
+  launched_at integer,
+  hook text,
+  hook_known integer,
+  source text not null,
+  api_json text,
+  first_seen_at integer not null
+);
+create index if not exists launches_block on launches(block_number);
+
+-- latest scan result per token: on-chain checks (phase 1) + builder check (phase 1b)
+create table if not exists signals (
+  token text primary key,
+  name text,
+  symbol text,
+  scanned_at integer not null,
+  onchain_status text not null,          -- 'pass' | 'refused' | 'skip'
+  onchain_score integer not null,
+  onchain_reasons text not null,         -- JSON string[]
+  checks_json text not null,             -- JSON Record<checkName, {pass, value, reason}>
+  raw_json text not null,                -- JSON raw numbers the checks used
+  github_url text,
+  github_source text,
+  github_others text,                    -- JSON string[]
+  builder_score integer,
+  builder_verdict text,                  -- 'ok' | 'weak' | 'none' | 'unknown' | 'red_flag'
+  builder_reasons text,                  -- JSON string[]
+  builder_facts text,                    -- JSON raw facts
+  builder_checked_at integer,
+  updated_at integer not null
+);
+create index if not exists signals_scanned on signals(scanned_at);
+
+-- append-only audit of every scan run
+create table if not exists scan_runs (
+  id integer primary key autoincrement,
+  token text not null,
+  at integer not null,
+  status text not null,
+  score integer not null,
+  reasons text not null,
+  checks_json text not null,
+  raw_json text not null
+);
+create index if not exists scan_runs_token on scan_runs(token);
+
+create table if not exists github_cache (
+  url text primary key,
+  etag text,
+  status integer not null,
+  body text,
+  fetched_at integer not null
+);
+
+-- every message (or dry-run print) per channel; unique so a token posts once ever
+create table if not exists posts (
+  id integer primary key autoincrement,
+  kind text not null,                    -- 'signal' | 'call' | 'exit' | 'buyback' | 'settlement' | 'recap' | 'alert'
+  ref text not null,                     -- token address, position id, week, ...
+  channel text not null,                 -- 'telegram' | 'x' | 'x_reply' | 'console'
+  dry_run integer not null,
+  message_id text,
+  body text not null,
+  created_at integer not null,
+  unique (kind, ref, channel, dry_run)
+);
+create index if not exists posts_created on posts(created_at);
+
+-- the agent's journal: every decision and refusal with reasons
+create table if not exists decisions (
+  id integer primary key autoincrement,
+  at integer not null,
+  token text,
+  action text not null,                  -- 'buy' | 'skip' | 'sell' | 'hold' | 'refused'
+  stage text not null,                   -- 'onchain' | 'builder' | 'gate' | 'sizing' | 'risk' | 'post' | 'send' | 'exit'
+  reason text not null,
+  onchain_score integer,
+  builder_score integer,
+  builder_verdict text,
+  github_url text,
+  size_wei text,
+  size_usd real,
+  data_json text,
+  dry_run integer not null
+);
+create index if not exists decisions_at on decisions(at);
+
+create table if not exists positions (
+  id integer primary key autoincrement,
+  token text not null,
+  opened_at integer not null,
+  closed_at integer,
+  status text not null,                  -- 'open' | 'closed'
+  dry_run integer not null,
+  cost_wei text not null,                -- HYPE spent, fees included
+  tokens_bought text not null,
+  tokens_left text not null,
+  proceeds_wei text not null default '0',
+  peak_value_wei text,
+  tp_done text not null default '[]',
+  exit_reason text,
+  builder_verdict text,
+  call_post_id integer
+);
+create index if not exists positions_status on positions(status, dry_run);
+
+create table if not exists trades (
+  id integer primary key autoincrement,
+  position_id integer,
+  token text not null,
+  side text not null,                    -- 'buy' | 'sell'
+  at integer not null,
+  dry_run integer not null,
+  amount_in text not null,
+  amount_out text,
+  quoted_out text,
+  min_out text,
+  usd_per_hype real,
+  usd_source text,
+  tx_hash text,
+  status text not null,                  -- 'simulated' | 'confirmed' | 'failed'
+  reason text
+);
+create index if not exists trades_at on trades(at);
+
+-- the send function's ledger: every attempt, allowed or refused
+create table if not exists sends (
+  id integer primary key autoincrement,
+  at integer not null,
+  role text not null,
+  purpose text not null,
+  to_addr text not null,
+  value_wei text not null,
+  value_usd real,
+  usd_source text,
+  dry_run integer not null,
+  status text not null,                  -- 'simulated' | 'sent' | 'confirmed' | 'failed' | 'refused'
+  reason text,
+  tx_hash text,
+  gas_used text,
+  ref text
+);
+create index if not exists sends_at on sends(at);
+
+-- capital, never profit: the starting $100, fee deposits, manual top-ups
+create table if not exists capital_events (
+  id integer primary key autoincrement,
+  at integer not null,
+  type text not null,                    -- 'start' | 'fee_in' | 'top_up'
+  amount_wei text not null,
+  usd_per_hype real,
+  tx_hash text,
+  note text,
+  dry_run integer not null
+);
+
+create table if not exists collections (
+  id integer primary key autoincrement,
+  at integer not null,
+  role text not null,
+  amount_wei text not null,
+  distribute_tx text,
+  collect_tx text,
+  dry_run integer not null,
+  status text not null,
+  note text
+);
+
+create table if not exists burns (
+  id integer primary key autoincrement,
+  at integer not null,
+  source text not null,                  -- 'buyback' | 'settlement'
+  hype_in_wei text not null,
+  tokens_bought text,
+  tokens_burned text,
+  swap_tx text,
+  burn_tx text,
+  supply_before text,
+  supply_after text,
+  dry_run integer not null,
+  status text not null,
+  note text
+);
+
+create table if not exists settlements (
+  id integer primary key autoincrement,
+  week text not null,
+  at integer not null,
+  dry_run integer not null,
+  status text not null,                  -- 'done' | 'rolled' | 'skipped' | 'pending_approval' | 'approved' | 'failed'
+  wallet_value_wei text,
+  capital_in_wei text,
+  taken_out_wei text,
+  hwm_before_wei text,
+  profit_wei text,
+  buyback_wei text,
+  costs_wei text,
+  stays_wei text,
+  hwm_after_wei text,
+  wallet_after_wei text,
+  usd_per_hype real,
+  reason text,
+  txs_json text,
+  approved_by text,
+  unique (week, dry_run)
+);
+
+create table if not exists alerts (
+  id integer primary key autoincrement,
+  at integer not null,
+  kind text not null,
+  message text not null,
+  sent integer not null
+);
+`;
+
+let instance: DB | null = null;
+
+function open(path: string): DB {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const d = new Database(path);
+  d.pragma('journal_mode = WAL');
+  d.pragma('busy_timeout = 5000');
+  d.exec(SCHEMA);
+  return d;
+}
+
+/** The shared database handle for this process. */
+export function db(): DB {
+  if (!instance) instance = open(config.dbPath);
+  return instance;
+}
+
+/** Tests only: replace the handle with a fresh in-memory database. */
+export function useTestDb(): DB {
+  instance = open(':memory:');
+  return instance;
+}
+
+export const now = (): number => Math.floor(Date.now() / 1000);
+
+export function kvGet(k: string): string | undefined {
+  const row = db().prepare('select v from kv where k = ?').get(k) as { v: string } | undefined;
+  return row?.v;
+}
+
+export function kvSet(k: string, v: string): void {
+  db()
+    .prepare(
+      'insert into kv (k, v, updated_at) values (?, ?, ?) on conflict(k) do update set v = excluded.v, updated_at = excluded.updated_at',
+    )
+    .run(k, v, now());
+}
+
+/** JSON.stringify that writes bigints as decimal strings. */
+export function toJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) => (typeof x === 'bigint' ? x.toString() : x));
+}

@@ -1,0 +1,65 @@
+/**
+ * The poster's signal pass: finds stored signals that should be posted and
+ * hands each one to publish('signal'), which re-checks every gate itself.
+ *
+ * A signal is a candidate when it is an on-chain pass with a score at or above
+ * risk.posting.minScore, its builder check is stored, it is fresh (completed in
+ * the last SIGNAL_MAX_AGE_SEC, so a backlog never floods the channel after a
+ * restart or after POST_DRY_RUN is flipped), and it has no Telegram post in the
+ * current posting mode yet. Oldest first; stops at the hourly limit.
+ */
+import { config } from '../config.js';
+import { db, now } from '../db.js';
+import { errMsg, logger } from '../log.js';
+import { loadRisk } from '../risk.js';
+import { isPaused } from '../state.js';
+import { publish, telegramBackingOff } from './index.js';
+
+const log = logger('poster');
+
+export const SIGNAL_MAX_AGE_SEC = 6 * 3600;
+
+export function pendingSignals(limit = 25, nowSec = now()): string[] {
+  const minScore = loadRisk().posting.minScore;
+  const rows = db()
+    .prepare(
+      `select s.token from signals s
+       where s.onchain_status = 'pass' and s.onchain_score >= ? and s.builder_verdict is not null
+         and max(coalesce(s.builder_checked_at, 0), s.scanned_at) >= ?
+         and not exists (
+           select 1 from posts p where p.kind = 'signal' and p.ref = lower(s.token) and p.channel = 'telegram' and p.dry_run = ?
+         )
+       order by max(coalesce(s.builder_checked_at, 0), s.scanned_at) asc, s.token asc
+       limit ?`,
+    )
+    .all(minScore, nowSec - SIGNAL_MAX_AGE_SEC, config.postDryRun ? 1 : 0, limit) as Array<{ token: string }>;
+  return rows.map((r) => r.token.toLowerCase());
+}
+
+export interface SignalPass {
+  candidates: number;
+  posted: number;
+  stoppedBy: string | null;
+}
+
+export async function postPendingSignals(): Promise<SignalPass> {
+  if (isPaused()) return { candidates: 0, posted: 0, stoppedBy: 'paused' };
+  if (!config.postDryRun && telegramBackingOff()) return { candidates: 0, posted: 0, stoppedBy: 'telegram backing off' };
+  let tokens: string[];
+  try {
+    tokens = pendingSignals();
+  } catch (err) {
+    log.error('could not list pending signals', { error: errMsg(err) });
+    return { candidates: 0, posted: 0, stoppedBy: 'error' };
+  }
+  let posted = 0;
+  for (const token of tokens) {
+    const r = await publish('signal', token, { token: token as `0x${string}` });
+    if (r.posted) posted += 1;
+    const reason = r.reason ?? '';
+    if (reason.startsWith('rate limited') || reason === 'paused' || reason.startsWith('telegram')) {
+      return { candidates: tokens.length, posted, stoppedBy: reason };
+    }
+  }
+  return { candidates: tokens.length, posted, stoppedBy: null };
+}

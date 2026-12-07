@@ -1,16 +1,73 @@
-## Hi there 👋
+<p align="center">
+  <img src="https://raw.githubusercontent.com/elyscope/elyscope/main/assets/brand/logo-eye-192.png" width="120" alt="Elyscope">
+</p>
 
-<!--
-**elyscope/elyscope** is a ✨ _special_ ✨ repository because its `README.md` (this file) appears on your GitHub profile.
+# Elyscope ($ESCOPE)
 
-Here are some ideas to get you started:
+Elyscope watches every new token launch on Montra (Elysium), checks it on-chain and looks for a real builder behind it on GitHub. Launches that pass are posted as signals. A risk-capped trading agent trades only those signals, and the fees and profits flow back into $ESCOPE.
 
-- 🔭 I’m currently working on ...
-- 🌱 I’m currently learning ...
-- 👯 I’m looking to collaborate on ...
-- 🤔 I’m looking for help with ...
-- 💬 Ask me about ...
-- 📫 How to reach me: ...
-- 😄 Pronouns: ...
-- ⚡ Fun fact: ...
--->
+Site: [elyscope.fun](https://elyscope.fun)
+
+> **Status: public testing.** The agent runs in dry-run until its go-live checklist is clean. Not financial advice.
+
+## Tokenomics
+
+**2% fee on every swap.** Montra keeps 0.4% as its protocol fee. The creator share (1.6%, or 1.3% once the pool passes Montra's LP line) goes to a permanent on-chain FeeSplitter:
+
+- **50% Buyback & Burn:** buys back $ESCOPE and burns it permanently
+- **50% Agent Pot:** trading capital for the Elyscope agent
+
+**Agent weekly profit**, counted only above the previous high, so a loss has to be won back first:
+
+- **60% Buyback & Burn:** more $ESCOPE bought back and burned
+- **30% Agent Wallet:** stays in the agent so it trades bigger
+- **10% Running Costs:** servers, APIs and data
+
+The loop: more volume brings more fees, more burns and a bigger agent. That means more profit and even more burns.
+
+**Transparency:** the agent wallet, every trade and every burn are public on-chain, with a weekly recap on X.
+
+## How a signal is made
+
+1. **On-chain check.** Every Montra launch is read from the chain: its pool, hook and fees, and whether it can actually be sold. Anything that fails is refused with a reason.
+2. **Builder check.** Elysium is the house of the builders: Elyscope looks for a real GitHub repository and builder behind the token. It only reads code, it never runs it.
+3. **Signal.** A launch that passes gets a score from 0 to 100 and is posted to Telegram, X and the site.
+4. **Trade.** The agent may buy only a posted signal, after the call is public, and only within its limits.
+
+## Agent limits
+
+The limits live in [`config/risk.json`](config/risk.json), and every transaction is checked against them:
+
+- at most $10 per trade, 3 open positions and 10 trades a day
+- a daily loss stop and a total drawdown stop that halts trading
+- exits: stop loss, trailing stop, partial take profit at 2x, a liquidity break check and a time stop
+- no token without a passing on-chain check, and no token without a builder unless that is switched on
+
+## Safety
+
+- Private keys exist only in `.env` on the server (chmod 600, git-ignored). They are generated there by `pnpm gen-wallets`, which prints public addresses only.
+- Every transaction goes through one function, `sendTx()` in [`src/sender.ts`](src/sender.ts). It enforces every limit and sends only when `DRY_RUN=false` both at startup and in `.env` at that moment, and no `KILL` file exists.
+- `KILL` stops everything, sells included. `/pause` in Telegram stops new buys and posts but lets open positions close.
+- Unknown numbers stay "unknown", never zero.
+
+## Run it
+
+```bash
+pnpm install
+pnpm check-chain        # read-only: chain id, registry addresses, ABIs
+pnpm gen-wallets        # on the server only: AGENT, BUYBACK, DEPLOYER
+pnpm scan               # watch launches, on-chain check, builder check
+pnpm poster             # Telegram and X posts, owner commands
+pnpm web                # the public terminal on WEB_HOST:WEB_PORT
+pnpm agent              # the trading agent (dry-run unless DRY_RUN=false)
+pnpm jobs               # fees, buyback and burn, weekly settlement, recap, alerts
+pnpm launch --dry-run   # launch table and simulation, never sends without --confirm
+pnpm preflight          # the go-live checklist
+pnpm test && pnpm typecheck && pnpm lint
+```
+
+Server setup: [`deploy/VPS.md`](deploy/VPS.md). The systemd units run the compiled code, and each service holds only the wallet keys it needs.
+
+---
+
+Not financial advice. Trading results are not guaranteed. $ESCOPE is not live yet; everything here is in public testing.

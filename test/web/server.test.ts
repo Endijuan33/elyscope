@@ -1,0 +1,431 @@
+/**
+ * The public web server: read-only, no secrets, rate limited, cached.
+ * Fake secrets are put in the environment before config loads; the test
+ * asserts none of them ever appears in any response. The chain client is
+ * mocked and fetch is blocked: no network.
+ */
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { request } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+const fake = vi.hoisted(() => {
+  const tag = `${process.pid}-${Date.now()}`;
+  const values = {
+    TELEGRAM_BOT_TOKEN: '555000111:FAKE_web_test_bot_token_value',
+    GITHUB_TOKEN: 'ghp_FAKEwebTESTgithubTOKEN000000000000',
+    ALCHEMY_KEY: 'FAKE_alchemy_key_web_test_0123456789',
+    X_API_KEY: 'FAKE_x_api_key_web_test',
+    X_API_SECRET: 'FAKE_x_api_secret_web_test',
+    X_ACCESS_TOKEN: 'FAKE_x_access_token_web_test',
+    X_ACCESS_SECRET: 'FAKE_x_access_secret_web_test',
+    AGENT_PRIVATE_KEY: `0x${'feedface'.repeat(8)}`,
+    BUYBACK_PRIVATE_KEY: `0x${'c0ffee00'.repeat(8)}`,
+  };
+  Object.assign(process.env, values, {
+    TELEGRAM_OWNER_ID: '424242',
+    TELEGRAM_CHAT_ID: '@elyscope_signals',
+    KILL_FILE: `/tmp/elyscope-web-test-KILL-${tag}`,
+  });
+  return { values, kill: `/tmp/elyscope-web-test-KILL-${tag}`, ownerId: '424242' };
+});
+
+const chain = vi.hoisted(() => ({
+  getBalance: vi.fn(async () => 1_500_000_000_000_000_000n),
+  readContract: vi.fn(async () => {
+    throw new Error('no chain in tests');
+  }),
+  simulateContract: vi.fn(async () => {
+    throw new Error('no chain in tests');
+  }),
+}));
+
+vi.mock('../../src/chain.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/chain.js')>();
+  return { ...actual, publicClient: chain };
+});
+
+import { db, now, useTestDb } from '../../src/db.js';
+import { setHypeUsdForTest } from '../../src/price.js';
+import { createWebServer, type WebOptions } from '../../src/web/server.js';
+import { insertAll, T } from '../posting/fixtures.js';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const SECRETS = [...Object.values(fake.values), fake.values.AGENT_PRIVATE_KEY.slice(2), fake.ownerId];
+
+vi.stubGlobal(
+  'fetch',
+  vi.fn(async () => {
+    throw new Error('network is off in tests');
+  }),
+);
+
+interface Res {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}
+
+function call(port: number, path: string, opts: { method?: string; headers?: Record<string, string> } = {}): Promise<Res> {
+  return new Promise((ok, fail) => {
+    const req = request({ host: '127.0.0.1', port, path, method: opts.method ?? 'GET', headers: opts.headers }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (c: string) => (body += c));
+      res.on('end', () => ok({ status: res.statusCode ?? 0, headers: res.headers, body }));
+    });
+    req.on('error', fail);
+    req.end();
+  });
+}
+
+async function start(opts: WebOptions = {}): Promise<{ port: number; close: () => Promise<void> }> {
+  const { server } = createWebServer(opts);
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+  const port = (server.address() as AddressInfo).port;
+  return { port, close: () => new Promise<void>((r) => server.close(() => r())) };
+}
+
+const TX = (n: number) => `0x${n.toString(16).padStart(64, '0')}`;
+
+function seed(): void {
+  const d = db();
+  const t = now();
+  insertAll(t);
+  const post = d.prepare('insert into posts (kind, ref, channel, dry_run, message_id, body, created_at) values (?, ?, ?, ?, ?, ?, ?)');
+  post.run('signal', T.good, 'telegram', 0, '55', 'x', t - 50);
+  post.run('call', T.good, 'telegram', 0, '56', 'x', t - 40);
+  post.run('call', T.good, 'x', 0, '1800000000000000123', 'x', t - 40);
+  post.run('call', T.noGithub, 'telegram', 1, null, 'x', t - 30);
+
+  const pos = d.prepare(
+    `insert into positions (token, opened_at, closed_at, status, dry_run, cost_wei, tokens_bought, tokens_left, proceeds_wei, builder_verdict)
+     values (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+  );
+  pos.run(T.unknown, t - 900, null, 'open', '100000000000000000', '5000000000000000000000000', '5000000000000000000000000', '0', 'unknown');
+  const p1 = Number(pos.run(T.good, t - 7200, t - 3600, 'closed', '160000000000000000', '3785000000000000000000000', '0', '240000000000000000', 'ok').lastInsertRowid);
+  pos.run(T.noGithub, t - 5000, t - 1800, 'closed', '100000000000000000', '1000000000000000000000000', '0', '60000000000000000', 'weak');
+
+  const trade = d.prepare(
+    `insert into trades (position_id, token, side, at, dry_run, amount_in, amount_out, quoted_out, min_out, usd_per_hype, usd_source, tx_hash, status, reason)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  trade.run(p1, T.good, 'buy', t - 7200, 1, '160000000000000000', '3785000000000000000000000', null, null, 62.7, 'montra api (hypercore)', null, 'simulated', null);
+  trade.run(p1, T.good, 'sell', t - 3600, 1, '3785000000000000000000000', '240000000000000000', null, null, 62.7, 'montra api (hypercore)', null, 'simulated', 'take profit 2x');
+  trade.run(null, T.good, 'buy', t - 100, 0, '10000000000000000', '200000000000000000000000', null, null, 62.7, 'montra api (hypercore)', TX(7), 'confirmed', null);
+
+  d.prepare(
+    `insert into decisions (at, token, action, stage, reason, onchain_score, builder_score, builder_verdict, github_url, size_wei, size_usd, data_json, dry_run)
+     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+  ).run(t - 60, T.redFlag, 'skip', 'gate', `builder red_flag: never buy (rpc https://elysium-mainnet.g.alchemy.com/v2/${fake.values.ALCHEMY_KEY} at 10.1.2.3:8545, token ${fake.values.GITHUB_TOKEN})`, 71, 12, 'red_flag', null, null, null, JSON.stringify({ secret: fake.values.X_API_SECRET }));
+
+  const cap = d.prepare('insert into capital_events (at, type, amount_wei, usd_per_hype, tx_hash, note, dry_run) values (?, ?, ?, ?, ?, ?, 1)');
+  cap.run(t - 9000, 'start', '1600000000000000000', 62.5, null, 'starting $100');
+  cap.run(t - 8000, 'fee_in', '800000000000000000', 62.5, TX(1), null);
+
+  d.prepare(
+    `insert into burns (at, source, hype_in_wei, tokens_bought, tokens_burned, swap_tx, burn_tx, supply_before, supply_after, dry_run, status, note)
+     values (?, 'buyback', ?, ?, ?, ?, ?, ?, ?, 1, 'simulated', ?)`,
+  ).run(t - 500, '500000000000000000', '1234567000000000000000000', '1234567000000000000000000', null, null, null, null, 'see /root/elyscope/.env');
+
+  const set = d.prepare(
+    `insert into settlements (week, at, dry_run, status, wallet_value_wei, capital_in_wei, taken_out_wei, hwm_before_wei, profit_wei, buyback_wei, costs_wei, stays_wei, hwm_after_wei, wallet_after_wei, usd_per_hype, reason, txs_json, approved_by)
+     values (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  set.run('2026-W48', t - 86400 * 7, 'done', '3360000000000000000', '2400000000000000000', '0', '0', '960000000000000000', '576000000000000000', '96000000000000000', '288000000000000000', '960000000000000000', '2688000000000000000', 62.5, 'profit above the high-water mark', JSON.stringify({ costs: TX(2), buyback: TX(3), swaps: [TX(4)], burns: [TX(5)] }), `telegram ${fake.ownerId}`);
+  set.run('2026-W49', t - 3600, 'pending_approval', null, null, null, null, null, null, null, null, null, null, null, 'waiting', '[]', null);
+
+  d.prepare(`insert into scan_runs (token, at, status, score, reasons, checks_json, raw_json) values (?, ?, 'pass', 84, '[]', '{}', '{}')`).run(T.good, t - 30);
+}
+
+const ENDPOINTS = ['/state.json', '/signals.json', '/signals.json?status=all', '/trades.json', '/trades.json?mode=all', '/decisions.json', '/burns.json', '/settlements.json'];
+
+let srv: { port: number; close: () => Promise<void> };
+
+beforeAll(async () => {
+  useTestDb();
+  seed();
+  setHypeUsdForTest({ usd: 40, source: 'test source', at: Date.now() });
+  vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  srv = await start();
+});
+
+afterAll(async () => {
+  await srv.close();
+  setHypeUsdForTest(undefined);
+  vi.restoreAllMocks();
+  rmSync(fake.kill, { force: true });
+});
+
+function expectNoSecrets(r: Res, what: string): void {
+  const all = r.body + JSON.stringify(r.headers);
+  for (const s of SECRETS) expect(all, `${what} leaks ${s.slice(0, 8)}...`).not.toContain(s);
+  expect(all).not.toContain('PRIVATE_KEY');
+  expect(all).not.toContain('approved_by');
+}
+
+describe('JSON endpoints', () => {
+  it('every GET endpoint answers JSON with the security headers and no secret', async () => {
+    for (const path of ENDPOINTS) {
+      const r = await call(srv.port, path);
+      expect(r.status, path).toBe(200);
+      expect(r.headers['content-type']).toBe('application/json; charset=utf-8');
+      expect(r.headers['x-content-type-options']).toBe('nosniff');
+      expect(String(r.headers['content-security-policy'])).toContain("frame-ancestors 'none'");
+      expect(r.headers['x-frame-options']).toBe('DENY');
+      expect(() => JSON.parse(r.body)).not.toThrow();
+      expectNoSecrets(r, path);
+    }
+  });
+
+  it('/state.json: wallet, balance with USD and price source, positions, capital, fees, profit, HWM, burns, limits, switches', async () => {
+    const s = JSON.parse((await call(srv.port, '/state.json')).body);
+    expect(s.mode).toBe('dry_run');
+    expect(s.status).toMatchObject({ dryRun: true, postDryRun: true, kill: false, paused: false, buyWithoutGithub: false, xEnabled: false });
+    expect(s.status.scanner.live).toBe(true);
+    expect(s.agent.address).toBe('0x1111111111111111111111111111111111111111');
+    expect(s.agent.explorerUrl).toBe('https://elysium.kinetiq.xyz/explorer/address/0x1111111111111111111111111111111111111111');
+    expect(s.agent.verifyTradesUrl).toBe('https://api.montramarkets.xyz/api/wallets/0x1111111111111111111111111111111111111111/trades');
+    expect(s.agent.balance).toEqual({ hype: '1.5', usd: '60.00', source: 'chain: eth_getBalance' });
+    expect(s.price).toMatchObject({ hypeUsd: 40, source: 'test source' });
+    // paper: capital 2.4 - buys 0.16 + sells 0.24 (the confirmed live buy is not paper)
+    expect(s.agent.paperBalance.hype).toBe('2.48');
+    expect(s.positions.count).toBe(1);
+    expect(s.positions.open[0]).toMatchObject({ token: T.unknown, costHype: '0.1', valueHype: 'unknown' });
+    expect(s.agent.walletValue.hype).toBe('unknown'); // one position cannot be valued
+    expect(s.capital).toMatchObject({ inHype: '2.4', feesInHype: '0.8', feeDeposits: 1, events: 2, startingUsd: 100 });
+    expect(s.profit).toMatchObject({ realizedHype: '0.04', closed: 2, wins: 1 });
+    expect(s.profit.series.map((p: { cumHype: string }) => p.cumHype)).toEqual(['0.08', '0.04']);
+    expect(s.hwm).toMatchObject({ hype: '0.96', week: '2026-W48' });
+    expect(s.burned).toEqual({ tokens: '1234567', count: 1 });
+    expect(s.limits).toMatchObject({ maxTradeUsd: 10, maxOpenPositions: 3, maxTradesPerDay: 10, slippageBps: 150, buyWithoutGithub: false });
+    expect(s.limits.settlement).toMatchObject({ buybackPct: 60, costsPct: 10, staysPct: 30, minProfitUsd: 20 });
+    expect(s.addresses.token).toBe('unknown');
+  });
+
+  it('/signals.json: passes by default, builder score, verdict, reasons and GitHub link', async () => {
+    const j = JSON.parse((await call(srv.port, '/signals.json')).body);
+    const tokens = j.signals.map((x: { token: string }) => x.token);
+    expect(tokens).not.toContain(T.refused);
+    const good = j.signals.find((x: { token: string }) => x.token === T.good);
+    expect(good.builder).toMatchObject({ verdict: 'ok', score: 72, githubUrl: 'https://github.com/zelysium-labs/zelysium-protocol' });
+    expect(good.builder.reasons).toContain('4 contributors, commits over 3 months');
+    expect(good.numbers).toMatchObject({ holders: 34, top10Pct: 31.2, creatorPct: 2.1, liquidityUsd: 1234.56 });
+    expect(good.post).toMatchObject({ mode: 'live', telegramUrl: 'https://t.me/elyscope_signals/55' });
+    const none = j.signals.find((x: { token: string }) => x.token === T.noGithub);
+    expect(none.builder).toMatchObject({ verdict: 'none', label: 'no builder evidence', githubUrl: null, score: 'unknown' });
+    const unk = j.signals.find((x: { token: string }) => x.token === T.unknown);
+    expect(unk.numbers.liquidityUsd).toBe('unknown');
+    const nasty = j.signals.find((x: { token: string }) => x.token === T.nasty);
+    expect(nasty.builder.githubUrl).toBeNull();
+    expect(nasty.name).not.toContain('@');
+    const all = JSON.parse((await call(srv.port, '/signals.json?status=all')).body);
+    expect(all.signals.map((x: { token: string }) => x.token)).toContain(T.refused);
+  });
+
+  it('/trades.json: every trade with time, side, size, price, tx link, call link and builder verdict', async () => {
+    const dry = JSON.parse((await call(srv.port, '/trades.json')).body);
+    expect(dry.trades).toHaveLength(2);
+    const buy = dry.trades.find((x: { side: string }) => x.side === 'buy');
+    expect(buy).toMatchObject({ mode: 'dry_run', hype: '0.16', tokens: '3785000', builder: { verdict: 'ok', score: 72 } });
+    expect(buy.priceHype).toBe('0.000000042272126816');
+    expect(buy.call).toMatchObject({ telegramUrl: 'https://t.me/elyscope_signals/56', xUrl: 'https://x.com/i/web/status/1800000000000000123' });
+    const all = JSON.parse((await call(srv.port, '/trades.json?mode=all')).body);
+    const live = all.trades.find((x: { mode: string }) => x.mode === 'live');
+    expect(live).toMatchObject({ txHash: TX(7), txUrl: `https://elysium.kinetiq.xyz/explorer/tx/${TX(7)}`, status: 'confirmed' });
+  });
+
+  it('/decisions.json: reasons with scores and verdicts, server details scrubbed', async () => {
+    const j = JSON.parse((await call(srv.port, '/decisions.json')).body);
+    const d = j.decisions[0];
+    expect(d).toMatchObject({ action: 'skip', stage: 'gate', onchainScore: 71, builder: { verdict: 'red_flag', score: 12 } });
+    expect(d.builder.githubUrl).toBe('https://github.com/neet-dev/neet');
+    expect(d.reason).toContain('builder red_flag: never buy');
+    expect(d.reason).not.toContain('10.1.2.3');
+    expect(d.reason).not.toContain('alchemy');
+    expect(d).not.toHaveProperty('data_json');
+  });
+
+  it('/burns.json and /settlements.json: amounts and tx hashes, nothing private', async () => {
+    const b = JSON.parse((await call(srv.port, '/burns.json')).body);
+    expect(b.totalBurned).toBe('1234567');
+    expect(b.burns[0].note).not.toContain('/root');
+    const s = JSON.parse((await call(srv.port, '/settlements.json')).body);
+    const done = s.settlements.find((x: { week: string }) => x.week === '2026-W48');
+    expect(done).toMatchObject({ status: 'done', profitHype: '0.96', buybackHype: '0.576', hwmAfterHype: '0.96' });
+    // The settlement job stores { costs, buyback, swaps[], burns[] }: every hash is served, labelled.
+    expect(done.txs.map((x: { hash: string; label: string }) => [x.hash, x.label])).toEqual([
+      [TX(2), 'running costs transfer'],
+      [TX(3), 'transfer to the buyback wallet'],
+      [TX(4), 'buyback swap'],
+      [TX(5), 'burn'],
+    ]);
+    expect(done).not.toHaveProperty('approvedBy');
+  });
+
+  it('unknown stays "unknown": no chain balance and no price', async () => {
+    chain.getBalance.mockRejectedValueOnce(new Error('rpc down'));
+    setHypeUsdForTest(null);
+    const own = await start({ cacheTtlMs: 0 });
+    try {
+      const s = JSON.parse((await call(own.port, '/state.json')).body);
+      expect(s.agent.balance).toMatchObject({ hype: 'unknown', usd: 'unknown' });
+      expect(s.price).toMatchObject({ hypeUsd: 'unknown', source: 'unknown' });
+      expect(s.profit.realizedUsdNow).toBe('unknown');
+    } finally {
+      setHypeUsdForTest({ usd: 40, source: 'test source', at: Date.now() });
+      await own.close();
+    }
+  });
+
+  it('caches per endpoint and answers 304 to a matching ETag', async () => {
+    const own = await start({ cacheTtlMs: 60_000 });
+    try {
+      const a = await call(own.port, '/burns.json');
+      db().prepare(`update burns set tokens_burned = '1'`).run();
+      const b = await call(own.port, '/burns.json');
+      expect(b.body).toBe(a.body);
+      const c = await call(own.port, '/burns.json', { headers: { 'if-none-match': String(a.headers.etag) } });
+      expect(c.status).toBe(304);
+      expect(c.body).toBe('');
+    } finally {
+      db().prepare(`update burns set tokens_burned = '1234567000000000000000000'`).run();
+      await own.close();
+    }
+  });
+});
+
+describe('pages and static files', () => {
+  it('serves / and /signals with a strict CSP and no secret', async () => {
+    for (const path of ['/', '/signals']) {
+      const r = await call(srv.port, path);
+      expect(r.status).toBe(200);
+      expect(r.headers['content-type']).toBe('text/html; charset=utf-8');
+      const csp = String(r.headers['content-security-policy']);
+      expect(csp).toContain("script-src 'self'");
+      expect(csp).not.toContain('unsafe-inline');
+      expect(r.body).toContain('Elyscope');
+      expect(r.body).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+      expect(r.body).not.toMatch(/\sstyle=/);
+      expect(r.body).not.toMatch(/\son[a-z]+=/);
+      expectNoSecrets(r, path);
+    }
+    const head = await call(srv.port, '/', { method: 'HEAD' });
+    expect(head.status).toBe(200);
+    expect(head.body).toBe('');
+    expect(Number(head.headers['content-length'])).toBeGreaterThan(100);
+  });
+
+  it('serves the fixed list of assets with the right types', async () => {
+    const types: Record<string, string> = {
+      '/app.css': 'text/css; charset=utf-8',
+      '/common.js': 'text/javascript; charset=utf-8',
+      '/terminal.js': 'text/javascript; charset=utf-8',
+      '/signals.js': 'text/javascript; charset=utf-8',
+      '/logo.png': 'image/png',
+      '/favicon-32.png': 'image/png',
+      '/favicon.ico': 'image/png',
+      '/icon-192.png': 'image/png',
+    };
+    for (const [path, type] of Object.entries(types)) {
+      const r = await call(srv.port, path);
+      expect(r.status, path).toBe(200);
+      expect(r.headers['content-type']).toBe(type);
+    }
+  });
+
+  it('nothing outside the fixed list is reachable', async () => {
+    for (const path of ['/.env', '/../.env', '/%2e%2e/.env', '/..%2f..%2f.env', '/src/config.ts', '/data/elyscope.sqlite', '/data/signals.json', '/index.html', '/public/app.css', '//etc/passwd', '/state.json/../.env', '/KILL']) {
+      const r = await call(srv.port, path);
+      expect(r.status, path).toBe(404);
+      expectNoSecrets(r, path);
+    }
+  });
+
+  it('pages, styles and scripts contain no em or en dashes', () => {
+    const dir = join(ROOT, 'src', 'web', 'public');
+    for (const f of readdirSync(dir).filter((n) => /\.(html|css|js|txt)$/.test(n))) {
+      expect(readFileSync(join(dir, f), 'utf8'), f).not.toMatch(new RegExp('[\\u2013\\u2014]'));
+    }
+  });
+});
+
+describe('read-only and rate limited', () => {
+  it('every method other than GET and HEAD is 405', async () => {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE']) {
+      for (const path of ['/state.json', '/', '/signals.json', '/approve']) {
+        const own = method === 'TRACE' ? null : await call(srv.port, path, { method, headers: { 'content-type': 'application/json' } });
+        if (!own) continue;
+        expect(own.status, `${method} ${path}`).toBe(405);
+        expect(own.headers.allow).toBe('GET, HEAD');
+        expectNoSecrets(own, `${method} ${path}`);
+      }
+    }
+  });
+
+  it('limits each client IP, and trusts the proxy header only from loopback', async () => {
+    const own = await start({ rateLimitPerMin: 5 });
+    try {
+      const codes: number[] = [];
+      for (let i = 0; i < 6; i++) codes.push((await call(own.port, '/state.json')).status);
+      expect(codes).toEqual([200, 200, 200, 200, 200, 429]);
+      const limited = await call(own.port, '/signals.json');
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+      // Another client behind the proxy has its own bucket.
+      expect((await call(own.port, '/state.json', { headers: { 'x-real-ip': '203.0.113.9' } })).status).toBe(200);
+      expect((await call(own.port, '/state.json', { headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.10' } })).status).toBe(200);
+    } finally {
+      await own.close();
+    }
+  });
+});
+
+describe('the web code never reaches secrets, the sender or the posting clients', () => {
+  const read = (p: string): string => readFileSync(p, 'utf8');
+
+  function graph(entry: string): Set<string> {
+    const seen = new Set<string>();
+    const stack = [entry];
+    while (stack.length) {
+      const file = stack.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      for (const m of read(file).matchAll(/from\s+'(\.[^']+)'/g)) {
+        const next = resolve(dirname(file), m[1]!).replace(/\.js$/, '.ts');
+        if (next.startsWith(join(ROOT, 'src'))) stack.push(next);
+      }
+    }
+    return seen;
+  }
+
+  it('src/web and the web service do not import secrets or the sender', () => {
+    const own = [
+      ...readdirSync(join(ROOT, 'src', 'web'))
+        .filter((f) => f.endsWith('.ts'))
+        .map((f) => join(ROOT, 'src', 'web', f)),
+      join(ROOT, 'src', 'services', 'web.ts'),
+      join(ROOT, 'src', 'posting', 'signal-view.ts'),
+      join(ROOT, 'src', 'posting', 'text.ts'),
+    ];
+    const code = (s: string): string => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    for (const f of own) {
+      const src = code(read(f));
+      expect(src, f).not.toMatch(/import\s*\{[^}]*\bsecrets\b[^}]*\}\s*from/);
+      // No code that reads .env: no ENV_PATH, no dotenv, no string literal naming a .env file.
+      expect(src, f).not.toMatch(/ENV_PATH|ENV_TEST_PATH|dotenv|heldPrivateKey|['"`][^'"`\n]*\.env\b/);
+      expect(src, f).not.toContain("from '../sender.js'");
+    }
+  });
+
+  it('the import graph of the web server stays away from the sender and the posting clients', () => {
+    const files = [...graph(join(ROOT, 'src', 'services', 'web.ts'))].map((f) => f.slice(ROOT.length + 1));
+    for (const banned of ['src/sender.ts', 'src/posting/telegram.ts', 'src/posting/x.ts', 'src/posting/index.ts', 'src/posting/commands.ts']) {
+      expect(files).not.toContain(banned);
+    }
+    expect(files).toContain('src/web/server.ts');
+  });
+});

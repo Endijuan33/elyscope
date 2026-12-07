@@ -1,0 +1,108 @@
+{
+ "trades": [
+  {
+   "id": 4307865,
+   "block": 18767727,
+   "logIndex": 5,
+   "txHash": "0xcb566be0265704e0f4c1eddd298183624380587314b91a0fc058d34c1210dd35",
+   "t": 1796591493000,
+   "sender": "0xc39f7e7ea5f6b65a384e76cc6225f9b5a872fbc5",
+   "isBuy": false,
+   "quoteAmount": "12184258995214773064",
+   "tokenAmount": "2026387889563421854550159",
+   "hookFee": "641276789221830161",
+   "price": "0.000006174255727277873519140979430661"
+  },
+  {
+   "id": 4307863,
+   "block": 18767710,
+   "logIndex": 8,
+   "txHash": "0xe79545a577b1323656856f182aa013f354d8e298827f12945aa4c877bcc9dca3",
+   "t": 1796591491000,
+   "sender": "0x5ea487f9191c1fcee8fdcd4ffd4d892c73f2a2de",
+   "isBuy": true,
+   "quoteAmount": "37573802085495753",
+   "tokenAmount": "5501955750460633558597",
+   "hookFee": "1878690104274787",
+   "price": "0.000006488155614704319400952506248831"
+  },
+  {
+   "id": 4307860,
+   "block": 18767692,
+   "logIndex": 2,
+   "txHash": "0x1dea7435ac2e7d9b81c905b15a90a9e812593e04aa0b75a32eaf0b0986830047",
+   "t": 1796591489000,
+   "sender": "0x0c759953f32fa170d8e7a64e9a3b820461c47105",
+   "isBuy": true,
+   "quoteAmount": "1980000000000000000",
+   "tokenAmount": "290997679964399326474734",
+   "hookFee": "99000000000000000",
+   "price": "0.000006487271190991788960758248264243"
+  },
+  {
+   "id": 4307856,
+   "block": 18767653,
+   "logIndex": 13,
+   "txHash": "0xe89d9e00ab74c3585f8a2fe5523e65ae7326d6b9a5b65ec8ae46be7da5b3425c",
+   "t": 1796591485000,
+   "sender": "0x5ea487f9191c1fcee8fdcd4ffd4d892c73f2a2de",
+   "isBuy": true,
+   "quoteAmount": "222092919081572084",
+   "tokenAmount": "32771587427962297388186",
+   "hookFee": "11104645954078604",
+   "price": "0.000006440750630955576716925028576218"
+  },
+  {
+   "id": 4307850,
+   "block": 18767636,
+   "logIndex": 12,
+   "txHash": "0xe8d9d230f971045fb606f35ef39a9e8764cf50c840dfac3b6c4a2a4af8024ce7",
+   "t": 1796591483000,
+   "sender": "0x5ea487f9191c1fcee8fdcd4ffd4d892c73f2a2de",
+   "isBuy": true,
+   "quoteAmount": "4814912127918687437",
+   "tokenAmount": "717054723977491338036081",
+   "hookFee": "240745606395934371",
+   "price": "0.000006435542947871378551590400561186"
+  },
+  {
+   "id": 4307849,
+   "block": 18767630,
+   "logIndex": 4,
+   "txHash": "0xefe3ec4bc8f285325021fa27eebf2336c53970ac9dc4c0dd8e2a390a90656171",
+   "t": 1796591482000,
+   "sender": "0xc39f7e7ea5f6b65a384e76cc6225f9b5a872fbc5",
+   "isBuy": true,
+   "quoteAmount": "372853971551024119",
+   "tokenAmount": "56056487480653174843103",
+   "hookFee": "18642698577551205",
+   "price": "0.000006323159637836541455324801581108"
+  },
+  {
+   "id": 4307848,
+   "block": 18767625,
+   "logIndex": 24,
+   "txHash": "0xc7a5365c72e3b327d6abdd87509e46909c26bd6f7858b51c5157b2cda3544bb2",
+   "t": 1796591482000,
+   "sender": "0xc39f7e7ea5f6b65a384e76cc6225f9b5a872fbc5",
+   "isBuy": true,
+   "quoteAmount": "1825709361397965710",
+   "tokenAmount": "275598476785579865887327",
+   "hookFee": "91285468069898285",
+   "price": "0.000006314498270570176080716186998558"
+  },
+  {
+   "id": 4307847,
+   "block": 18767595,
+   "logIndex": 2,
+   "txHash": "0x9bb914f2c0fc9f0783e3e21c9b72a7e633810b8ead4e5790c6ea9f4aeef17213",
+   "t": 1796591478000,
+   "sender": "0x1fa1ebb1802743d2522753d4f8c0c7b69241993b",
+   "isBuy": true,
+   "quoteAmount": "1980000000000000000",
+   "tokenAmount": "300995622019958337140874",
+   "hookFee": "99000000000000000",
+   "price": "0.000006272172889170159613708996880054"
+  }
+ ]
+}

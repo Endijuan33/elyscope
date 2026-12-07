@@ -1,0 +1,66 @@
+{
+ "owner": "SocialsRising",
+ "repo": "proofofreal",
+ "responses": {
+  "/repos/SocialsRising/proofofreal": {
+   "file": "repo.json",
+   "status": 200,
+   "etag": "W/\"0de02ee19cd0bce4bd21c636aa95571a1943b1079b93464cbe1b50023a407ad2\"",
+   "link": null
+  },
+  "/repos/SocialsRising/proofofreal/commits?sha=main&per_page=100": {
+   "file": "commits.json",
+   "status": 200,
+   "etag": "W/\"bd19f5ef5cda9d3c4ca883f6fc8c7ea8c6f170258ede3fa86887dce3c607a799\"",
+   "link": "<https://api.github.com/repositories/1122552806/commits?sha=main&per_page=100&page=2>; rel=\"next\", <https://api.github.com/repositories/1122552806/commits?sha=main&per_page=100&page=2>; rel=\"last\""
+  },
+  "/repos/SocialsRising/proofofreal/contributors?per_page=100": {
+   "file": "contributors.json",
+   "status": 200,
+   "etag": "W/\"e31556097f860f461b95d1a936af51f688060ad6241fe6694673d1b99d968d02\"",
+   "link": null
+  },
+  "/repos/SocialsRising/proofofreal/readme": {
+   "file": "readme.json",
+   "status": 200,
+   "etag": "W/\"1880bc73a13ef7bec6c40ff13e46dd7f8c6f858c\"",
+   "link": null
+  },
+  "/repos/SocialsRising/proofofreal/git/trees/main?recursive=1": {
+   "file": "tree.json",
+   "status": 200,
+   "etag": "W/\"91dc8f202a013c6d28c0351b3ad584959a6bcb5a37591a5d4c6eac4e2a222c70\"",
+   "link": null
+  },
+  "/repos/SocialsRising/proofofreal/releases?per_page=10": {
+   "file": "releases.json",
+   "status": 200,
+   "etag": "\"74d1db57f0fec3481bb6b4d9bcdc020d656635ec6c53ee589d27a8831cbbe280\"",
+   "link": null
+  },
+  "/repos/SocialsRising/proofofreal/actions/runs?branch=main&per_page=1": {
+   "file": "runs.json",
+   "status": 200,
+   "etag": "W/\"72861558c63537f7f7c22ec91d451bd01f9312ab5ac01543c862e38f96243a18\"",
+   "link": "<https://api.github.com/repositories/1122552806/actions/runs?branch=main&per_page=1&page=2>; rel=\"next\", <https://api.github.com/repositories/1122552806/actions/runs?branch=main&per_page=1&page=2>; rel=\"last\""
+  },
+  "/users/SocialsRising": {
+   "file": "user_SocialsRising.json",
+   "status": 200,
+   "etag": "W/\"0d98e3ffb1b44055d813ff9e957955d500e2d9ec15dd54fe0445239a343109dd\"",
+   "link": null
+  },
+  "/users/claude": {
+   "file": "user_claude.json",
+   "status": 200,
+   "etag": "W/\"ba7928b14bfa654713e1191ee7c3ba8e82b1f4abb3ea7468bfaf0f418d94cfa4\"",
+   "link": null
+  },
+  "/users/SocialsRising/repos?per_page=100&sort=pushed": {
+   "file": "owner_repos.json",
+   "status": 200,
+   "etag": "W/\"5ec29d0662af9b6fffd8a1aaff50dcdc01c4ec84f085d0591af99eaf96956832\"",
+   "link": null
+  }
+ }
+}

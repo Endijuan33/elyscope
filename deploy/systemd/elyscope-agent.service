@@ -1,0 +1,50 @@
+# /etc/systemd/system/elyscope-agent.service
+# Elyscope trading agent (holds the AGENT key only).
+# Install: see deploy/VPS.md. Holds only the AGENT key: ELYSCOPE_KEY_ROLES below is the
+# only place that grants keys (src/env.ts ignores any value in .env).
+[Unit]
+Description=Elyscope trading agent (holds the AGENT key only)
+Documentation=file:/opt/elyscope-core/deploy/VPS.md
+Wants=network-online.target
+After=network-online.target
+# Restart=always must never give up.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=elyscope
+Group=elyscope
+WorkingDirectory=/opt/elyscope-core
+ExecStart=/usr/bin/node dist/src/services/agent.js
+Environment=NODE_ENV=production
+Environment=ELYSCOPE_KEY_ROLES=AGENT
+# Absolute paths: the compiled code would otherwise resolve these under dist/.
+# Not secrets. dotenv never overrides them, so .env cannot move them either.
+Environment=ELYSCOPE_ENV_FILE=/opt/elyscope-core/.env
+Environment=DB_PATH=/opt/elyscope-core/data/elyscope.sqlite
+Environment=RISK_FILE=/opt/elyscope-core/config/risk.json
+Environment=KILL_FILE=/opt/elyscope-core/KILL
+Restart=always
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+# data/ for SQLite (WAL), and the repo root so this process can create the KILL file.
+# Everything that decides what runs or how much it may spend stays read-only:
+# the code, the dependencies, .env and config/risk.json.
+ReadWritePaths=/opt/elyscope-core/data /opt/elyscope-core
+ReadOnlyPaths=-/opt/elyscope-core/dist -/opt/elyscope-core/src -/opt/elyscope-core/scripts -/opt/elyscope-core/node_modules -/opt/elyscope-core/config -/opt/elyscope-core/.env -/opt/elyscope-core/.env.test -/opt/elyscope-core/.git -/opt/elyscope-core/package.json
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

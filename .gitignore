@@ -1,0 +1,21 @@
+# deps / build
+node_modules/
+dist/
+coverage/
+
+# secrets: NEVER commit (keys live only in .env on the VPS)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# runtime state
+data/*
+!data/.gitkeep
+KILL
+*.log
+logs/
+
+# os
+.DS_Store

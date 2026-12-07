@@ -1,0 +1,88 @@
+/**
+ * Risk and schedule limits from config/risk.json. Re-read when the file
+ * changes, so a human can lower or raise a limit without a restart. If the
+ * file is missing or invalid, loadRisk() throws, and the send function treats
+ * that as a refusal (fail closed).
+ */
+import { readFileSync, statSync } from 'node:fs';
+import { z } from 'zod';
+import { config } from './config.js';
+
+const schedule = z
+  .string()
+  .regex(
+    /^(daily \d{2}:\d{2}|weekly (mon|tue|wed|thu|fri|sat|sun) \d{2}:\d{2}|every \d+[mh])$/,
+    'use "daily HH:MM", "weekly sun HH:MM" or "every 6h"',
+  );
+
+export const riskSchema = z.object({
+  maxTradeUsd: z.number().positive(),
+  maxOpenPositions: z.number().int().positive(),
+  maxTradesPerDay: z.number().int().positive(),
+  dailyLossStopUsd: z.number().max(0),
+  totalDrawdownStopPct: z.number().min(-100).max(0),
+  gasReserveHype: z.number().nonnegative(),
+  slippageBps: z.number().int().min(1).max(1000),
+  minOnchainScore: z.number().min(0).max(100),
+  buyWithoutGithub: z.boolean(),
+  noGithubSizePct: z.number().min(0).max(100),
+  weakBuilderSizePct: z.number().min(0).max(100),
+  maxSellImpactPct: z.number().positive(),
+  callMaxAgeSec: z.number().int().positive(),
+  exits: z.object({
+    stopLossPct: z.number().max(0),
+    trailingStopPct: z.number().positive(),
+    takeProfit: z.array(
+      z.object({ atMultiple: z.number().gt(1), sellPct: z.number().gt(0).max(100) }),
+    ),
+    liquidityBreakPct: z.number().positive(),
+    timeStopHours: z.number().positive(),
+  }),
+  posting: z.object({
+    maxPostsPerHour: z.number().int().positive(),
+    minScore: z.number().min(0).max(100),
+  }),
+  capital: z.object({ startingUsd: z.number().nonnegative() }),
+  fees: z.object({ schedule }),
+  buyback: z.object({
+    schedule,
+    minBalanceHype: z.number().nonnegative(),
+    maxClipHype: z.number().positive(),
+    maxClipImpactPct: z.number().positive(),
+  }),
+  settlement: z
+    .object({
+      schedule,
+      minProfitUsd: z.number().nonnegative(),
+      buybackPct: z.number().min(0).max(100),
+      costsPct: z.number().min(0).max(100),
+      staysPct: z.number().min(0).max(100),
+      liveApprovalsRequired: z.number().int().nonnegative(),
+    })
+    .refine((s) => s.buybackPct + s.costsPct + s.staysPct === 100, {
+      message: 'settlement split must sum to 100',
+    }),
+  launch: z.object({ maxFirstBuyHype: z.number().nonnegative() }),
+  testTrade: z.object({ maxHype: z.number().positive() }),
+  timezone: z.string().min(1),
+});
+
+export type Risk = z.infer<typeof riskSchema>;
+
+let cached: { risk: Risk; mtimeMs: number; path: string } | null = null;
+let override: Risk | null = null;
+
+export function loadRisk(): Risk {
+  if (override) return override;
+  const path = config.riskFile;
+  const mtimeMs = statSync(path).mtimeMs;
+  if (cached && cached.path === path && cached.mtimeMs === mtimeMs) return cached.risk;
+  const risk = riskSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  cached = { risk, mtimeMs, path };
+  return risk;
+}
+
+/** Tests only: pin a risk config (pass null to go back to the file). */
+export function setRiskOverrideForTest(risk: Risk | null): void {
+  override = risk;
+}

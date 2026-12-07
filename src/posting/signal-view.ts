@@ -1,0 +1,207 @@
+/**
+ * Reads one `signals` row into a clean view for the posts and the site.
+ * Pure: no config, no secrets, no I/O. Imported by the web server too.
+ *
+ * Key numbers (holders, top-10 %, creator %, liquidity) are looked up in
+ * checks_json first (check name -> { pass, value, reason }), then in
+ * raw_json. Anything not found is null and prints as "unknown".
+ */
+import { cleanText, defang, num, safeGithubUrl, safeName, unitsToDecimal } from './text.js';
+
+export type BuilderVerdict = 'ok' | 'weak' | 'none' | 'unknown' | 'red_flag';
+export const BUILDER_VERDICTS: readonly BuilderVerdict[] = ['ok', 'weak', 'none', 'unknown', 'red_flag'];
+
+/** The columns of the `signals` table (src/db.ts). */
+export interface SignalRow {
+  token: string;
+  name: string | null;
+  symbol: string | null;
+  scanned_at: number;
+  onchain_status: string;
+  onchain_score: number;
+  onchain_reasons: string;
+  checks_json: string;
+  raw_json: string;
+  github_url: string | null;
+  github_source: string | null;
+  github_others: string | null;
+  builder_score: number | null;
+  builder_verdict: string | null;
+  builder_reasons: string | null;
+  builder_facts: string | null;
+  builder_checked_at: number | null;
+  updated_at: number;
+}
+
+export interface SignalNumbers {
+  holders: number | null;
+  top10Pct: number | null;
+  creatorPct: number | null;
+  liquidityUsd: number | null;
+  /** HYPE (decimal string) on the quote side of the pool, when the scan stored it. */
+  liquidityHype: string | null;
+}
+
+export interface SignalView {
+  token: string;
+  name: string | null;
+  symbol: string | null;
+  scannedAt: number;
+  onchain: { status: 'pass' | 'refused' | 'skip' | 'unknown'; score: number | null; reasons: string[] };
+  numbers: SignalNumbers;
+  builder: {
+    /** False while the builder check has not stored a verdict yet. */
+    checked: boolean;
+    verdict: BuilderVerdict | null;
+    score: number | null;
+    reasons: string[];
+    githubUrl: string | null;
+    checkedAt: number | null;
+  };
+}
+
+export function parseJson(s: unknown): unknown {
+  if (typeof s !== 'string' || !s) return null;
+  try {
+    return JSON.parse(s) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A JSON string array (or anything else) as clean one-line strings. Reasons can
+ * quote outside text (a README, a repo description), so links and mentions are
+ * defanged here, for the posts and the site alike.
+ */
+export function parseReasons(s: unknown, max = 8, maxLen = 160): string[] {
+  const v = typeof s === 'string' ? parseJson(s) : s;
+  if (!Array.isArray(v)) return [];
+  return v
+    .map((x) =>
+      defang(cleanText(typeof x === 'string' ? x : typeof x === 'object' && x && 'reason' in x ? (x as { reason: unknown }).reason : '', maxLen)),
+    )
+    .filter(Boolean)
+    .slice(0, max);
+}
+
+export function asVerdict(v: unknown): BuilderVerdict | null {
+  return typeof v === 'string' && (BUILDER_VERDICTS as readonly string[]).includes(v) ? (v as BuilderVerdict) : null;
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** First numeric value under any of `keys` (case-insensitive), breadth first, up to `maxDepth`. */
+export function deepFind(root: unknown, keys: string[], maxDepth = 4): unknown {
+  const want = new Set(keys.map((k) => k.toLowerCase()));
+  let level: unknown[] = [root];
+  for (let d = 0; d <= maxDepth && level.length; d++) {
+    const next: unknown[] = [];
+    for (const o of level) {
+      if (!isObj(o)) continue;
+      for (const [k, v] of Object.entries(o)) {
+        if (want.has(k.toLowerCase()) && num(v) !== null) return v;
+        if (isObj(v)) next.push(v);
+      }
+    }
+    level = next;
+  }
+  return undefined;
+}
+
+/** checks_json[name].value when it is a number, for the first matching check name. */
+function checkValue(checks: unknown, names: string[]): number | null {
+  if (!isObj(checks)) return null;
+  const lower = new Map(Object.entries(checks).map(([k, v]) => [k.toLowerCase(), v]));
+  for (const n of names) {
+    const c = lower.get(n.toLowerCase());
+    if (isObj(c)) {
+      const v = num(c.value);
+      if (v !== null) return v;
+      if (isObj(c.value)) {
+        const inner = num(deepFind(c.value, ['count', 'pct', 'value', 'usd'], 1));
+        if (inner !== null) return inner;
+      }
+    }
+  }
+  return null;
+}
+
+export function extractNumbers(checksJson: unknown, rawJson: unknown): SignalNumbers {
+  const checks = typeof checksJson === 'string' ? parseJson(checksJson) : checksJson;
+  const raw = typeof rawJson === 'string' ? parseJson(rawJson) : rawJson;
+  const rawHolders = isObj(raw) ? raw.holders : undefined;
+
+  const holders =
+    checkValue(checks, ['holders', 'holderCount', 'holdersCount', 'holder_count']) ??
+    num(isObj(rawHolders) ? deepFind(rawHolders, ['count', 'holders'], 1) : rawHolders) ??
+    num(deepFind(raw, ['holderCount', 'holdersCount', 'holder_count', 'holders_count', 'holders']));
+
+  const top10Pct =
+    checkValue(checks, ['top10', 'top10Pct', 'top10_pct', 'topHolders', 'top_holders']) ??
+    num(deepFind(raw, ['top10Pct', 'top10_pct', 'top10']));
+
+  const creatorPct =
+    checkValue(checks, ['creator', 'creatorPct', 'creatorShare', 'creator_pct', 'creator_share']) ??
+    num(deepFind(raw, ['creatorPct', 'creator_pct', 'creatorShare', 'creator_share']));
+
+  const liquidityUsd = num(deepFind(raw, ['liquidityUsd', 'liquidity_usd'])) ?? num(deepFind(checks, ['liquidityUsd', 'liquidity_usd']));
+
+  const reserve = deepFind(raw, ['quoteReserve', 'quote_reserve', 'quoteReserveWei', 'hypeReserve', 'hype_reserve']);
+  let liquidityHype: string | null = null;
+  if (typeof reserve === 'string' && /^\d+$/.test(reserve.trim())) liquidityHype = unitsToDecimal(reserve.trim());
+  else if (typeof reserve === 'string' || typeof reserve === 'number') liquidityHype = num(reserve) === null ? null : String(reserve);
+  if (liquidityHype === null) {
+    const h = deepFind(raw, ['liquidityHype', 'liquidity_hype']);
+    if (num(h) !== null) liquidityHype = String(h);
+  }
+
+  return { holders, top10Pct, creatorPct, liquidityUsd, liquidityHype };
+}
+
+function onchainStatus(s: unknown): SignalView['onchain']['status'] {
+  return s === 'pass' || s === 'refused' || s === 'skip' ? s : 'unknown';
+}
+
+export function signalView(row: SignalRow): SignalView {
+  const verdict = asVerdict(row.builder_verdict);
+  return {
+    token: String(row.token).toLowerCase(),
+    name: safeName(row.name, 60),
+    symbol: safeName(typeof row.symbol === 'string' ? row.symbol.replace(/^\$+/, '') : null, 20),
+    scannedAt: Number(row.scanned_at),
+    onchain: {
+      status: onchainStatus(row.onchain_status),
+      score: num(row.onchain_score),
+      reasons: parseReasons(row.onchain_reasons, 8),
+    },
+    numbers: extractNumbers(row.checks_json, row.raw_json),
+    builder: {
+      checked: verdict !== null,
+      verdict,
+      score: num(row.builder_score),
+      reasons: parseReasons(row.builder_reasons, 6),
+      githubUrl: safeGithubUrl(row.github_url),
+      checkedAt: num(row.builder_checked_at),
+    },
+  };
+}
+
+/** Plain-words label for a builder verdict. */
+export function verdictLabel(v: BuilderVerdict | null): string {
+  switch (v) {
+    case 'ok':
+      return 'builder ok';
+    case 'weak':
+      return 'builder weak';
+    case 'none':
+      return 'no builder evidence';
+    case 'unknown':
+      return 'builder unknown';
+    case 'red_flag':
+      return 'builder red flag';
+    default:
+      return 'builder check pending';
+  }
+}

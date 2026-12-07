@@ -1,0 +1,274 @@
+/**
+ * Owner commands over Telegram long polling (getUpdates, offset kept in kv).
+ *
+ *   /pause            PAUSED on: no new signal, call or recap posts, no new buys
+ *   /resume           PAUSED off
+ *   /kill             creates the KILL file (only a human removes it; there is no un-kill)
+ *   /approve <id>     settlement 'pending_approval' -> 'approved'
+ *   /status           DRY_RUN, POST_DRY_RUN, KILL, PAUSED, open positions, last scan time
+ *
+ * A command is accepted ONLY when the numeric from.id equals TELEGRAM_OWNER_ID:
+ * not the chat id, not a username. Everything else is ignored and logged.
+ * /resume and /approve loosen things, so they must also be recent (10 minutes);
+ * /kill and /pause always apply, however late they arrive.
+ * Replies go to the owner's private chat only (sent even while POST_DRY_RUN is
+ * on: they are private answers, not posts).
+ */
+import { config } from '../config.js';
+import { db, kvGet, kvSet, now } from '../db.js';
+import { openPositions } from '../ledger.js';
+import { errMsg, logger } from '../log.js';
+import { liveAllowedNow } from '../sender.js';
+import { isKilled, isPaused, setPaused, tripKill } from '../state.js';
+import { lastScanAt } from '../web/data.js';
+import { botConfigured, getMe, getUpdates, sendMessage, type TgUpdate, type TgUser } from './telegram.js';
+import { escapeHtml, fmtUnits } from './text.js';
+
+const log = logger('commands');
+
+export const OFFSET_KEY = 'telegram:update_offset';
+export const LOOSEN_MAX_AGE_SEC = 600;
+
+export interface ParsedCommand {
+  cmd: string;
+  args: string[];
+  /** The @bot part of "/cmd@bot", lowercased, if any. */
+  mention: string | null;
+}
+
+/** "/approve@ElyscopeBot 12" -> { cmd: 'approve', args: ['12'], mention: 'elyscopebot' }. Null if not a command. */
+export function parseCommand(text: unknown): ParsedCommand | null {
+  if (typeof text !== 'string') return null;
+  const m = /^\/([A-Za-z_]{1,32})(?:@([A-Za-z0-9_]{3,64}))?(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!m) return null;
+  return {
+    cmd: m[1]!.toLowerCase(),
+    args: (m[3] ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 5),
+    mention: m[2] ? m[2].toLowerCase() : null,
+  };
+}
+
+/** The configured owner id, when it is a plain positive integer. */
+export function ownerId(): string | null {
+  const id = config.telegram.ownerId?.trim();
+  return id && /^[1-9]\d{0,19}$/.test(id) ? id : null;
+}
+
+/** True only for the owner's own user id (never a bot, never a chat id or a username). */
+export function isOwner(from: TgUser | undefined): boolean {
+  const owner = ownerId();
+  if (!owner || !from || from.is_bot === true) return false;
+  return typeof from.id === 'number' && Number.isSafeInteger(from.id) && from.id > 0 && String(from.id) === owner;
+}
+
+// ---------------------------------------------------------------------------
+// commands
+
+export interface CommandResult {
+  ok: boolean;
+  reply: string;
+}
+
+const yesNo = (b: boolean): string => (b ? 'yes' : 'no');
+
+function ago(at: number): string {
+  const s = Math.max(0, now() - at);
+  if (s < 90) return `${s} s ago`;
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 172800) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+
+function iso(at: number): string {
+  return `${new Date(at * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+export function statusText(): string {
+  let tradingLive = false;
+  try {
+    tradingLive = liveAllowedNow();
+  } catch {
+    tradingLive = false;
+  }
+  const killed = isKilled();
+  const scan = lastScanAt();
+  return [
+    '<b>Elyscope status</b>',
+    `DRY_RUN: ${tradingLive ? 'false, trading is LIVE' : 'true, no transaction is sent'}`,
+    `POST_DRY_RUN: ${config.postDryRun ? 'true, posts are printed, not sent' : 'false, posts are sent'}`,
+    `X posting: ${config.xEnabled ? 'enabled' : 'disabled'}`,
+    `KILL: ${killed ? 'SET, every transaction is refused (only a human can remove the file)' : 'not set'}`,
+    `PAUSED: ${yesNo(isPaused())}`,
+    `Open positions: ${openPositions(false).length} live, ${openPositions(true).length} dry run`,
+    `Last scan: ${scan === null ? 'unknown' : `${iso(scan)} (${ago(scan)})`}`,
+  ].join('\n');
+}
+
+interface SettlementRow {
+  id: number;
+  week: string;
+  status: string;
+  dry_run: number;
+  profit_wei: string | null;
+  buyback_wei: string | null;
+  costs_wei: string | null;
+  stays_wei: string | null;
+}
+
+function approve(args: string[]): CommandResult {
+  const raw = args[0] ?? '';
+  if (!/^\d{1,12}$/.test(raw) || Number(raw) <= 0) return { ok: false, reply: 'Usage: /approve &lt;settlementId&gt;' };
+  const id = Number(raw);
+  const row = db()
+    .prepare('select id, week, status, dry_run, profit_wei, buyback_wei, costs_wei, stays_wei from settlements where id = ?')
+    .get(id) as SettlementRow | undefined;
+  if (!row) return { ok: false, reply: `No settlement #${id}.` };
+  const label = `#${row.id}, week ${escapeHtml(row.week)}${row.dry_run ? ' (dry run)' : ''}`;
+  if (row.status !== 'pending_approval') {
+    return { ok: false, reply: `Settlement ${label} is ${escapeHtml(row.status)}: nothing to approve.` };
+  }
+  const r = db()
+    .prepare(`update settlements set status = 'approved', approved_by = ? where id = ? and status = 'pending_approval'`)
+    .run(`owner via telegram ${new Date().toISOString()}`, id);
+  if (r.changes !== 1) return { ok: false, reply: `Settlement ${label} changed meanwhile: nothing approved.` };
+  log.info('settlement approved', { id, week: row.week, dryRun: row.dry_run === 1 });
+  return {
+    ok: true,
+    reply: [
+      `Approved settlement ${label}.`,
+      `Profit ${fmtUnits(row.profit_wei)} HYPE: buyback ${fmtUnits(row.buyback_wei)}, costs ${fmtUnits(row.costs_wei)}, stays ${fmtUnits(row.stays_wei)} HYPE.`,
+      'The settlement job executes it on its next run.',
+    ].join('\n'),
+  };
+}
+
+const HELP = [
+  '<b>Owner commands</b>',
+  '/status: switches, open positions, last scan',
+  '/pause: stop new posts and buys (exits continue)',
+  '/resume: undo /pause',
+  '/kill: create the KILL file (only a human can remove it)',
+  '/approve &lt;id&gt;: approve a pending settlement',
+].join('\n');
+
+/** Runs one owner command. `ageSec` is how old the message is. */
+export function runCommand(cmd: string, args: string[], ageSec: number): CommandResult {
+  const tooOld = ageSec > LOOSEN_MAX_AGE_SEC;
+  switch (cmd) {
+    case 'pause':
+      setPaused(true, 'telegram owner');
+      log.warn('PAUSED by the owner');
+      return { ok: true, reply: 'Paused. No new signal, call or recap posts and no new buys. Exits and alerts continue. /resume to continue.' };
+    case 'resume':
+      if (tooOld) return { ok: false, reply: 'That /resume is more than 10 minutes old, so it was ignored. Send it again.' };
+      setPaused(false, 'telegram owner');
+      log.warn('resumed by the owner');
+      return {
+        ok: true,
+        reply: isKilled() ? 'Resumed, but KILL is still set: no transaction is sent until a human removes the KILL file.' : 'Resumed.',
+      };
+    case 'kill':
+      tripKill('telegram /kill from the owner', 'telegram');
+      log.error('KILL tripped by the owner');
+      return {
+        ok: isKilled(),
+        reply: isKilled()
+          ? 'KILL is set. Every transaction is refused, sells included. Only a human can remove the KILL file on the server.'
+          : 'Could not create the KILL file. Check the server now.',
+      };
+    case 'approve':
+      if (tooOld) return { ok: false, reply: 'That /approve is more than 10 minutes old, so it was ignored. Send it again.' };
+      return approve(args);
+    case 'status':
+      return { ok: true, reply: statusText() };
+    case 'start':
+    case 'help':
+      return { ok: true, reply: HELP };
+    default:
+      return { ok: false, reply: `Unknown command. ${HELP}` };
+  }
+}
+
+export interface HandleDeps {
+  reply: (html: string) => Promise<void>;
+  botUsername?: string | null;
+  nowSec?: number;
+}
+
+export type HandleOutcome =
+  | { handled: false; reason: string }
+  | { handled: true; command: string; ok: boolean };
+
+/** Applies one update: owner commands run, everything else is ignored (and logged). */
+export async function handleUpdate(u: TgUpdate, deps: HandleDeps): Promise<HandleOutcome> {
+  const m = u.message;
+  if (!m || typeof m.text !== 'string') return { handled: false, reason: 'not a text message' };
+  const parsed = parseCommand(m.text);
+  if (!parsed) return { handled: false, reason: 'not a command' };
+  if (parsed.mention && deps.botUsername && parsed.mention !== deps.botUsername.toLowerCase()) {
+    return { handled: false, reason: 'addressed to another bot' };
+  }
+  if (!isOwner(m.from)) {
+    log.warn('ignored a command from someone who is not the owner', {
+      command: parsed.cmd,
+      fromId: m.from?.id ?? null,
+      chatId: m.chat?.id ?? null,
+      chatType: m.chat?.type ?? null,
+    });
+    return { handled: false, reason: 'not the owner' };
+  }
+  const ageSec = Math.max(0, (deps.nowSec ?? now()) - (Number(m.date) || 0));
+  const result = runCommand(parsed.cmd, parsed.args, ageSec);
+  log.info('owner command', { command: parsed.cmd, ok: result.ok, ageSec });
+  try {
+    await deps.reply(result.reply);
+  } catch (err) {
+    log.error('command reply failed', { command: parsed.cmd, error: errMsg(err) });
+  }
+  return { handled: true, command: parsed.cmd, ok: result.ok };
+}
+
+// ---------------------------------------------------------------------------
+// polling
+
+let botUsername: string | null = null;
+let botUsernameAt = 0;
+
+async function ourUsername(): Promise<string | null> {
+  if (botUsername || Date.now() - botUsernameAt < 300_000) return botUsername;
+  botUsernameAt = Date.now();
+  try {
+    botUsername = (await getMe()).username ?? null;
+  } catch (err) {
+    log.warn('getMe failed', { error: errMsg(err) });
+  }
+  return botUsername;
+}
+
+export async function replyToOwner(html: string): Promise<void> {
+  const owner = ownerId();
+  if (!owner) return;
+  if (config.postDryRun) process.stdout.write(`\n[owner reply]\n${html}\n[end of owner reply]\n\n`);
+  await sendMessage(owner, html);
+}
+
+/** One long poll: applies every update and stores the next offset after each one. Returns how many it saw. */
+export async function pollCommandsOnce(opts: { timeoutSec?: number; signal?: AbortSignal; reply?: HandleDeps['reply'] } = {}): Promise<number> {
+  if (!botConfigured()) return 0;
+  const saved = kvGet(OFFSET_KEY);
+  const offset = saved && /^\d+$/.test(saved) ? Number(saved) : null;
+  const updates = await getUpdates(offset, opts.timeoutSec ?? 25, opts.signal);
+  const username = await ourUsername();
+  let n = 0;
+  for (const u of updates) {
+    if (typeof u?.update_id !== 'number' || !Number.isSafeInteger(u.update_id)) continue;
+    try {
+      await handleUpdate(u, { reply: opts.reply ?? replyToOwner, botUsername: username });
+    } catch (err) {
+      log.error('update failed', { updateId: u.update_id, error: errMsg(err) });
+    }
+    kvSet(OFFSET_KEY, String(u.update_id + 1));
+    n += 1;
+  }
+  return n;
+}

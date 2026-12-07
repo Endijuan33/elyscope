@@ -1,0 +1,129 @@
+{
+ "holders": [
+  {
+   "address": "0xf496fc179a57e2b9c15280502620e089a85f1c17",
+   "balance": "24464438509807561730209746",
+   "pct": 2.5014,
+   "isCreator": false
+  },
+  {
+   "address": "0x90642163a60c07903253d0f10642b1da8e733dd1",
+   "balance": "23310436618481182075319022",
+   "pct": 2.3834,
+   "isCreator": false
+  },
+  {
+   "address": "0x6aae4946d37566c5c12d440a9e3d5612720a812f",
+   "balance": "23089086810844996490205653",
+   "pct": 2.3607,
+   "isCreator": false
+  },
+  {
+   "address": "0xbdf739f94260ee660ba462dadbf53418867c56ca",
+   "balance": "21685372635029861503356386",
+   "pct": 2.2172,
+   "isCreator": false
+  },
+  {
+   "address": "0xddd462bb053b57d5d73c9615e11a7284cfee9233",
+   "balance": "20790755954401957972455592",
+   "pct": 2.1258,
+   "isCreator": false
+  },
+  {
+   "address": "0xea39d3d3b598a029bdf55f7fb5fa2a3e843ae95c",
+   "balance": "20700747016890140790255742",
+   "pct": 2.1165,
+   "isCreator": false
+  },
+  {
+   "address": "0x0549fc5e601f35638f1ab38dff609a5e4546bc56",
+   "balance": "19988903145918579681295459",
+   "pct": 2.0438,
+   "isCreator": false
+  },
+  {
+   "address": "0x1847dc422b9dea349e8af7d02cb3a136cd81f441",
+   "balance": "19638843108052156920920757",
+   "pct": 2.008,
+   "isCreator": false
+  },
+  {
+   "address": "0x64637b9a458cdab9a2954efb2e831a4afe5e9249",
+   "balance": "18616472116719597134817666",
+   "pct": 1.9034,
+   "isCreator": false
+  },
+  {
+   "address": "0xec6a25d31f31afef0a51bb3289b26fd8efbdee1c",
+   "balance": "17888470901374627322459086",
+   "pct": 1.829,
+   "isCreator": false
+  },
+  {
+   "address": "0x92ec9f4cc74509ccdb7a5abc7e1aa6675db99607",
+   "balance": "15980935407001107777776826",
+   "pct": 1.634,
+   "isCreator": false
+  },
+  {
+   "address": "0xb5f7313f396b7e6df682a16ace0c2a2bb5bec9c1",
+   "balance": "15498156449862234629336250",
+   "pct": 1.5846,
+   "isCreator": false
+  },
+  {
+   "address": "0xdf460d8b0f7ad99a0ad12fcaca8621f3a0ea1240",
+   "balance": "15208815112787152673583142",
+   "pct": 1.555,
+   "isCreator": false
+  },
+  {
+   "address": "0xfa7de2e0d65a44241236555e8bd3cc72babc816f",
+   "balance": "15107509393585802238147274",
+   "pct": 1.5447,
+   "isCreator": false
+  },
+  {
+   "address": "0xdce001e4ec11ab58650c51ae9658accbe0f49c48",
+   "balance": "14408450410777291981449145",
+   "pct": 1.4732,
+   "isCreator": false
+  },
+  {
+   "address": "0xaf8d654bacd177964a9221a133d52357ab1ba6bf",
+   "balance": "13987623030016481546121980",
+   "pct": 1.4301,
+   "isCreator": false
+  },
+  {
+   "address": "0x0232b9afb9160fe479f25dade62fa60ef657bdc5",
+   "balance": "12548109167975946799045298",
+   "pct": 1.283,
+   "isCreator": false
+  },
+  {
+   "address": "0xec4b2e56871d6d6da0c8a98a89f93d12f0f5c926",
+   "balance": "12424567441853768442100078",
+   "pct": 1.2703,
+   "isCreator": false
+  },
+  {
+   "address": "0xf5c4f3dc02c3fb9279495a8fef7b0741da956157",
+   "balance": "11871039525178754485152321",
+   "pct": 1.2137,
+   "isCreator": false
+  },
+  {
+   "address": "0x5be2bbef2ca92d38b90c813be9139b2143d3f0e8",
+   "balance": "11676943362297819067288897",
+   "pct": 1.1939,
+   "isCreator": false
+  }
+ ],
+ "count": 782,
+ "top10Pct": 21.4892,
+ "inPoolPct": 8.866,
+ "creatorPct": 0.0001,
+ "circulating": "978020234400542932219256530"
+}

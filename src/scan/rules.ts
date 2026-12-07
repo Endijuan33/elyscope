@@ -1,0 +1,68 @@
+/**
+ * Phase 1 scan rules: thresholds, score weights and the rescan cadence.
+ * Trade size and the liquidity impact limit come from config/risk.json
+ * (maxTradeUsd, maxSellImpactPct); everything else the scanner decides is here.
+ */
+export const SCAN_RULES = {
+  /** holders >= 20 (count from /holders, the pool and custody left out). */
+  minHolders: 20,
+  /** top 10 holders < 50% of circulating supply. */
+  maxTop10Pct: 50,
+  /** creator < 10% of circulating supply. */
+  maxCreatorPct: 10,
+  /** Fail at >= 20% of supply bought in the launch block and the next 3 blocks. */
+  maxBundlePct: 20,
+  bundleWindowBlocks: 3,
+  /** Seconds after launch before an empty or short launch window is trusted as fully indexed. */
+  bundleSettleSec: 120,
+  /**
+   * Trades fetched to decide the launch window: the token's trade count plus a
+   * margin (the API layer pages back 200 at a time), at least one page, capped
+   * lower for light scans so a wash-traded dud cannot cost many calls.
+   */
+  tradesMinLimit: 200,
+  tradesMargin: 50,
+  tradesMaxLimitLight: 1000,
+  tradesMaxLimitFull: 5000,
+  /** Fee tiers of 5% (50,000 pips) and above are refused. */
+  maxFeePips: 50_000,
+  /** A round trip losing at least this many points beyond the fees fails the sell test. */
+  sellTestFarLossPct: 25,
+  /** A skip token is rescanned every 2 minutes while its API card is in the newest list (free)... */
+  rescanEverySec: 120,
+  /** ...and every 6 minutes once it needs its own API call. */
+  rescanEveryUnlistedSec: 360,
+  /** Rescans stop 1 hour after launch: pending failures become refusals, unknowns stay skip. */
+  rescanWindowSec: 3600,
+  /** Launches older than this when first seen are recorded but not scanned (not "new"). */
+  maxScanAgeSec: 24 * 3600,
+  /** Same rule in blocks for chain launches whose time is not known yet (about 24h at 0.1 s blocks). */
+  maxScanAgeBlocks: 900_000,
+  /** Watcher pacing. */
+  loopMs: 5_000,
+  /** Blocks per stored batch (the events layer chunks getLogs at 10k inside it). */
+  maxBlocksPerBatch: 20_000,
+  maxBatchesPerTick: 20,
+  maxScansPerTick: 30,
+  scanConcurrency: 4,
+  /** Builder check retries after a transient failure (API down, rate limited, website unreachable). */
+  builderRetryEverySec: 600,
+  builderMaxAttempts: 6,
+} as const;
+
+/** Score weights (sum 100). hook and quote are gates only. */
+export const CHECK_WEIGHTS = {
+  hook: 0,
+  quote: 0,
+  feeTier: 5,
+  holders: 15,
+  top10: 15,
+  creator: 10,
+  bundles: 20,
+  sellTest: 10,
+  tax: 5,
+  liquidity: 15,
+  antiSnipe: 5,
+} as const;
+
+export const CURSOR_KEY = 'scan:last_block';

@@ -1,0 +1,66 @@
+{
+ "owner": "hyperliquid-dex",
+ "repo": "hyperliquid-python-sdk",
+ "responses": {
+  "/repos/hyperliquid-dex/hyperliquid-python-sdk": {
+   "file": "repo.json",
+   "status": 200,
+   "etag": "W/\"4401b6a687057e72f4303663e158dc3976b84d1d957fa2184912a476b0c2cae7\"",
+   "link": null
+  },
+  "/repos/hyperliquid-dex/hyperliquid-python-sdk/commits?sha=master&per_page=100": {
+   "file": "commits.json",
+   "status": 200,
+   "etag": "W/\"c5433a913fff877c7f90967f94ab30f051c3f546472f3d7bfc45e8bf36109def\"",
+   "link": "<https://api.github.com/repositories/621468200/commits?sha=master&per_page=100&page=2>; rel=\"next\", <https://api.github.com/repositories/621468200/commits?sha=master&per_page=100&page=2>; rel=\"last\""
+  },
+  "/repos/hyperliquid-dex/hyperliquid-python-sdk/contributors?per_page=100": {
+   "file": "contributors.json",
+   "status": 200,
+   "etag": "W/\"a97c2cbad5bfe3b7f68ebce406b4f9babf7f9ebb45ad1ec960b86c96ced55ae4\"",
+   "link": null
+  },
+  "/repos/hyperliquid-dex/hyperliquid-python-sdk/readme": {
+   "file": "readme.json",
+   "status": 200,
+   "etag": "W/\"3184e5db00a8ce47d31e24cef97d6e84f280af94\"",
+   "link": null
+  },
+  "/repos/hyperliquid-dex/hyperliquid-python-sdk/git/trees/master?recursive=1": {
+   "file": "tree.json",
+   "status": 200,
+   "etag": "W/\"7501f76140ab9feadb12578bc009d3b4eba7b06d1e8ebeb647988bee204cad4d\"",
+   "link": null
+  },
+  "/repos/hyperliquid-dex/hyperliquid-python-sdk/releases?per_page=10": {
+   "file": "releases.json",
+   "status": 200,
+   "etag": "W/\"b74db0dce6b1885ad454b0b88f18af57e4893e1f9bc67040220804229e0d9fdd\"",
+   "link": "<https://api.github.com/repositories/621468200/releases?per_page=10&page=2>; rel=\"next\", <https://api.github.com/repositories/621468200/releases?per_page=10&page=5>; rel=\"last\""
+  },
+  "/repos/hyperliquid-dex/hyperliquid-python-sdk/actions/runs?branch=master&per_page=1": {
+   "file": "runs.json",
+   "status": 200,
+   "etag": "W/\"4d0eafee47627aaf0dc08d613bb3e19d8aea7e0366776d74fc03c85427f592a3\"",
+   "link": "<https://api.github.com/repositories/621468200/actions/runs?branch=master&per_page=1&page=2>; rel=\"next\", <https://api.github.com/repositories/621468200/actions/runs?branch=master&per_page=1&page=16>; rel=\"last\""
+  },
+  "/users/dbast": {
+   "file": "user_dbast.json",
+   "status": 200,
+   "etag": "W/\"c87978ece0687a1b18c08f2e15a13aa3bce830bffc44d7d4d4f4eb6a0ac7cf8d\"",
+   "link": null
+  },
+  "/users/lmlmt": {
+   "file": "user_lmlmt.json",
+   "status": 200,
+   "etag": "W/\"a02f8b971169a55bb77fd042141145a43e9e5c8b782d44d485089dc8d05da185\"",
+   "link": null
+  },
+  "/users/traderben": {
+   "file": "user_traderben.json",
+   "status": 200,
+   "etag": "W/\"001f0bc110aeb5d9e242e74c5e4664c875610d604b8647aa61121d9a098bb2d5\"",
+   "link": null
+  }
+ }
+}

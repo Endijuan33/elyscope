@@ -1,0 +1,200 @@
+/**
+ * Phase 1b: the GitHub / builder check. Runs ONLY for a token whose stored
+ * on-chain status is 'pass' (never for refused or skip), finds the repo,
+ * reads it through the cached GitHub API, scores it and saves everything on
+ * the signals row (github_url, github_source, github_others, builder_score,
+ * builder_verdict, builder_reasons, builder_facts, builder_checked_at).
+ * Sends nothing, posts nothing, and never runs any fetched code.
+ *
+ * Verdicts: ok / weak (scored), red_flag (capped score), none (no GitHub link
+ * found: score NULL, not a fail), unknown (link found but GitHub could not be
+ * read, or no GITHUB_TOKEN: score NULL, never invented).
+ */
+import type { Address } from '../config.js';
+import { now } from '../db.js';
+import { errMsg, logger } from '../log.js';
+import * as api from '../montra/api.js';
+import { getLaunch, getSignal, saveBuilder, type BuilderRecord } from '../scan/store.js';
+import { evaluateBuilder, type BuilderContext } from './checks.js';
+import { collectFacts, listOwnerRepos, type BuilderFacts } from './collect.js';
+import { discoverRepo, projectWebsite, type Discovery, type PageFetcher } from './discover.js';
+import { GithubError, githubState, githubToken } from './github.js';
+import { pickBest, type RepoRef } from './links.js';
+import { scoreBuilder, type BuilderVerdict } from './score.js';
+
+const log = logger('builder');
+
+export interface BuilderOutcome {
+  verdict: BuilderVerdict;
+  score: number | null;
+  reasons: string[];
+  githubUrl: string | null;
+  githubSource: string | null;
+  githubOthers: string[];
+  /** A transient failure: the scanner retries later. */
+  retryable: boolean;
+}
+
+export interface BuilderOptions {
+  /** The token's API detail (links), when the caller already has it. */
+  card?: api.ApiToken | null;
+  fetchPage?: PageFetcher;
+  nowSec?: number;
+}
+
+let warnedNoToken = false;
+
+function previousAttempts(facts: string | null): number {
+  try {
+    const n = (JSON.parse(facts ?? '{}') as { attempts?: unknown }).attempts;
+    return typeof n === 'number' ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function discoveryFacts(d: Discovery): Record<string, unknown> {
+  return { log: d.log, source: d.source, chosen: d.chosen?.url ?? null, owner: d.owner?.url ?? null, others: d.others, link: d.chosen?.raw ?? d.owner?.raw ?? null };
+}
+
+function factsSummary(f: BuilderFacts): Record<string, unknown> {
+  return {
+    repoStatus: f.repoStatus,
+    repo: f.repo,
+    commits: f.commits ? { sampled: f.commits.items.length, lastPage: f.commits.lastPage, newest: f.commits.items[0]?.committerDate ?? null } : null,
+    contributors: f.contributors?.slice(0, 10) ?? null,
+    users: f.users,
+    readme: f.readme ? { size: f.readme.size } : null,
+    readmeStatus: f.readmeStatus,
+    tree: f.tree ? { entries: f.tree.entries.length, truncated: f.tree.truncated } : null,
+    treeStatus: f.treeStatus,
+    releases: f.releases?.length ?? null,
+    ci: f.ci,
+    compare: f.compare,
+    failed: f.failed,
+  };
+}
+
+/** Resolves a profile-only link to the owner's repo that best matches the project. */
+async function resolveOwner(owner: RepoRef, d: Discovery): Promise<RepoRef | null> {
+  const repos = await listOwnerRepos(owner.owner);
+  if (!repos) return null;
+  const candidates = repos
+    .filter((r) => !r.fork && !r.archived)
+    .map((r): RepoRef => ({ owner: owner.owner, repo: r.name, url: `https://github.com/${owner.owner}/${r.name}`, source: `${owner.source} (profile)`, raw: owner.raw }));
+  if (!candidates.length) return null;
+  // listOwnerRepos is most recently pushed first, so a tie keeps the most active repo
+  return pickBest(candidates, d.ids).best;
+}
+
+export async function runBuilderCheck(tokenIn: Address | string, opts: BuilderOptions = {}): Promise<BuilderOutcome> {
+  const token = tokenIn.toLowerCase();
+  const sig = getSignal(token);
+  if (!sig || sig.onchain_status !== 'pass') {
+    throw new Error(`builder check refused: on-chain status is ${sig?.onchain_status ?? 'missing'}, it runs only after a pass`);
+  }
+  const at = opts.nowSec ?? now();
+  const attempts = previousAttempts(sig.builder_facts) + 1;
+  const launch = getLaunch(token);
+
+  const finish = (o: BuilderOutcome, facts: Record<string, unknown>): BuilderOutcome => {
+    const rec: BuilderRecord = {
+      githubUrl: o.githubUrl,
+      githubSource: o.githubSource,
+      githubOthers: o.githubOthers,
+      score: o.score,
+      verdict: o.verdict,
+      reasons: o.reasons,
+      facts: { ...facts, retryable: o.retryable, attempts },
+      at,
+    };
+    saveBuilder(token, rec);
+    return o;
+  };
+
+  let card = opts.card ?? null;
+  if (!card || !card.links) {
+    try {
+      card = (await api.getToken(token as Address)) ?? card;
+    } catch (e) {
+      log.warn('getToken failed', { token, error: errMsg(e) });
+    }
+  }
+  if (!card) {
+    return finish(
+      { verdict: 'unknown', score: null, reasons: ['token links unavailable (Montra API)'], githubUrl: null, githubSource: null, githubOthers: [], retryable: true },
+      { stage: 'links' },
+    );
+  }
+
+  const d = await discoverRepo({ name: card.name, symbol: card.symbol, links: card.links }, opts.fetchPage);
+  const discovery = discoveryFacts(d);
+  const site = projectWebsite(card.links?.website);
+  const ctx: BuilderContext = {
+    ...d.ids,
+    launchedAt: launch?.launched_at ?? card.launchedAt ?? null,
+    nowSec: at,
+    websiteHost: site ? site.hostname.replace(/^www\./, '') : null,
+  };
+
+  if (!d.chosen && !d.owner) {
+    if (d.websiteTransient) {
+      return finish(
+        { verdict: 'unknown', score: null, reasons: ['no GitHub link found yet: website not readable'], githubUrl: null, githubSource: null, githubOthers: d.others, retryable: true },
+        { discovery },
+      );
+    }
+    const xNote = d.log.includes('x bio not readable') ? ' (x bio not readable)' : '';
+    return finish(
+      { verdict: 'none', score: null, reasons: [`no GitHub link found${xNote}`], githubUrl: null, githubSource: null, githubOthers: d.others, retryable: false },
+      { discovery },
+    );
+  }
+
+  const link = (d.chosen ?? d.owner)!;
+  const base = { githubUrl: link.url, githubSource: link.source, githubOthers: d.others };
+  if (!githubToken()) {
+    if (!warnedNoToken) {
+      warnedNoToken = true;
+      log.warn('github skipped: no token (set GITHUB_TOKEN, a read-only public-repo token)');
+    }
+    return finish({ ...base, verdict: 'unknown', score: null, reasons: ['github skipped: no token'], retryable: false }, { discovery });
+  }
+
+  try {
+    let repoRef = d.chosen;
+    if (!repoRef && d.owner) {
+      repoRef = await resolveOwner(d.owner, d);
+      if (!repoRef) {
+        return finish(
+          { ...base, verdict: 'red_flag', score: 0, reasons: ['GitHub profile has no public repos'], retryable: false },
+          { discovery, ownerRepos: 0 },
+        );
+      }
+    }
+    const ref = repoRef!;
+    const facts = await collectFacts(ref.owner, ref.repo!);
+    const out = { githubUrl: ref.url, githubSource: ref.source, githubOthers: d.others };
+    const core = facts.repo && (facts.commits === null || facts.contributors === null || facts.tree === null) && facts.failed.length;
+    if ((!facts.repo && ![404, 410, 451].includes(facts.repoStatus)) || core) {
+      return finish(
+        { ...out, verdict: 'unknown', score: null, reasons: [`github API failed: ${facts.failed[0] ?? `HTTP ${facts.repoStatus}`}`], retryable: true },
+        { discovery, facts: factsSummary(facts) },
+      );
+    }
+    const checks = evaluateBuilder(facts, ctx);
+    const s = scoreBuilder(checks);
+    return finish({ ...out, verdict: s.verdict, score: s.score, reasons: s.reasons, retryable: false }, {
+      discovery,
+      context: ctx,
+      facts: factsSummary(facts),
+      checks,
+      github: githubState(),
+    });
+  } catch (e) {
+    const ge = e instanceof GithubError ? e : null;
+    const reason = ge ? ge.message : `github check failed: ${errMsg(e)}`;
+    if (!ge) log.error('builder check error', { token, error: errMsg(e) });
+    return finish({ ...base, verdict: 'unknown', score: null, reasons: [reason], retryable: ge ? ge.retryable : true }, { discovery });
+  }
+}

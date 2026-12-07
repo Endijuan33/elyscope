@@ -1,0 +1,85 @@
+{
+ "token": {
+  "address": "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9",
+  "name": "Hermes",
+  "symbol": "HERMES",
+  "decimals": 18,
+  "altered": false,
+  "depthWei": "502232393668066367295",
+  "montra": true
+ },
+ "pools": [
+  {
+   "poolId": "0x3fe54b898fbf73073b994e23112fee747657b97f5fdcca27424a1c00b4d641a8",
+   "currency0": "0x0000000000000000000000000000000000000000",
+   "currency1": "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9",
+   "fee": 8388608,
+   "tickSpacing": 200,
+   "hooks": "0x6b1216a40b65c83e9c9e18a562c446697b8cf8ec",
+   "hookFlags": [
+    "beforeInitialize",
+    "afterInitialize",
+    "beforeAddLiquidity",
+    "beforeSwap",
+    "afterSwap",
+    "beforeDonate",
+    "beforeSwapReturnsDelta",
+    "afterSwapReturnsDelta"
+   ],
+   "dynamicFee": true,
+   "lpFee": 0,
+   "createdBlock": "18709902",
+   "createdAt": 1796585008000,
+   "swaps": "7878",
+   "lastSwapAt": 1796591535000,
+   "hypeWei": "502232393668066367295",
+   "moveBps": 38
+  },
+  {
+   "poolId": "0x98b5b73685ede126bf39ac53bc7f129de5d4d42b188320fb10256a73fe13e589",
+   "currency0": "0x0000000000000000000000000000000000000000",
+   "currency1": "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9",
+   "fee": 50000,
+   "tickSpacing": 500,
+   "hooks": "0x0000000000000000000000000000000000000000",
+   "hookFlags": [],
+   "dynamicFee": false,
+   "lpFee": 50000,
+   "createdBlock": "18714796",
+   "createdAt": 1796585568000,
+   "swaps": "931",
+   "lastSwapAt": 1796591504000,
+   "hypeWei": "24614704157430656529",
+   "moveBps": 569
+  },
+  {
+   "poolId": "0xbefe3828b7c8e442e8b9eb5f2f6bbce2694e85191dec4a9a2c3527764f507a21",
+   "currency0": "0x0000000000000000000000000000000000000000",
+   "currency1": "0x1de6dc5e51967671bbc85244a5ce29aef141b7d9",
+   "fee": 802731,
+   "tickSpacing": 9303,
+   "hooks": "0x0000000000000000000000000000000000000000",
+   "hookFlags": [],
+   "dynamicFee": false,
+   "lpFee": null,
+   "createdBlock": "18717840",
+   "createdAt": 1796585919000,
+   "swaps": "0",
+   "lastSwapAt": null,
+   "hypeWei": "19899999999999999",
+   "moveBps": null
+  }
+ ],
+ "statedWei": "1000000000000000000",
+ "foundWei": "10000000000000000",
+ "facts": {
+  "checkedAt": 1796590401437,
+  "owner": null,
+  "ownerState": "refused",
+  "implementation": null,
+  "proxyAdmin": null,
+  "beacon": null,
+  "proxyOdd": false,
+  "codeSize": 45
+ }
+}
