@@ -64,7 +64,8 @@ vi.mock('../../src/state.js', async (orig) => ({
 }));
 
 import { runFees } from '../../src/jobs/fees.js';
-import { useTestDb } from '../../src/db.js';
+import { publicClient } from '../../src/chain.js';
+import { db, useTestDb } from '../../src/db.js';
 import { paperBalanceWei, capitalInWei } from '../../src/ledger.js';
 import { setHypeUsdForTest } from '../../src/price.js';
 import { setRiskOverrideForTest } from '../../src/risk.js';
@@ -248,5 +249,44 @@ describe('fee collection, live (sendTx mocked)', () => {
     expect(rows('select * from capital_events')).toHaveLength(1);
     vi.mocked(parseCollected).mockReturnValue(null);
     vi.mocked(publicClient.getTransactionReceipt).mockReset();
+  });
+});
+
+describe('fee collection: the collections row and the capital event are written together', () => {
+  const TX = `0x${'ab'.repeat(32)}` as const;
+
+  it('a failure while recording leaves no half-recorded collection, and the next run records it from the receipt', async () => {
+    m.live = true;
+    m.owed = { [AGENT]: H(4) };
+    m.outcome = (req) => {
+      if (req.purpose !== 'fee_collect') return { ok: true, status: 'confirmed', dryRun: false, sendId: 0, logs: [] };
+      db()
+        .prepare(`insert into sends (at, role, purpose, to_addr, value_wei, dry_run, status, tx_hash) values (?, ?, 'fee_collect', ?, '0', 0, 'confirmed', ?)`)
+        .run(Math.floor(Date.now() / 1000), req.role, '0x6666666666666666666666666666666666666666', TX);
+      return { ok: true, status: 'confirmed', dryRun: false, sendId: 0, txHash: TX, logs: [] };
+    };
+    // The database refuses the capital event (a full disk, a lock that never clears).
+    db().exec(`create trigger no_capital before insert on capital_events begin select raise(abort, 'disk full'); end`);
+    const first = await runFees({ retryDelayMs: 0 });
+    expect(first.status).toBe('failed');
+    expect(rows('select * from capital_events')).toHaveLength(0);
+    // No collections row either: a row without its capital event would never be repaired,
+    // and the fee would be counted as profit by the next settlement.
+    expect(rows(`select * from collections where role = 'AGENT'`)).toHaveLength(0);
+
+    // The next run finds the confirmed collect without a collections row and records both.
+    db().exec('drop trigger no_capital');
+    m.owed = {};
+    m.outcome = null;
+    vi.mocked(publicClient.getTransactionReceipt).mockResolvedValueOnce({ status: 'success', logs: [] } as never);
+    vi.mocked(parseCollected).mockReturnValueOnce(H(4));
+    await runFees({ retryDelayMs: 0 });
+    expect(rows<{ role: string; amount_wei: string; collect_tx: string; status: string }>('select role, amount_wei, collect_tx, status from collections')).toEqual([
+      { role: 'AGENT', amount_wei: H(4).toString(), collect_tx: TX, status: 'done' },
+    ]);
+    expect(rows<{ type: string; amount_wei: string; tx_hash: string }>('select type, amount_wei, tx_hash from capital_events')).toEqual([
+      { type: 'fee_in', amount_wei: H(4).toString(), tx_hash: TX },
+    ]);
+    expect(capitalInWei(false)).toBe(H(4));
   });
 });

@@ -140,12 +140,39 @@ function insertCollection(r: {
 }
 
 /** AGENT fee deposits are capital, never profit. */
-async function insertFeeIn(amount: bigint, txHash: Hex | null, dryRun: boolean, note: string): Promise<number> {
-  const price = await hypeUsd();
+function insertFeeIn(amount: bigint, txHash: Hex | null, dryRun: boolean, note: string, usdPerHype: number | null): number {
   const res = db()
     .prepare(`insert into capital_events (at, type, amount_wei, usd_per_hype, tx_hash, note, dry_run) values (?, 'fee_in', ?, ?, ?, ?, ?)`)
-    .run(now(), amount.toString(), price?.usd ?? null, txHash, note, dryRun ? 1 : 0);
+    .run(now(), amount.toString(), usdPerHype, txHash, note, dryRun ? 1 : 0);
   return Number(res.lastInsertRowid);
+}
+
+/**
+ * Records a collection that went through: its collections row and, for AGENT, the
+ * capital event, in ONE transaction. Either both rows exist or neither: a
+ * collections row without its capital event would never be repaired (the
+ * reconciliation looks for collects that have no collections row) and the fee
+ * would count as profit at the next settlement. The price is read before the
+ * transaction, so nothing waits on the network between the two rows.
+ */
+async function recordCollected(r: {
+  role: WalletRole;
+  amount: bigint;
+  distributeTx: Hex | null;
+  collectTx: Hex | null;
+  dryRun: boolean;
+  status: string;
+  note: string | null;
+  capitalNote: (collectionId: number) => string;
+}): Promise<{ collectionId: number; capitalEventId: number | null }> {
+  const usdPerHype = r.role === 'AGENT' ? ((await hypeUsd())?.usd ?? null) : null;
+  return db()
+    .transaction(() => {
+      const collectionId = insertCollection(r);
+      const capitalEventId = r.role === 'AGENT' ? insertFeeIn(r.amount, r.collectTx, r.dryRun, r.capitalNote(collectionId), usdPerHype) : null;
+      return { collectionId, capitalEventId };
+    })
+    .immediate();
 }
 
 /**
@@ -174,8 +201,16 @@ async function reconcileSentCollects(lines: string[]): Promise<void> {
       const amount = parseCollected(receipt.logs, address);
       if (amount === null || amount <= 0n) continue;
       const note = `reconciled: sends #${r.id} was sent but its receipt arrived after sendTx gave up`;
-      const id = insertCollection({ role: r.role, amount, distributeTx: null, collectTx: r.tx_hash, dryRun: false, status: 'done', note });
-      if (r.role === 'AGENT') await insertFeeIn(amount, r.tx_hash, false, `${note} (collections #${id})`);
+      await recordCollected({
+        role: r.role,
+        amount,
+        distributeTx: null,
+        collectTx: r.tx_hash,
+        dryRun: false,
+        status: 'done',
+        note,
+        capitalNote: (id) => `${note} (collections #${id})`,
+      });
       lines.push(`reconciled ${r.role} collect ${r.tx_hash}: ${fmtHype(amount)} HYPE`);
     } catch (e) {
       log.warn('reconcile read failed', { tx: r.tx_hash, error: errMsg(e) });
@@ -352,17 +387,29 @@ export async function runFees(opts: FeesOptions = {}): Promise<FeesResult> {
       else collected = fromEvent;
     }
     step.amount = collected;
-    step.collectionId = insertCollection({
-      role,
-      amount: collected,
-      distributeTx,
-      collectTx: step.collectTx,
-      dryRun: out.dryRun,
-      status: step.status,
-      note,
-    });
-    if (role === 'AGENT') {
-      step.capitalEventId = await insertFeeIn(collected, step.collectTx, out.dryRun, `fee collection (collections #${step.collectionId})`);
+    try {
+      const rec = await recordCollected({
+        role,
+        amount: collected,
+        distributeTx,
+        collectTx: step.collectTx,
+        dryRun: out.dryRun,
+        status: step.status,
+        note,
+        capitalNote: (id) => `fee collection (collections #${id})`,
+      });
+      step.collectionId = rec.collectionId;
+      step.capitalEventId = rec.capitalEventId;
+    } catch (e) {
+      // Nothing was recorded (one transaction). Live, the next run records it from the
+      // receipt (reconcileSentCollects); a dry run simply counts it again.
+      step.status = 'failed';
+      step.reason = `collected ${fmtHype(collected)} HYPE (${out.status}) but it could not be recorded: ${errMsg(e)}`;
+      say(`${role}: ${step.reason}${out.dryRun ? '' : '; the next run records it from its receipt'}`);
+      log.error('collection not recorded', { role, collectTx: step.collectTx, error: errMsg(e) });
+      res.status = 'failed';
+      res.reason = step.reason;
+      continue;
     }
     say(
       `${role}: collected ${fmtHype(collected)} HYPE (${step.status})${step.collectTx ? `, tx ${step.collectTx}` : ''}${role === 'AGENT' ? ', recorded as capital (fee_in)' : ''}`,
