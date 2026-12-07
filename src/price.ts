@@ -1,7 +1,8 @@
 /**
  * HYPE/USD price for converting the USD limits in config/risk.json to HYPE.
  * Source 1: Montra's API (its quote price for native HYPE, sourced from
- * HyperCore). Source 2: Hyperliquid's own API (allMids). Cached for 60 s.
+ * HyperCore; skipped when the API's own usdAt says that price is more than 10
+ * minutes old). Source 2: Hyperliquid's own API (allMids). Cached for 60 s.
  * Returns null when no source answers: callers must treat that as unknown
  * and refuse anything that needs a USD conversion.
  */
@@ -25,10 +26,27 @@ async function fromMontra(): Promise<UsdPrice | null> {
   });
   if (!r.ok) return null;
   const j = (await r.json()) as {
-    tokens?: Array<{ quote?: { native?: boolean; usd?: number; usdSource?: string } }>;
+    tokens?: Array<{ quote?: { native?: boolean; usd?: number; usdSource?: string; usdAt?: number } }>;
   };
   const q = j.tokens?.find((t) => t.quote?.native && typeof t.quote.usd === 'number' && t.quote.usd > 0)?.quote;
-  return q?.usd ? { usd: q.usd, source: `montra api (${q.usdSource ?? 'unknown'})`, at: Date.now() } : null;
+  if (!q?.usd) return null;
+  // The API says when it read this price (usdAt, unix ms). A price it stopped updating is
+  // not a price for now: skip it, so the next source answers (or the price stays unknown).
+  const ageMs = quoteAgeMs(q.usdAt);
+  if (ageMs !== null && ageMs > MAX_QUOTE_AGE_MS) {
+    log.warn('montra HYPE/USD price is stale: not used', { usd: q.usd, ageSec: Math.round(ageMs / 1000) });
+    return null;
+  }
+  return { usd: q.usd, source: `montra api (${q.usdSource ?? 'unknown'})`, at: Date.now() };
+}
+
+/** A Montra quote price older than this (by its own usdAt) is not used. */
+export const MAX_QUOTE_AGE_MS = 10 * 60_000;
+
+/** Age of a quote from its usdAt (unix ms; seconds are read too). Null when the API gave no usable time. */
+function quoteAgeMs(usdAt: unknown): number | null {
+  if (typeof usdAt !== 'number' || !Number.isFinite(usdAt) || usdAt <= 0) return null;
+  return Date.now() - (usdAt < 1e12 ? usdAt * 1000 : usdAt);
 }
 
 async function fromHyperliquid(): Promise<UsdPrice | null> {
