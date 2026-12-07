@@ -3,10 +3,11 @@
  * what is in the open trades, what it is worth now, the results), one card per
  * token held (bought at, now, invested, worth now, result, progress to the
  * take-profit), the closed trades, and below them, lighter, the scanner and
- * agent details: launch pulse, launch feed (collapsed on a phone), rules,
- * decisions, builders, every trade, journal, burns and settlements. Unknown
- * stays "unknown". Refreshes every 12 seconds (the fast parts each time, the
- * rest every third time).
+ * agent details: launch pulse, launch feed, rules, decisions, builders, every
+ * trade, journal, burns and settlements. On a phone a tab bar under the header
+ * shows one part at a time: Holdings, Signals (compact signal cards), Feed and
+ * Decisions. Unknown stays "unknown". Refreshes every 12 seconds (the fast
+ * parts each time, the rest every third time).
  */
 'use strict';
 
@@ -501,8 +502,199 @@
     return E.getJson('/signals.json?status=' + status + '&limit=100').then((d) => {
       feeds[status] = d;
       renderFeed();
+      if (status !== 'all') renderSignals();
+      else renderTabCounts();
     });
   }
+
+  // ---- phone: the Signals tab, compact cards of the latest signals
+
+  const SIGNAL_CARDS = 12;
+  const PASS_CARDS = 5;
+
+  /** One small "label value" number of a signal card. */
+  function sgNum(label, value, cls, title) {
+    return h('div', { class: 'sg-n' }, h('span', { class: 'sg-k', text: label }), h('span', { class: 'sg-v num' + (cls ? ' ' + cls : ''), title, text: value }));
+  }
+
+  function signalCard(sg, isPass) {
+    const n = sg.numbers || {};
+    const b = sg.builder || {};
+    const onchain = sg.onchain || {};
+    const score = typeof onchain.score === 'number' ? onchain.score : null;
+    const launched = E.isUnknown(sg.launchedAt) ? null : Number(sg.launchedAt);
+    const mult = E.multiple(n.multiple);
+    const live = feeds.all && feeds.all.liveMarket;
+    const heldList = (state && state.positions && state.positions.held) || [];
+    const held = heldList.some((p) => p.token && sg.token && p.token.toLowerCase() === sg.token.toLowerCase());
+    const name = h('div', { class: 'sg-name', title: sg.token }, h('span', { class: 'sg-sym', text: ticker(sg) }), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'sg-full', text: sg.name }) : null);
+    const why = sg.why && sg.why !== E.UNKNOWN ? sg.why : null;
+    const reason = isPass && why ? why : b.verdict === 'none' ? null : (b.reasons || [])[0];
+    const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(b.githubUrl, 'GitHub'), xLink(sg.xUrl)].filter(Boolean);
+    return h(
+      'article',
+      { class: 'sg' + (isPass ? ' sg-pass' : '') + (launched !== null && Date.now() / 1000 - launched < HOUR ? ' fresh' : '') },
+      h(
+        'div',
+        { class: 'sg-top' },
+        name,
+        h('div', { class: 'sg-tags' }, held ? h('span', { class: 'pill pill-open', text: 'Held' }) : null, h('span', { class: 'sg-age num', title: launched ? 'Launched ' + E.when(launched) : 'Launch time unknown', text: launched ? age(launched) + ' ago' : E.UNKNOWN })),
+      ),
+      h(
+        'div',
+        { class: 'sg-nums' },
+        sgNum('At scan', mcap(n.marketCapUsd) || E.UNKNOWN, null, 'Market cap when Elyscope scanned it'),
+        sgNum('Now', mcap(n.marketCapNowUsd) || E.UNKNOWN, null, mcap(n.marketCapNowUsd) ? 'Market cap now, read ' + E.ago(n.mcapNowAt) : 'No fresh market cap right now'),
+        sgNum('x', mult ? mult.text : E.UNKNOWN, mult ? mult.cls : 'tone-muted', E.multipleTitle(n, live)),
+        sgNum('On-chain', score === null ? E.UNKNOWN : String(score), scoreTone(score), 'On-chain score, 0 to 100'),
+      ),
+      h('p', { class: 'sg-why' }, h('span', { class: 'sg-bld tone-' + E.builderTone(b), text: E.builderText(b) }), reason ? ': ' + E.plain(reason) : null),
+      links.length ? h('div', { class: 'sg-links' }, links) : null,
+    );
+  }
+
+  function renderSignals() {
+    const box = $('msig-list');
+    if (!box) return;
+    const sig = feeds.signal;
+    const pass = feeds.pass;
+    if (!sig) return;
+    E.clear(box);
+    const list = sig.signals || [];
+    $('msig-count').textContent = list.length ? (list.length > SIGNAL_CARDS ? 'latest ' + SIGNAL_CARDS + ' of ' + list.length : String(list.length)) : '';
+    if (!list.length) {
+      box.appendChild(
+        h(
+          'div',
+          { class: 'sg-empty' },
+          h('i', { class: 'mati pulse', 'aria-hidden': 'true' }),
+          h('div', null, h('p', { class: 'sg-empty-title', text: 'No signals yet' }), h('p', { class: 'sg-empty-text', text: 'Elyscope checks every new launch. A launch becomes a signal when it passes the on-chain checks and the GitHub check finds a builder with no red flag.' })),
+        ),
+      );
+    }
+    for (const sg of list.slice(0, SIGNAL_CARDS)) box.appendChild(signalCard(sg, false));
+    // Fewer than a handful of signals: the last on-chain passes below them, clearly marked, so the tab is never empty.
+    const passBox = $('msig-pass-box');
+    // Only passes the agent really did not buy: never one it holds or has sold (older rules bought some).
+    const pos = (state && state.positions) || {};
+    const owned = new Set([...(pos.held || []), ...(pos.closed || [])].map((p) => String(p.token || '').toLowerCase()));
+    const passes = pass ? (pass.signals || []).filter((x) => !x.isSignal && !owned.has(String(x.token || '').toLowerCase())).slice(0, list.length ? 3 : PASS_CARDS) : [];
+    const showPasses = list.length < 4 && passes.length > 0;
+    passBox.classList.toggle('hidden', !showPasses);
+    const passList = E.clear($('msig-pass'));
+    if (showPasses) for (const sg of passes) passList.appendChild(signalCard(sg, true));
+    renderTabCounts();
+  }
+
+  function renderTabCounts() {
+    const held = state && state.positions && state.positions.held;
+    $('m-count-holdings').textContent = held && held.length ? String(held.length) : '';
+    const c = feeds.all && feeds.all.counts;
+    $('m-count-signals').textContent = c && typeof c.signals === 'number' && c.signals > 0 ? E.int(c.signals) : '';
+  }
+
+  // ---- phone: one section at a time, picked from the tab bar under the header
+
+  const M_TABS = ['holdings', 'signals', 'feed', 'decisions'];
+  const M_KEY = 'elyscope.terminal.tab';
+  const phone = window.matchMedia ? window.matchMedia('(max-width: 759px)') : null;
+  let mtab = 'holdings';
+
+  const isPhone = () => Boolean(phone && phone.matches);
+
+  function savedTab() {
+    try {
+      const v = window.localStorage.getItem(M_KEY);
+      return M_TABS.includes(v) ? v : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function saveTab(v) {
+    try {
+      window.localStorage.setItem(M_KEY, v);
+    } catch (e) {
+      /* private mode or blocked storage: the tab is simply not remembered */
+    }
+  }
+
+  function hashTab() {
+    const v = (location.hash || '').replace(/^#/, '').toLowerCase();
+    return M_TABS.includes(v) ? v : null;
+  }
+
+  /** Needs the signal and pass lists (loaded only when the Signals tab is open on a phone). */
+  const wantsSignals = () => isPhone() && mtab === 'signals';
+
+  function setMTab(next, opts) {
+    const o = opts || {};
+    mtab = M_TABS.includes(next) ? next : 'holdings';
+    for (const t of M_TABS) document.body.classList.toggle('mt-' + t, t === mtab);
+    for (const b of document.querySelectorAll('.m-tab')) {
+      const on = b.getAttribute('data-mtab') === mtab;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+    }
+    if (o.save) saveTab(mtab);
+    if (o.hash && location.hash !== '#' + mtab && window.history && history.replaceState) history.replaceState(null, '', '#' + mtab);
+    if (o.top && isPhone()) window.scrollTo(0, 0);
+    if (mtab === 'holdings' && state && isPhone()) renderChart(state);
+    if (wantsSignals()) {
+      if (!feeds.signal) loadFeed('signal').catch(() => E.setUpdated(false, 1));
+      if (!feeds.pass) loadFeed('pass').catch(() => E.setUpdated(false, 1));
+    }
+  }
+
+  const mButtons = Array.from(document.querySelectorAll('.m-tab'));
+  for (const b of mButtons) {
+    b.addEventListener('click', () => setMTab(b.getAttribute('data-mtab'), { save: true, hash: true, top: true }));
+    b.addEventListener('keydown', (ev) => {
+      const i = mButtons.indexOf(b);
+      let j = null;
+      if (ev.key === 'ArrowRight') j = (i + 1) % mButtons.length;
+      else if (ev.key === 'ArrowLeft') j = (i - 1 + mButtons.length) % mButtons.length;
+      else if (ev.key === 'Home') j = 0;
+      else if (ev.key === 'End') j = mButtons.length - 1;
+      if (j === null) return;
+      ev.preventDefault();
+      mButtons[j].focus();
+      mButtons[j].click();
+    });
+  }
+  window.addEventListener('hashchange', () => {
+    const t = hashTab();
+    if (!t || t === mtab) return;
+    setMTab(t, { save: true, top: true });
+    // The browser scrolls to a matching id (#feed, #decisions) around this event: back to the top.
+    if (isPhone()) {
+      pinTop = true;
+      armUnpin();
+      setTimeout(keepTop, 0);
+    }
+  });
+  if (phone && phone.addEventListener) {
+    phone.addEventListener('change', () => {
+      if (wantsSignals()) setMTab(mtab);
+      if (state) renderChart(state);
+    });
+  }
+  // A hash wins over the remembered tab; the first tab otherwise.
+  setMTab(hashTab() || savedTab() || 'holdings', { save: Boolean(hashTab()) });
+  // #feed and #decisions are also element ids: a deep link stays at the top on a phone, not scrolled to the
+  // list, until the visitor scrolls by hand.
+  let pinTop = Boolean(hashTab() && isPhone());
+  const unpin = () => {
+    pinTop = false;
+  };
+  function armUnpin() {
+    for (const ev of ['touchstart', 'wheel', 'keydown', 'mousedown']) window.addEventListener(ev, unpin, { once: true, passive: true });
+  }
+  function keepTop() {
+    if (pinTop && window.scrollY) window.scrollTo(0, 0);
+  }
+  armUnpin();
+  window.addEventListener('load', () => setTimeout(keepTop, 0));
 
   function setTab(next) {
     tab = next;
@@ -746,6 +938,8 @@
     renderChart(st);
     renderCapital(st);
     renderAddresses(st);
+    renderSignals();
+    renderTabCounts();
   }
 
   // ---- refresh loop
@@ -758,6 +952,7 @@
       });
     const jobs = [load('/state.json', renderState), loadFeed('all'), load('/pulse.json', renderPulse)];
     if (tab === 'signal' || tab === 'pass') jobs.push(loadFeed(tab));
+    if (wantsSignals()) for (const f of ['signal', 'pass']) if (f !== tab) jobs.push(loadFeed(f));
     if (full) {
       jobs.push(
         load('/trades.json?limit=30', renderTrades),
@@ -772,15 +967,10 @@
     const failed = results.filter((r) => r.status === 'rejected');
     if (failed.some((r) => r.reason && r.reason.rateLimited)) backoff = 2;
     E.setUpdated(failed.length === 0, failed.length);
+    keepTop();
   }
 
   for (const b of document.querySelectorAll('.t-tab')) b.addEventListener('click', () => setTab(b.getAttribute('data-tab')));
-  // On a phone the launch feed starts collapsed; the button opens and closes it.
-  $('feed-toggle').addEventListener('click', (ev) => {
-    const open = $('feed-panel').classList.toggle('open');
-    ev.currentTarget.setAttribute('aria-expanded', open ? 'true' : 'false');
-    ev.currentTarget.textContent = open ? 'Hide the launch feed' : 'Show the launch feed';
-  });
   let searchTimer = 0;
   $('feed-search').addEventListener('input', (ev) => {
     clearTimeout(searchTimer);

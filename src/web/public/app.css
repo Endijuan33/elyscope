@@ -702,14 +702,144 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .t-more-head + .t-pulse { margin-top: 0; }
 .feed-counts { padding: 8px 14px 0; }
 .feed-counts .hc dd { font-size: 14px; }
-.feed-toggle { display: none; }
 @media (max-width: 759px) {
-  .feed-toggle { display: block; margin: 12px 14px 14px; width: calc(100% - 28px); }
-  .t-feed .feed-body { display: none; }
-  .t-feed.open .feed-body { display: block; }
   .sum-big { font-size: 28px; }
   .hc-big { font-size: 20px; }
 }
 .lite .t-big { font-size: 24px; }
 .t-pulse.lite .t-pulse-facts .hc dd { font-size: 14px; }
 .sum-big.small { font-size: 22px; font-family: var(--font); }
+
+/* ------------------------------------------------------------------------
+   /terminal on a phone: a tab bar under the header shows one part at a time
+   (Holdings, Signals, Feed, Decisions). Desktop keeps every panel. */
+.m-tabs-in, .m-signals { display: none; }
+.sg-list { display: block; }
+.sg { padding: 10px 14px; border-bottom: 1px solid rgba(27, 51, 84, 0.4); border-left: 2px solid transparent; }
+.sg:last-child { border-bottom: 0; }
+.sg.fresh { border-left-color: var(--accent); }
+.sg-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); }
+.sg-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; min-width: 0; }
+.sg-sym { font-size: 16px; font-weight: 750; line-height: 1.3; overflow-wrap: anywhere; }
+.sg-full { font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.sg-tags { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.sg-tags .pill { padding: 1px 8px; font-size: 10px; }
+.sg-age { font-size: 12px; color: var(--sub); white-space: nowrap; }
+.sg-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 10px; margin-top: 6px; padding: 6px 10px; background: rgba(5, 10, 20, 0.35); border-radius: 10px; }
+.sg-n { min-width: 0; display: flex; flex-direction: column; }
+.sg-k { font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--sub); white-space: nowrap; }
+.sg-v { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-why { font-size: 12px; color: #c9d8e0; margin-top: 6px; line-height: 1.45; overflow-wrap: anywhere; }
+.sg-bld { font-weight: 650; }
+.sg-links { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; margin-top: 4px; }
+.sg-pass-box { border-top: 1px solid var(--hair); }
+.sg-pass-head { margin: 0; padding: 12px 14px 2px; color: var(--warn); letter-spacing: 0.1em; }
+.sg-pass .sg-sym { font-size: 15px; }
+.sg-empty { display: flex; align-items: flex-start; gap: var(--s3); padding: 14px; }
+.sg-empty .mati { width: 18px; height: 18px; margin-top: 3px; }
+.sg-empty-title { font-weight: 650; }
+.sg-empty-text { font-size: var(--fs-small); color: var(--sub); margin-top: 2px; }
+
+@media (max-width: 759px) {
+  /* the header: brand, page links and the tab bar stay on top */
+  .t-bar-in { min-height: 52px; }
+  .m-tabs-in { display: block; padding-bottom: 8px; }
+  .m-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+  .m-tab { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 36px; padding: 0 4px; border: 0; border-radius: 9px; background: transparent; color: var(--sub); font: 650 13px var(--font); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .m-tab[aria-selected="true"] { background: rgba(23, 164, 178, 0.16); color: var(--text); box-shadow: inset 0 0 0 1px rgba(23, 164, 178, 0.55); }
+  .m-tab:focus-visible { outline: 2px solid var(--eye); outline-offset: 1px; }
+  .m-count { font-size: 11px; color: var(--accent); }
+  .m-count:empty { display: none; }
+
+  /* one tab at a time: a part shows only in the tab its data-m names */
+  .mt-holdings [data-m]:not([data-m~="holdings"]),
+  .mt-signals [data-m]:not([data-m~="signals"]),
+  .mt-feed [data-m]:not([data-m~="feed"]),
+  .mt-decisions [data-m]:not([data-m~="decisions"]) { display: none; }
+  .m-signals { display: block; }
+  .t-grid, .t-side { display: flex; flex-direction: column; gap: 0; margin-top: 0; }
+  .t-grid > *, .t-side > * { margin-top: 12px; }
+  .term .t-pulse { margin-top: 12px; }
+  /* Feed tab: the launch list first, the hourly pulse under it */
+  .term main { display: flex; flex-direction: column; }
+  .term main > * { min-width: 0; }
+  .term main > .t-pulse { order: 1; }
+  .term main > .t-about { order: 2; }
+  .t-side .m-act { order: -1; }
+  .t-about { margin-top: 12px; }
+
+  /* the page head: one short block above every tab */
+  .term .t-head { padding: 12px 0 2px; }
+  .term .t-head h1 { font-size: 22px; }
+  .term .t-lead { display: none; }
+  .term .t-head .hero-status { margin-top: 4px; gap: 2px 12px; font-size: 12px; }
+  .m-signals { margin-top: 10px; }
+
+  /* Holdings: the summary in one card, the holding cards tighter */
+  .t-sum { margin-top: 10px; gap: 0; background: linear-gradient(160deg, #10284a 0%, var(--panel) 70%); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+  .sum-main { background: none; border: 0; border-radius: 0; padding: 0; }
+  .sum-big { font-size: 26px; }
+  .sum-pct { font-size: 16px; }
+  .sum-line { font-size: 13px; }
+  .sum-grid { gap: 8px 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); }
+  .sum-tile { background: none; border: 0; border-radius: 0; padding: 0; }
+  .sum-tile dt { font-size: 9.5px; }
+  .sum-value { font-size: 15px; margin-top: 1px; }
+  .sum-value.small { font-size: 14px; }
+  .sum-tile .sum-note { font-size: 11px; margin-top: 0; line-height: 1.35; }
+  .t-hold .sec-head { margin: var(--s4) 0 var(--s2); display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); }
+  .t-hold .sec-title { font-size: 17px; }
+  .t-hold .sec-sub { display: none; }
+  .hold-grid { gap: 10px; }
+  .hcard { padding: 10px 12px; gap: 8px; border-radius: 14px; border-left-width: 3px; }
+  .hc-sym { font-size: 17px; }
+  .hc-big { font-size: 18px; }
+  .hc-pct { font-size: 12px; }
+  .hc-meta { margin-top: -2px; font-size: 11px; }
+  .hc-row, .hc-caps { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2px 12px; padding: 6px 10px; }
+  .hc-arrow { display: none; }
+  .hc-caps { border-radius: 10px 10px 0 0; }
+  .hc-money { border-radius: 0 0 10px 10px; margin-top: -8px; border-top: 1px solid var(--hair); }
+  .hc-k { font-size: 9.5px; }
+  .hc-v { font-size: 14px; }
+  .hc-s { font-size: 11px; }
+  .hc-note { font-size: 11.5px; }
+  .hc-links { padding-top: 6px; gap: 2px 12px; }
+  .t-closed { margin-top: 12px; }
+
+  /* Feed: compact rows, no builder column (the status says it), nothing wider than the screen */
+  .t-feed .t-table tbody tr { grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1fr) 84px; grid-template-areas: "tok tok score score" "age cap now mult" "st st st st" "links links links links"; gap: 2px 8px; padding: 8px 12px; }
+  .t-feed .t-table .c-bld { display: none; }
+  .t-feed .t-table td.num { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .t-feed .t-table td[data-label]::before { display: inline; margin-right: 4px; font-size: 9.5px; letter-spacing: 0.08em; }
+  .t-feed .t-table .c-age::before, .t-feed .t-table .c-mult::before { content: none; }
+  .t-feed .t-table .c-cap::before { content: "scan"; }
+  .t-feed .t-table .c-now::before { content: "now"; }
+  .t-feed .t-table .c-score::before { content: "score"; }
+  .t-feed .t-table .c-score, .t-feed .t-table .c-mult { text-align: right; }
+  .t-feed .t-table .c-score { align-self: baseline; }
+  .t-feed .c-links-in { gap: 0 14px; }
+  .t-grid { align-items: stretch; }
+  .t-feed .c-st { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; }
+  .t-feed .c-why { display: inline; }
+  .t-feed .tk { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+  .t-feed .tk-sym { font-size: 14px; }
+  .t-feed .t-tools { padding: 10px 12px 0; }
+  .t-feed .t-tabs { gap: 4px; }
+  .t-feed .t-tab { padding: 5px 9px; }
+  .t-feed .t-note { padding: 8px 12px 4px; }
+  .t-feed .feed-counts { padding: 8px 12px 0; }
+}
+
+/* narrow phones: the page links stay on one line next to the logo */
+@media (max-width: 380px) {
+  .nav a, .t-bar .nav a { padding: 6px 6px; font-size: 13.5px; }
+  .m-tab { font-size: 12.5px; gap: 4px; }
+}
+
+/* /signals on a phone: three facts a row keep each signal card short */
+@media (min-width: 340px) and (max-width: 520px) {
+  .card .facts.grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
+  .card .fact dt { font-size: 12px; }
+  .card .fact dd { font-size: 14px; }
+}

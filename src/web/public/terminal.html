@@ -13,7 +13,7 @@
 <script src="/common.js" defer></script>
 <script src="/terminal.js" defer></script>
 </head>
-<body class="term">
+<body class="term mt-holdings">
 <header class="t-bar">
   <div class="wrap wide t-bar-in">
     <a class="brand" href="/" aria-label="Elyscope home">
@@ -27,6 +27,14 @@
       <a href="/signals">Signals</a>
     </nav>
   </div>
+  <div class="wrap wide m-tabs-in">
+    <div class="m-tabs" id="m-tabs" role="tablist" aria-label="Terminal sections">
+      <button type="button" role="tab" class="m-tab" data-mtab="holdings" aria-selected="true">Holdings <span class="m-count num" id="m-count-holdings"></span></button>
+      <button type="button" role="tab" class="m-tab" data-mtab="signals" aria-selected="false" tabindex="-1">Signals <span class="m-count num" id="m-count-signals"></span></button>
+      <button type="button" role="tab" class="m-tab" data-mtab="feed" aria-selected="false" tabindex="-1">Feed</button>
+      <button type="button" role="tab" class="m-tab" data-mtab="decisions" aria-selected="false" tabindex="-1">Decisions</button>
+    </div>
+  </div>
 </header>
 
 <div class="wrap wide">
@@ -39,7 +47,23 @@
       </div>
     </section>
 
-    <section class="t-sum" aria-labelledby="h-sum">
+    <section class="panel m-signals" data-m="signals" aria-labelledby="h-msig">
+      <div class="p-head">
+        <div>
+          <h2 class="p-label" id="h-msig">Latest signals</h2>
+          <p class="p-sub">On-chain passes with a GitHub builder and no red flag, newest first.</p>
+        </div>
+        <span class="p-count num" id="msig-count"></span>
+      </div>
+      <div class="sg-list" id="msig-list"><p class="p-empty">Loading</p></div>
+      <div class="sg-pass-box hidden" id="msig-pass-box">
+        <h3 class="p-mini sg-pass-head" id="msig-pass-head">Passed on chain, no GitHub builder: not bought</h3>
+        <div class="sg-list" id="msig-pass"></div>
+      </div>
+      <p class="p-more"><a href="/signals">All signals and every scanned launch</a></p>
+    </section>
+
+    <section class="t-sum" data-m="holdings" aria-labelledby="h-sum">
       <h2 class="sr-only" id="h-sum">Summary</h2>
       <div class="sum-main" id="sum-main">
         <p class="sum-label">Open trades</p>
@@ -48,7 +72,7 @@
       <dl class="sum-grid" id="kpis"></dl>
     </section>
 
-    <section class="t-hold" aria-labelledby="h-hold">
+    <section class="t-hold" data-m="holdings" aria-labelledby="h-hold">
       <div class="sec-head">
         <h2 class="sec-title" id="h-hold">Holdings <span class="num muted" id="pos-count"></span></h2>
         <p class="sec-sub">Every token the agent holds now, newest buy first. Results use the HYPE price now.</p>
@@ -56,7 +80,7 @@
       <div class="hold-grid" id="positions"><p class="p-empty">Loading</p></div>
     </section>
 
-    <section class="panel t-closed" aria-labelledby="h-closed">
+    <section class="panel t-closed" data-m="holdings" aria-labelledby="h-closed">
       <div class="p-head">
         <div>
           <h2 class="p-label" id="h-closed">Closed trades</h2>
@@ -67,12 +91,12 @@
       <div class="t-list" id="closed"></div>
     </section>
 
-    <div class="t-more-head">
+    <div class="t-more-head" data-m="">
       <h2 class="sec-title small">Scanner and agent details</h2>
       <p class="sec-sub">The launches Elyscope checks, the agent's rules and every step it took.</p>
     </div>
 
-    <section class="panel t-pulse lite" aria-labelledby="h-pulse">
+    <section class="panel t-pulse lite" data-m="feed" aria-labelledby="h-pulse">
       <div class="t-pulse-top">
         <div>
           <h2 class="p-label" id="h-pulse"><i class="heat" id="pulse-dot"></i>Launch pulse</h2>
@@ -84,7 +108,7 @@
     </section>
 
     <div class="t-grid">
-      <section class="panel t-feed lite" id="feed-panel" aria-labelledby="h-feed">
+      <section class="panel t-feed lite" id="feed-panel" data-m="feed" aria-labelledby="h-feed">
         <div class="p-head">
           <div>
             <h2 class="p-label" id="h-feed">Launch feed</h2>
@@ -93,7 +117,6 @@
           <span class="p-count num" id="feed-count"></span>
         </div>
         <dl class="t-head-counts feed-counts" id="head-counts"></dl>
-        <button type="button" class="t-more feed-toggle" id="feed-toggle" aria-expanded="false" aria-controls="feed-body">Show the launch feed</button>
         <div class="feed-body" id="feed-body">
           <div class="t-tools">
             <div class="t-tabs" role="tablist" aria-label="Which launches">
@@ -128,7 +151,7 @@
       </section>
 
       <aside class="t-side" aria-label="Agent">
-        <section class="panel lite" aria-labelledby="h-wallet">
+        <section class="panel lite m-wallet" data-m="decisions" aria-labelledby="h-wallet">
           <div class="p-head">
             <div>
               <h2 class="p-label" id="h-wallet">Agent wallet and rules</h2>
@@ -145,7 +168,7 @@
           </div>
         </section>
 
-        <section class="panel lite" aria-labelledby="h-act">
+        <section class="panel lite m-act" data-m="decisions" aria-labelledby="h-act">
           <div class="p-head">
             <div>
               <h2 class="p-label" id="h-act">Latest decisions</h2>
@@ -155,7 +178,7 @@
           <div class="t-list" id="activity"></div>
         </section>
 
-        <section class="panel lite" aria-labelledby="h-builders">
+        <section class="panel lite" data-m="signals" aria-labelledby="h-builders">
           <div class="p-head">
             <div>
               <h2 class="p-label" id="h-builders">Builders List</h2>
@@ -169,7 +192,7 @@
     </div>
 
     <div class="t-grid two">
-      <section class="panel lite" aria-labelledby="h-trades">
+      <section class="panel lite" data-m="holdings" aria-labelledby="h-trades">
         <div class="p-head">
           <div>
             <h2 class="p-label" id="h-trades">Every buy and sell</h2>
@@ -181,7 +204,7 @@
         <div class="t-list t-scroll" id="trades"></div>
       </section>
 
-      <section class="panel lite" aria-labelledby="h-journal">
+      <section class="panel lite" data-m="decisions" aria-labelledby="h-journal">
         <div class="p-head">
           <div>
             <h2 class="p-label" id="h-journal">Agent journal</h2>
@@ -193,7 +216,7 @@
     </div>
 
     <div class="t-grid two">
-      <section class="panel lite" aria-labelledby="h-burns">
+      <section class="panel lite" data-m="holdings" aria-labelledby="h-burns">
         <div class="p-head">
           <div>
             <h2 class="p-label" id="h-burns">Buyback and burn</h2>
@@ -204,7 +227,7 @@
         <div class="t-list" id="burns"></div>
       </section>
 
-      <section class="panel lite" aria-labelledby="h-settle">
+      <section class="panel lite" data-m="holdings" aria-labelledby="h-settle">
         <div class="p-head">
           <div>
             <h2 class="p-label" id="h-settle">Weekly settlements</h2>
@@ -216,17 +239,17 @@
     </div>
 
     <div class="t-grid two">
-      <section class="panel lite" aria-labelledby="h-capital">
+      <section class="panel lite" data-m="holdings" aria-labelledby="h-capital">
         <div class="p-head"><h2 class="p-label" id="h-capital">Capital</h2></div>
         <dl class="facts p-body" id="capital"></dl>
       </section>
-      <section class="panel lite" aria-labelledby="h-addresses">
+      <section class="panel lite" data-m="holdings" aria-labelledby="h-addresses">
         <div class="p-head"><h2 class="p-label" id="h-addresses">Wallets and contracts</h2></div>
         <dl class="facts wide p-body" id="addresses"></dl>
       </section>
     </div>
 
-    <section class="panel t-about lite" aria-labelledby="h-about">
+    <section class="panel t-about lite" data-m="holdings feed" aria-labelledby="h-about">
       <h2 class="p-label" id="h-about">How this page works</h2>
       <p>Holdings shows every token the agent holds right now. "Bought at" is the market cap when Elyscope posted the call for that token, "Now" is the market cap read from Montra about every minute, and the x next to it is how far the token moved since the call. "Invested" is what the buy cost, "Worth now" is what the pool would pay for the tokens right now, and the result is worth now plus anything already sold, less what went in. When the pool gives no price for a moment, the value is estimated from the market cap and marked "about". The bar shows how far the price is from the 3x take-profit. Dollar amounts use the HYPE price now. Numbers that are not known show as unknown, never as zero.</p>
       <p>The agent buys only fresh on-chain passes with a confirmed GitHub builder (ok): $10 each, never without GitHub, never a weak builder and never with a builder red flag, and only passes at most 5 minutes old. It holds at most 10 open positions at a time and buys at most 10 times a day. A position open longer than 3 days without reaching 3x is parked: it no longer takes a slot, still waits for 3x and is never sold at a loss. The call is posted before each buy.</p>
