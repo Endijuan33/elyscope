@@ -310,6 +310,8 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 
 .foot { margin-top: var(--s7); padding-top: var(--s4); border-top: 1px solid var(--hair); color: var(--sub); font-size: var(--fs-small); }
 .foot p { margin: var(--s1) 0; }
+.foot-links { display: flex; flex-wrap: wrap; gap: var(--s3); }
+.foot-links a { color: var(--accent); }
 .updated.err { color: var(--warn); }
 
 @media (max-width: 520px) {
