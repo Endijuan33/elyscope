@@ -1,0 +1,19 @@
+# /etc/systemd/system/elyscope-backup.service
+# One SQLite backup of the Elyscope database (no keys, no .env). Started by elyscope-backup.timer.
+[Unit]
+Description=Elyscope hourly database backup (database only, never .env or keys)
+
+[Service]
+Type=oneshot
+User=elyscope
+Group=elyscope
+ExecStart=/usr/bin/bash /opt/elyscope-core/deploy/backup.sh
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/elyscope-core/data
+InaccessiblePaths=-/opt/elyscope-core/.env -/opt/elyscope-core/.env.test
+ProtectHome=yes
+UMask=0077
