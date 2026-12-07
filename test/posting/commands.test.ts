@@ -44,7 +44,12 @@ function msg(text: string, fromId: number, opts: { chatId?: number; age?: number
 }
 
 let replies: string[] = [];
-const deps = () => ({ reply: async (html: string) => void replies.push(html), botUsername: 'ElyscopeBot' });
+let publicReplies: string[] = [];
+const deps = () => ({
+  reply: async (html: string) => void replies.push(html),
+  replyTo: async (_chatId: string, html: string) => void publicReplies.push(html),
+  botUsername: 'ElyscopeBot',
+});
 
 const fetchMock = vi.fn<typeof fetch>(async () => {
   throw new Error('network is off in tests');
@@ -54,6 +59,7 @@ vi.stubGlobal('fetch', fetchMock);
 beforeEach(() => {
   useTestDb();
   replies = [];
+  publicReplies = [];
   fetchMock.mockReset();
   fetchMock.mockImplementation(async () => {
     throw new Error('network is off in tests');
@@ -203,9 +209,14 @@ describe('long polling', () => {
     expect(n).toBe(2);
     expect(isPaused()).toBe(true);
     expect(kvGet(OFFSET_KEY)).toBe(String(updates[1]!.update_id + 1));
+    // The stranger's /pause is never executed: they only get the public help back.
     const sent = bodies.filter((b) => String(b.url).endsWith('/sendMessage'));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.chat_id).toBe('424242');
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.chat_id).toBe(String(STRANGER));
+    expect(String(sent[0]!.text)).toContain('/start');
+    expect(String(sent[0]!.text)).not.toContain('/pause');
+    expect(sent[1]!.chat_id).toBe('424242');
+    expect(String(sent[1]!.text)).toContain('Paused.');
 
     await pollCommandsOnce({ timeoutSec: 0 });
     const polls = bodies.filter((b) => String(b.url).endsWith('/getUpdates'));

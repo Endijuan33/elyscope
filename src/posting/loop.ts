@@ -7,14 +7,16 @@
  * red flag (owner rule: no GitHub link, no signal), it is fresh (completed in
  * the last SIGNAL_MAX_AGE_SEC, so a backlog never floods the channel after a
  * restart or after POST_DRY_RUN is flipped), and it has no Telegram post in the
- * current posting mode yet. Oldest first; stops at the hourly limit.
+ * current posting mode yet. Oldest first; stops at the hourly limit. Errors on
+ * the optional extra chat (TELEGRAM_CHAT_ID) do not hold signals back: the
+ * subscriber broadcast runs on its own (broadcast.ts).
  */
 import { config } from '../config.js';
 import { db, now } from '../db.js';
 import { errMsg, logger } from '../log.js';
 import { loadRisk } from '../risk.js';
 import { isPaused } from '../state.js';
-import { publish, telegramBackingOff } from './index.js';
+import { publish } from './index.js';
 
 const log = logger('poster');
 
@@ -46,7 +48,6 @@ export interface SignalPass {
 
 export async function postPendingSignals(): Promise<SignalPass> {
   if (isPaused()) return { candidates: 0, posted: 0, stoppedBy: 'paused' };
-  if (!config.postDryRun && telegramBackingOff()) return { candidates: 0, posted: 0, stoppedBy: 'telegram backing off' };
   let tokens: string[];
   try {
     tokens = pendingSignals();

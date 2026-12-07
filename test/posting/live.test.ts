@@ -77,7 +77,7 @@ const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
 vi.stubGlobal('fetch', fetchMock);
 
 beforeEach(() => {
-  db().exec('delete from signals; delete from posts; delete from kv;');
+  db().exec('delete from signals; delete from posts; delete from kv; delete from broadcasts; delete from subscribers;');
   resetPostingStateForTest();
   calls = [];
   tgFail = null;
@@ -144,7 +144,7 @@ describe('publish, sending', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('a call whose Telegram send fails leaves no row, so the send function refuses the buy', async () => {
+  it('a call whose optional extra chat fails is still recorded, so the call gate holds without that chat', async () => {
     (config as { xEnabled: boolean }).xEnabled = false;
     tgFail = { code: 400, description: 'Bad Request: chat not found' };
     const call: CallPayload = {
@@ -160,15 +160,13 @@ describe('publish, sending', () => {
       dryRun: false,
     };
     const r = await publish('call', T.good, call);
-    expect(r.posted).toBe(false);
+    expect(r.posted).toBe(true);
     expect(r.reason).toContain('chat not found');
     expect(r.reason).not.toContain(fake.tg);
-    expect(rows('call', T.good)).toHaveLength(0);
+    expect(rows('call', T.good)).toEqual([{ channel: 'telegram', dry_run: 0, message_id: null }]);
 
     tgFail = null;
-    const ok = await publish('call', T.good, call);
-    expect(ok.posted).toBe(true);
-    expect(rows('call', T.good)).toEqual([{ channel: 'telegram', dry_run: 0, message_id: String(nextMessageId) }]);
+    expect(await publish('call', T.good, call)).toMatchObject({ posted: false, reason: 'duplicate' });
   });
 
   it('alerts go to the owner chat, never the channel, and never to X', async () => {

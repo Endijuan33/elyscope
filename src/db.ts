@@ -104,6 +104,30 @@ create table if not exists posts (
 );
 create index if not exists posts_created on posts(created_at);
 
+-- public Telegram bot subscribers (/start, /stop): the chat id and dates only, nothing else about a user
+create table if not exists subscribers (
+  chat_id integer primary key,
+  subscribed_at integer not null,
+  active integer not null default 1,     -- 1 subscribed, 0 stopped or blocked
+  stopped_at integer,                    -- /stop
+  blocked_at integer                     -- Telegram answered 403 (bot blocked, user deactivated)
+);
+create index if not exists subscribers_active on subscribers(active, chat_id);
+
+-- one background Telegram broadcast per posts row: every active subscriber, walked in chat_id order
+create table if not exists broadcasts (
+  id integer primary key autoincrement,
+  post_id integer not null unique,       -- posts.id (kind, ref and the HTML body live there)
+  created_at integer not null,
+  status text not null default 'pending', -- 'pending' | 'done' | 'expired'
+  cursor integer,                        -- last subscriber chat_id handled
+  sent integer not null default 0,
+  failed integer not null default 0,
+  blocked integer not null default 0,
+  done_at integer
+);
+create index if not exists broadcasts_status on broadcasts(status, id);
+
 -- the agent's journal: every decision and refusal with reasons
 create table if not exists decisions (
   id integer primary key autoincrement,

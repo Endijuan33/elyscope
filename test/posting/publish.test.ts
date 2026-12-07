@@ -20,6 +20,7 @@ import { pendingSignals, postPendingSignals, SIGNAL_MAX_AGE_SEC } from '../../sr
 import type { CallPayload } from '../../src/posting/types.js';
 import { loadRisk, setRiskOverrideForTest } from '../../src/risk.js';
 import { setPaused } from '../../src/state.js';
+import { subscribe } from '../../src/posting/subscribers.js';
 import { resetSignalsFileStateForTest, syncSignalsFile } from '../../src/web/signals-file.js';
 import { DASHES, insertAll, insertSignal, POOL, sampleRows, T } from './fixtures.js';
 
@@ -31,7 +32,7 @@ vi.stubGlobal('fetch', fetchMock);
 let printed = '';
 beforeEach(() => {
   expect(config.postDryRun).toBe(true);
-  db().exec('delete from signals; delete from posts; delete from kv; delete from settlements;');
+  db().exec('delete from signals; delete from posts; delete from kv; delete from settlements; delete from subscribers; delete from broadcasts;');
   resetPostingStateForTest();
   setRiskOverrideForTest(null);
   printed = '';
@@ -234,6 +235,24 @@ describe('PAUSED, KILL, calls and payloads', () => {
     const alert = await publish('alert', 'a1', { level: 'loud', message: 'x' } as never);
     expect(alert.posted).toBe(false);
     expect(postRows('call', T.good)).toHaveLength(0);
+  });
+
+  it('prints the would-be broadcast once, not once per subscriber, and sends nothing', async () => {
+    insertAll();
+    for (const id of [1001, 1002, 1003]) subscribe(id);
+    const r = await publish('signal', T.good, { token: T.good });
+    expect(r.posted).toBe(true);
+    expect(printed.split('[POST_DRY_RUN] telegram signal').length - 1).toBe(1);
+    expect(printed).toContain('(to 3 bot subscribers)');
+    expect((db().prepare('select count(*) n from broadcasts').get() as { n: number }).n).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('a dry-run call with zero subscribers still counts for the dry-run gate', async () => {
+    const r = await publish('call', T.good, call);
+    expect(r.posted).toBe(true);
+    expect(postRows('call', T.good)).toEqual([expect.objectContaining({ channel: 'telegram', dry_run: 1 })]);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('alerts dedupe on their ref', async () => {

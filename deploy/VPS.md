@@ -8,7 +8,7 @@ yourself; never paste a private key into a chat, a ticket or a screenshot.
 | Unit | Does | Wallet keys it holds |
 | --- | --- | --- |
 | `elyscope-scan` | watches Montra launches, on-chain and builder checks | none |
-| `elyscope-poster` | Telegram and X posts, `/pause` `/resume` `/kill` `/approve` | none |
+| `elyscope-poster` | The public Telegram bot (anyone sends `/start` to get every signal and call, `/stop` to leave), subscriber broadcasts, X posts, owner commands `/pause` `/resume` `/kill` `/approve` | none |
 | `elyscope-web` | the public terminal on `127.0.0.1:3044` (nginx in front) | none |
 | `elyscope-agent` | the trading agent | `AGENT` |
 | `elyscope-jobs` | fee collection, buyback and burn, weekly settlement, recap, alerts | `AGENT`, `BUYBACK` |
@@ -97,7 +97,7 @@ exit
 sudo -u elyscope -H bash
 cd /opt/elyscope-core
 cp .env.example .env && chmod 600 .env
-nano .env                     # RPC, Telegram, X, GitHub token, COSTS_ADDRESS. DRY_RUN stays true.
+nano .env                     # RPC, Telegram (bot token + owner id; TELEGRAM_CHAT_ID is optional), X, GitHub token, COSTS_ADDRESS. DRY_RUN stays true.
 pnpm gen-wallets              # AGENT, BUYBACK, DEPLOYER: keys go into .env only, it prints public addresses only
 pnpm gen-wallets:test         # phase 5a only: TEST_BUYBACK, TEST_AGENT, TEST_TRADER into .env.test
 chmod 600 .env .env.test

@@ -48,7 +48,7 @@ export function botConfigured(): boolean {
   return typeof secrets.telegramBotToken === 'string' && secrets.telegramBotToken.length > 0;
 }
 
-/** Bot configured AND a channel to post to. */
+/** Bot configured AND the optional extra channel (TELEGRAM_CHAT_ID) to post to. */
 export function channelConfigured(): boolean {
   return botConfigured() && !!config.telegram.chatId;
 }
@@ -87,8 +87,12 @@ async function call<T>(method: string, body: Record<string, unknown>, timeoutMs:
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** Sends one HTML message. Retries once after a short 429 wait. Returns the message id. */
-export async function sendMessage(chatId: string, html: string): Promise<{ messageId: string }> {
+/**
+ * Sends one HTML message. Retries once after a short 429 wait, unless
+ * `retry429` is false (the broadcaster honours retry_after itself). Returns the message id.
+ */
+export async function sendMessage(chatId: string, html: string, opts: { retry429?: boolean } = {}): Promise<{ messageId: string }> {
+  const retry429 = opts.retry429 ?? true;
   const body = {
     chat_id: chatId,
     text: html,
@@ -100,7 +104,7 @@ export async function sendMessage(chatId: string, html: string): Promise<{ messa
       const r = await call<{ message_id: number }>('sendMessage', body, 15_000);
       return { messageId: String(r.message_id) };
     } catch (err) {
-      if (err instanceof TelegramError && err.status === 429 && attempt === 0 && (err.retryAfterSec ?? 99) <= 10) {
+      if (retry429 && err instanceof TelegramError && err.status === 429 && attempt === 0 && (err.retryAfterSec ?? 99) <= 10) {
         await sleep(((err.retryAfterSec ?? 1) + 0.5) * 1000);
         continue;
       }

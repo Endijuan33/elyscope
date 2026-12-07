@@ -1,18 +1,26 @@
 /**
- * Owner commands over Telegram long polling (getUpdates, offset kept in kv).
+ * Bot commands over Telegram long polling (getUpdates, offset kept in kv).
  *
+ * Public, for anyone in a private chat with the bot:
+ *   /start            subscribe: every signal and call arrives here (idempotent)
+ *   /stop             unsubscribe
+ *   /help             the command list
+ *
+ * Owner only:
  *   /pause            PAUSED on: no new signal, call or recap posts, no new buys
  *   /resume           PAUSED off
  *   /kill             creates the KILL file (only a human removes it; there is no un-kill)
  *   /approve <id>     settlement 'pending_approval' -> 'approved'
  *   /status           DRY_RUN, POST_DRY_RUN, KILL, PAUSED, open positions, last scan time
  *
- * A command is accepted ONLY when the numeric from.id equals TELEGRAM_OWNER_ID:
- * not the chat id, not a username. Everything else is ignored and logged.
- * /resume and /approve loosen things, so they must also be recent (10 minutes);
- * /kill and /pause always apply, however late they arrive.
- * Replies go to the owner's private chat only (sent even while POST_DRY_RUN is
- * on: they are private answers, not posts).
+ * An owner command is accepted ONLY when the numeric from.id equals
+ * TELEGRAM_OWNER_ID: not the chat id, not a username. From anyone else it is
+ * never executed: it is logged, and in a private chat answered with the public
+ * help. /resume and /approve loosen things, so they must also be recent (10
+ * minutes); /kill and /pause always apply, however late they arrive.
+ * Owner replies go to the owner's private chat only; answers to /start /stop
+ * /help go to the chat that asked. Both are sent even while POST_DRY_RUN is on:
+ * they are private answers, not posts.
  */
 import { config } from '../config.js';
 import { db, kvGet, kvSet, now } from '../db.js';
@@ -21,6 +29,7 @@ import { errMsg, logger } from '../log.js';
 import { liveAllowedNow } from '../sender.js';
 import { isKilled, isPaused, setPaused, tripKill } from '../state.js';
 import { lastScanAt } from '../web/data.js';
+import { subscribe, unsubscribe, validChatId } from './subscribers.js';
 import { botConfigured, getMe, getUpdates, sendMessage, type TgUpdate, type TgUser } from './telegram.js';
 import { escapeHtml, fmtUnits } from './text.js';
 
@@ -142,6 +151,29 @@ function approve(args: string[]): CommandResult {
   };
 }
 
+export const WELCOME = [
+  '<b>Welcome to Elyscope</b>',
+  'Elyscope watches every new token launch on Montra (Elysium), checks it on-chain and looks for a real builder on GitHub.',
+  'Launches that pass become signals, and a risk-capped agent trades only those signals, with every call made public first.',
+  '',
+  'You will get every signal and call here. /stop to unsubscribe.',
+  '',
+  'Public testing. Not financial advice.',
+].join('\n');
+
+export const ALREADY_SUBSCRIBED = 'You are already subscribed. You will get every signal and call here. /stop to unsubscribe.';
+export const STOPPED = 'You are unsubscribed. No more signals or calls from Elyscope. /start to subscribe again.';
+export const NOT_SUBSCRIBED = 'You are not subscribed. /start to get every signal and call here.';
+
+export const PUBLIC_HELP = [
+  '<b>Elyscope bot</b>',
+  '/start: get every signal and call here',
+  '/stop: unsubscribe',
+  '/help: this list',
+].join('\n');
+
+const PUBLIC_COMMANDS: ReadonlySet<string> = new Set(['start', 'stop', 'help']);
+
 const HELP = [
   '<b>Owner commands</b>',
   '/status: switches, open positions, last scan',
@@ -181,16 +213,36 @@ export function runCommand(cmd: string, args: string[], ageSec: number): Command
       return approve(args);
     case 'status':
       return { ok: true, reply: statusText() };
-    case 'start':
-    case 'help':
-      return { ok: true, reply: HELP };
     default:
       return { ok: false, reply: `Unknown command. ${HELP}` };
   }
 }
 
+/** /start, /stop, /help for anyone (the owner gets the owner list with /help too). */
+export function runPublicCommand(cmd: string, chatId: number, owner: boolean): CommandResult {
+  switch (cmd) {
+    case 'start': {
+      const r = subscribe(chatId);
+      log.info('subscriber /start', { outcome: r });
+      return { ok: true, reply: r === 'already' ? ALREADY_SUBSCRIBED : WELCOME };
+    }
+    case 'stop': {
+      const r = unsubscribe(chatId);
+      log.info('subscriber /stop', { outcome: r });
+      return { ok: true, reply: r === 'stopped' ? STOPPED : NOT_SUBSCRIBED };
+    }
+    case 'help':
+      return { ok: true, reply: owner ? `${PUBLIC_HELP}\n\n${HELP}` : PUBLIC_HELP };
+    default:
+      return { ok: false, reply: PUBLIC_HELP };
+  }
+}
+
 export interface HandleDeps {
+  /** Owner replies (the owner's private chat). */
   reply: (html: string) => Promise<void>;
+  /** Answers to the public commands, to the chat that asked. Default: sendMessage. */
+  replyTo?: (chatId: string, html: string) => Promise<void>;
   botUsername?: string | null;
   nowSec?: number;
 }
@@ -199,7 +251,18 @@ export type HandleOutcome =
   | { handled: false; reason: string }
   | { handled: true; command: string; ok: boolean };
 
-/** Applies one update: owner commands run, everything else is ignored (and logged). */
+async function safeReply(send: () => Promise<void>, command: string): Promise<void> {
+  try {
+    await send();
+  } catch (err) {
+    log.error('command reply failed', { command, error: errMsg(err) });
+  }
+}
+
+/**
+ * Applies one update: /start /stop /help for anyone in a private chat, owner
+ * commands for the owner only; everything else is ignored (and logged).
+ */
 export async function handleUpdate(u: TgUpdate, deps: HandleDeps): Promise<HandleOutcome> {
   const m = u.message;
   if (!m || typeof m.text !== 'string') return { handled: false, reason: 'not a text message' };
@@ -208,23 +271,32 @@ export async function handleUpdate(u: TgUpdate, deps: HandleDeps): Promise<Handl
   if (parsed.mention && deps.botUsername && parsed.mention !== deps.botUsername.toLowerCase()) {
     return { handled: false, reason: 'addressed to another bot' };
   }
-  if (!isOwner(m.from)) {
+  const owner = isOwner(m.from);
+  const isPrivate = m.chat?.type === 'private' && validChatId(m.chat.id) && m.from?.is_bot !== true;
+  const replyTo = deps.replyTo ?? (async (chatId: string, html: string) => void (await sendMessage(chatId, html)));
+
+  if (PUBLIC_COMMANDS.has(parsed.cmd)) {
+    if (!isPrivate) return { handled: false, reason: 'public commands work in a private chat only' };
+    const result = runPublicCommand(parsed.cmd, m.chat.id, owner);
+    await safeReply(() => replyTo(String(m.chat.id), result.reply), parsed.cmd);
+    return { handled: true, command: parsed.cmd, ok: result.ok };
+  }
+
+  if (!owner) {
     log.warn('ignored a command from someone who is not the owner', {
       command: parsed.cmd,
       fromId: m.from?.id ?? null,
       chatId: m.chat?.id ?? null,
       chatType: m.chat?.type ?? null,
     });
+    // Never executed. In a private chat the sender gets the public help, nothing more.
+    if (isPrivate) await safeReply(() => replyTo(String(m.chat.id), PUBLIC_HELP), parsed.cmd);
     return { handled: false, reason: 'not the owner' };
   }
   const ageSec = Math.max(0, (deps.nowSec ?? now()) - (Number(m.date) || 0));
   const result = runCommand(parsed.cmd, parsed.args, ageSec);
   log.info('owner command', { command: parsed.cmd, ok: result.ok, ageSec });
-  try {
-    await deps.reply(result.reply);
-  } catch (err) {
-    log.error('command reply failed', { command: parsed.cmd, error: errMsg(err) });
-  }
+  await safeReply(() => deps.reply(result.reply), parsed.cmd);
   return { handled: true, command: parsed.cmd, ok: result.ok };
 }
 
@@ -253,7 +325,9 @@ export async function replyToOwner(html: string): Promise<void> {
 }
 
 /** One long poll: applies every update and stores the next offset after each one. Returns how many it saw. */
-export async function pollCommandsOnce(opts: { timeoutSec?: number; signal?: AbortSignal; reply?: HandleDeps['reply'] } = {}): Promise<number> {
+export async function pollCommandsOnce(
+  opts: { timeoutSec?: number; signal?: AbortSignal; reply?: HandleDeps['reply']; replyTo?: HandleDeps['replyTo'] } = {},
+): Promise<number> {
   if (!botConfigured()) return 0;
   const saved = kvGet(OFFSET_KEY);
   const offset = saved && /^\d+$/.test(saved) ? Number(saved) : null;
@@ -263,7 +337,7 @@ export async function pollCommandsOnce(opts: { timeoutSec?: number; signal?: Abo
   for (const u of updates) {
     if (typeof u?.update_id !== 'number' || !Number.isSafeInteger(u.update_id)) continue;
     try {
-      await handleUpdate(u, { reply: opts.reply ?? replyToOwner, botUsername: username });
+      await handleUpdate(u, { reply: opts.reply ?? replyToOwner, replyTo: opts.replyTo, botUsername: username });
     } catch (err) {
       log.error('update failed', { updateId: u.update_id, error: errMsg(err) });
     }

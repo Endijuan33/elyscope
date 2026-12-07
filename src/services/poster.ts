@@ -3,12 +3,16 @@
  *
  * - every 15 s: new passing signals -> publish('signal'), and data/signals.json
  *   rewritten when the signals changed;
- * - Telegram long polling for the owner commands (/pause /resume /kill /approve /status).
+ * - Telegram long polling: /start /stop /help for anyone (the public signal
+ *   bot), and the owner commands (/pause /resume /kill /approve /status);
+ * - every 2 s: pending subscriber broadcasts are sent (also the ones queued by
+ *   the agent or the jobs, or left behind by a restart). Not in POST_DRY_RUN.
  *
- * Both loops log errors and keep going; the process never exits on its own.
+ * The loops log errors and keep going; the process never exits on its own.
  */
 import { config } from '../config.js';
 import { errMsg, logger } from '../log.js';
+import { drainBroadcasts } from '../posting/broadcast.js';
 import { pollCommandsOnce } from '../posting/commands.js';
 import { postPendingSignals } from '../posting/loop.js';
 import { botConfigured } from '../posting/telegram.js';
@@ -16,6 +20,7 @@ import { syncSignalsFile } from '../web/signals-file.js';
 
 const log = logger('poster');
 const SIGNAL_EVERY_MS = 15_000;
+const BROADCAST_EVERY_MS = 2_000;
 
 const stop = new AbortController();
 const sleep = (ms: number): Promise<void> =>
@@ -47,10 +52,10 @@ async function signalLoop(): Promise<void> {
 
 async function commandLoop(): Promise<void> {
   if (!botConfigured()) {
-    log.warn('TELEGRAM_BOT_TOKEN is not set: owner commands are off');
+    log.warn('TELEGRAM_BOT_TOKEN is not set: the bot (subscribers and owner commands) is off');
     return;
   }
-  if (!config.telegram.ownerId) log.warn('TELEGRAM_OWNER_ID is not set: every command will be ignored');
+  if (!config.telegram.ownerId) log.warn('TELEGRAM_OWNER_ID is not set: owner commands are ignored and alerts go nowhere');
   let failures = 0;
   while (!stop.signal.aborted) {
     try {
@@ -63,6 +68,19 @@ async function commandLoop(): Promise<void> {
       log.error('command poll failed', { error: errMsg(err), retryInMs: wait });
       await sleep(wait);
     }
+  }
+}
+
+async function broadcastLoop(): Promise<void> {
+  if (!botConfigured()) return;
+  while (!stop.signal.aborted) {
+    try {
+      const r = await drainBroadcasts();
+      if (r.sent || r.failed || r.blocked || r.broadcasts) log.info('broadcast pass', { ...r });
+    } catch (err) {
+      log.error('broadcast pass failed', { error: errMsg(err) });
+    }
+    await sleep(BROADCAST_EVERY_MS);
   }
 }
 
@@ -81,4 +99,4 @@ log.info('poster starting', {
   xEnabled: config.xEnabled,
   telegram: botConfigured() ? 'configured' : 'not configured',
 });
-void Promise.all([signalLoop(), commandLoop()]).then(() => log.info('poster stopped'));
+void Promise.all([signalLoop(), commandLoop(), broadcastLoop()]).then(() => log.info('poster stopped'));

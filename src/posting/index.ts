@@ -3,17 +3,26 @@
  * INTERFACE OWNED BY CORE (keep this signature). Implementation: the posting work.
  *
  * Channels per kind:
- * - signal, call, recap: the Telegram channel (TELEGRAM_CHAT_ID), plus X (main post
- *   without links, links in a reply) when X_ENABLED.
- * - exit, buyback, settlement: the Telegram channel.
- * - alert: the owner's private chat (TELEGRAM_OWNER_ID).
+ * - signal, call, recap: every subscriber of the public bot (a background
+ *   broadcast, see broadcast.ts), the optional extra Telegram chat
+ *   TELEGRAM_CHAT_ID when it is set, plus X (main post without links, links in
+ *   a reply) when X_ENABLED.
+ * - exit, buyback, settlement: the bot subscribers and the optional extra chat.
+ * - alert: the owner's private chat (TELEGRAM_OWNER_ID) only, never a subscriber.
  *
  * Gates, in order: payload check, PAUSED (signal, call, recap), KILL (call: no buy
  * can follow), the stored-row gate for signals (on-chain pass, min score, builder
- * check stored), dedupe per (kind, ref, channel, mode), the hourly signal limit.
- * POST_DRY_RUN prints instead of sending and records dry_run = 1 rows. A row is
- * written only after its channel accepted the message (or it was printed), and
- * always before publish() returns: a 'call' row is what lets sendTx() buy.
+ * check stored, GitHub link, no red flag), dedupe per (kind, ref, channel, mode),
+ * the hourly signal limit.
+ * POST_DRY_RUN prints once instead of sending and records dry_run = 1 rows.
+ *
+ * The 'telegram' row of a public kind is written once the bot can send (token
+ * set) and before the broadcast starts; the broadcast is then queued and started.
+ * A call counts as published at that point, also with zero subscribers (the
+ * public proof is the website, which shows every call with its time). For a
+ * call, publish() also waits up to CALL_BROADCAST_WAIT_MS for the broadcast, so
+ * subscribers normally see the call before the buy. The row always exists
+ * before publish() returns: a 'call' row is what lets sendTx() buy.
  */
 import { config } from '../config.js';
 import { db, now } from '../db.js';
@@ -34,6 +43,8 @@ import {
 import { validatePayload } from './payloads.js';
 import { signalView, type SignalRow } from './signal-view.js';
 import { countPostsSince, findPost, recordPost, type Channel } from './store.js';
+import { enqueueBroadcast, kickBroadcasts, resetBroadcastStateForTest, waitForBroadcast } from './broadcast.js';
+import { activeSubscriberCount } from './subscribers.js';
 import { botConfigured, sendMessage } from './telegram.js';
 import { hasLink, isAddress } from './text.js';
 import type { PayloadByKind, PostKind, PublishResult } from './types.js';
@@ -45,6 +56,8 @@ const log = logger('posting');
 
 const X_KINDS: ReadonlySet<PostKind> = new Set<PostKind>(['signal', 'call', 'recap']);
 const PAUSABLE: ReadonlySet<PostKind> = new Set<PostKind>(['signal', 'call', 'recap']);
+/** How long publish('call') waits for its broadcast before it returns anyway. */
+export const CALL_BROADCAST_WAIT_MS = 10_000;
 
 // In-process state: one publish per (kind, ref) at a time, and back-off after channel errors.
 const inFlight = new Map<string, Promise<unknown>>();
@@ -59,15 +72,17 @@ export function resetPostingStateForTest(): void {
   tgBlockedUntil = 0;
   xBlockedUntil = 0;
   warnedNoX = false;
+  resetBroadcastStateForTest();
 }
 
-/** True while Telegram failures keep the poster loop backing off (calls and alerts still try). */
+/** True while failures on the optional extra chat (TELEGRAM_CHAT_ID) hold back sends there (calls and alerts still try). */
 export function telegramBackingOff(): boolean {
   return Date.now() < tgBlockedUntil;
 }
 
 /**
- * Posts one item to its channels (Telegram channel, X; alerts to the owner chat),
+ * Posts one item to its channels (bot subscribers and the optional extra chat, X;
+ * alerts to the owner chat only),
  * honouring POST_DRY_RUN, X_ENABLED, PAUSED, dedupe and rate limits.
  * `ref` is the dedupe key: token address for signal/call, position id for exit,
  * run id for buyback, settlement week for settlement/recap, any id for alert.
@@ -188,10 +203,10 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
 
   // Telegram first: for a call, its row must exist before the buy can go.
   if (!tgDone) {
-    const target = kind === 'alert' ? config.telegram.ownerId : config.telegram.chatId;
-    const r = await deliverTelegram(kind, ref, target, msg.telegram, dryRun);
+    const r = kind === 'alert' ? await deliverOwner(kind, ref, msg.telegram, dryRun) : await deliverPublic(kind, ref, msg.telegram, dryRun);
     if (r.ok) {
       if (r.id !== null) postIds.push(r.id);
+      if (r.note) failures.push(r.note);
     } else failures.push(r.reason);
   }
 
@@ -210,41 +225,91 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
 // ---------------------------------------------------------------------------
 // channels
 
-type Delivery = { ok: true; id: number | null } | { ok: false; reason: string };
+type Delivery = { ok: true; id: number | null; note?: string } | { ok: false; reason: string };
 
 function printPost(kind: PostKind, ref: string, channel: Channel, to: string, text: string): void {
   const header = `[POST_DRY_RUN] ${channel} ${kind} ${ref} (to ${to})`;
   process.stdout.write(redact(`\n${header}\n${text}\n[end of ${kind}]\n\n`));
 }
 
-async function deliverTelegram(
-  kind: PostKind,
-  ref: string,
-  target: string | undefined,
-  html: string,
-  dryRun: boolean,
-): Promise<Delivery> {
-  const to = kind === 'alert' ? 'owner chat' : 'channel';
+function markTelegramFailure(): void {
+  tgFailures += 1;
+  tgBlockedUntil = Date.now() + Math.min(600_000, 15_000 * 2 ** Math.min(tgFailures - 1, 6));
+}
+
+/** Alerts: the owner's private chat only. */
+async function deliverOwner(kind: PostKind, ref: string, html: string, dryRun: boolean): Promise<Delivery> {
   if (dryRun) {
-    printPost(kind, ref, 'telegram', to, htmlToPlain(html));
+    printPost(kind, ref, 'telegram', 'owner chat', htmlToPlain(html));
     const id = recordPost(kind, ref, 'telegram', true, null, html);
     return id === null ? { ok: false, reason: 'duplicate' } : { ok: true, id };
   }
-  if (!target || !botConfigured()) return { ok: false, reason: `telegram ${to} not configured` };
-  if (kind !== 'call' && kind !== 'alert' && telegramBackingOff()) return { ok: false, reason: 'telegram backing off after errors' };
+  const target = config.telegram.ownerId;
+  if (!target || !botConfigured()) return { ok: false, reason: 'telegram owner chat not configured' };
   try {
     const { messageId } = await sendMessage(target, html);
     tgFailures = 0;
     tgBlockedUntil = 0;
     const id = recordPost(kind, ref, 'telegram', false, messageId, html);
-    log.info('posted', { kind, ref, channel: 'telegram', messageId });
+    log.info('posted', { kind, ref, channel: 'telegram', to: 'owner chat', messageId });
     return { ok: true, id };
   } catch (err) {
-    tgFailures += 1;
-    tgBlockedUntil = Date.now() + Math.min(600_000, 15_000 * 2 ** Math.min(tgFailures - 1, 6));
-    log.error('telegram send failed', { kind, ref, error: errMsg(err), failures: tgFailures });
+    markTelegramFailure();
+    log.error('telegram send failed', { kind, ref, to: 'owner chat', error: errMsg(err), failures: tgFailures });
     return { ok: false, reason: `telegram: ${errMsg(err)}` };
   }
+}
+
+/**
+ * Everything public: the optional extra chat first (best effort), then the row,
+ * then the subscriber broadcast in the background. The extra chat never decides
+ * whether the post counts.
+ */
+async function deliverPublic(kind: PostKind, ref: string, html: string, dryRun: boolean): Promise<Delivery> {
+  const chat = config.telegram.chatId?.trim() || null;
+  if (dryRun) {
+    // Printed once for the whole audience, never once per subscriber.
+    let audience = 'bot subscribers';
+    try {
+      audience = `${activeSubscriberCount()} bot subscribers`;
+    } catch {
+      // the count is only for the print
+    }
+    printPost(kind, ref, 'telegram', chat ? `${audience} and the chat ${chat}` : audience, htmlToPlain(html));
+    const id = recordPost(kind, ref, 'telegram', true, null, html);
+    return id === null ? { ok: false, reason: 'duplicate' } : { ok: true, id };
+  }
+  if (!botConfigured()) return { ok: false, reason: 'telegram bot not configured' };
+
+  let messageId: string | null = null;
+  let note: string | undefined;
+  if (chat) {
+    if (kind !== 'call' && telegramBackingOff()) {
+      note = 'telegram chat: backing off after errors, skipped';
+    } else {
+      try {
+        messageId = (await sendMessage(chat, html)).messageId;
+        tgFailures = 0;
+        tgBlockedUntil = 0;
+      } catch (err) {
+        markTelegramFailure();
+        log.error('telegram chat send failed', { kind, ref, error: errMsg(err), failures: tgFailures });
+        note = `telegram chat: ${errMsg(err)}`;
+      }
+    }
+  }
+
+  const id = recordPost(kind, ref, 'telegram', false, messageId, html);
+  if (id === null) return { ok: false, reason: 'duplicate' };
+  enqueueBroadcast(id);
+  log.info('posted', { kind, ref, channel: 'telegram', messageId, broadcast: 'queued' });
+  if (kind === 'call') {
+    const st = await waitForBroadcast(id, CALL_BROADCAST_WAIT_MS);
+    if (st === 'pending') log.warn('call broadcast still running: the call is recorded, the buy may follow', { ref, postId: id });
+  } else {
+    void kickBroadcasts();
+  }
+  return { ok: true, id, note };
 }
 
 async function deliverX(
