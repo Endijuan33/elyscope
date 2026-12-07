@@ -192,9 +192,12 @@ export const CALLED_TOKENS_SEC = 14 * 86_400;
  *
  * - priority 2: every token the agent still holds (open, parked, or a moonbag kept
  *   after the take-profit), in either mode;
- * - priority 1: every other token the agent ever bought (any position status) and
- *   every token it called in the last 14 days;
- * - priority 0: the launch feed (on-chain passes of the last 24 h, then the latest scans).
+ * - priority 1: every other token the agent ever bought (any position status), every
+ *   token it called in the last 14 days, every token on the Builders List (not removed)
+ *   and the on-chain passes of the last 24 h (the Signals page): older ones fall out of
+ *   Montra's newest-launch pages, and with only the feed budget their value went stale
+ *   and showed "unknown" (seen live: 10 of 44 signals);
+ * - priority 0: the launch feed (the latest scans).
  *
  * Priority tokens are always in the list, whatever `limit`: `limit` caps only the
  * launch feed part, so a called token never drops out while new launches come in.
@@ -216,7 +219,9 @@ export function liveFeedTokens(limit = 100, at = now()): FeedToken[] {
          select lower(d.token), 1, max(d.at) from decisions d
            where d.stage = 'post' and d.action = 'buy' and d.token is not null and d.at >= ? group by lower(d.token)
          union all
-         select * from (select token, 0, 2000000000 + scanned_at from signals
+         select lower(b.token), 1, b.listed_at from builders_list b where b.status != 'removed'
+         union all
+         select * from (select lower(token), 1, scanned_at from signals
            where onchain_status = 'pass' and scanned_at >= ? - 86400 order by scanned_at desc limit ?)
          union all
          select * from (select token, 0, scanned_at from signals order by scanned_at desc, token asc limit ?)

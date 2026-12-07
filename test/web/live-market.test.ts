@@ -407,11 +407,11 @@ describe('/signals.json and /builders.json with the live cache', () => {
     });
   });
 
-  it('liveFeedTokens: the latest scans, with whether the stored card has the project links', () => {
+  it('liveFeedTokens: the latest scans, with whether the stored card has the project links (passes of the last 24 h are a priority)', () => {
     expect(liveFeedTokens(100)).toEqual([
-      { token: T.good, linksKnown: true, priority: 0 },
-      { token: T.noGithub, linksKnown: false, priority: 0 },
-      { token: T.redFlag, linksKnown: false, priority: 0 },
+      { token: T.good, linksKnown: true, priority: 1 },
+      { token: T.noGithub, linksKnown: false, priority: 1 },
+      { token: T.redFlag, linksKnown: false, priority: 1 },
     ]);
     expect(liveFeedTokens(2)).toHaveLength(2);
   });

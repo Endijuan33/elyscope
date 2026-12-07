@@ -373,7 +373,8 @@ describe('called and held tokens are always in the live market feed', () => {
     expect(prio(F)).toBe(1); // called 2 days ago, never bought
     // Called 20 days ago and never bought: not a priority any more (only in the feed as a scan, which it is not).
     expect(prio(G)).toBeUndefined();
-    const firstFeed = feed.findIndex((f) => f.priority === 0);
+    const found = feed.findIndex((f) => f.priority === 0);
+    const firstFeed = found < 0 ? feed.length : found;
     expect(feed.slice(0, firstFeed).every((f) => (f.priority ?? 0) > 0)).toBe(true);
     expect(feed.slice(firstFeed).every((f) => f.priority === 0)).toBe(true);
     // Held before bought or called.
@@ -384,7 +385,9 @@ describe('called and held tokens are always in the live market feed', () => {
   it('the limit caps only the launch feed: called and held tokens are never cut off', () => {
     const feed = liveFeedTokens(1);
     for (const t of [A, B, C, D, E, F]) expect(feed.some((f) => f.token === t), t).toBe(true);
-    expect(feed.filter((f) => f.priority === 0)).toHaveLength(1);
+    // The launch feed part (scans that are not a pass of the last 24 h) is capped at 1.
+    const launchFeed = liveFeedTokens(100).filter((f) => f.priority === 0).length;
+    expect(feed.filter((f) => f.priority === 0)).toHaveLength(Math.min(1, launchFeed));
     expect(liveFeedTokens(0).filter((f) => f.priority === 0)).toHaveLength(0);
   });
 
@@ -395,13 +398,13 @@ describe('called and held tokens are always in the live market feed', () => {
     // The list returns nothing: every token needs a single read. The launch feed alone would use the detail budget.
     const { api, get } = fakeApi([], details);
     const feed = () => [...liveFeedTokens(100), ...newLaunches.map((token) => ({ token, linksKnown: true, priority: 0 }))];
-    const live = new LiveMarket({ api, feed, detailBudget: 5, priorityBudget: 10 });
+    const live = new LiveMarket({ api, feed, detailBudget: 5, priorityBudget: 20 });
     setLiveMarket(live);
     await live.refresh();
     const read = get.mock.calls.map((c) => String(c[0]));
     // Every priority token was read, held ones first, on top of the launch feed's 5.
     const priority = liveFeedTokens(100).filter((f) => (f.priority ?? 0) > 0).map((f) => f.token);
-    expect(priority.length).toBeLessThanOrEqual(10);
+    expect(priority.length).toBeLessThanOrEqual(20);
     for (const t of priority) expect(read, t).toContain(t);
     expect(read.slice(0, 4).sort()).toEqual([A, B, C, E].sort());
     const feedTokens = new Set(feed().filter((f) => !f.priority).map((f) => f.token));
@@ -413,7 +416,10 @@ describe('called and held tokens are always in the live market feed', () => {
     get.mockClear();
     await live.refresh();
     const again = get.mock.calls.map((c) => String(c[0]));
-    expect(again.some((t) => priority.includes(t))).toBe(false);
+    // (A priority token whose read failed, here a pass with no card in the fake API, is retried.)
+    const fresh = priority.filter((t) => live.quote(t) !== null);
+    expect(fresh.length).toBeGreaterThanOrEqual(6);
+    expect(again.some((t) => fresh.includes(t))).toBe(false);
     expect(again.length).toBeGreaterThan(0);
   });
 });

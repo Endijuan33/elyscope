@@ -137,6 +137,29 @@ function checkValue(checks: unknown, names: string[]): number | null {
   return null;
 }
 
+/**
+ * The market cap at scan time from the pool price the scan read on chain, or null.
+ *
+ * The API card's market cap can lag the pool on a fast token (seen live: the card
+ * said 2.2x the launch while the pool and the last trade said 1.3x). The scan stores
+ * the pool's sqrtPriceX96 next to the card's own price (raw.entry.apiPrice, quote per
+ * whole token) and market cap, so the card's market cap is rescaled to the pool price:
+ * same supply and USD rate, only the price replaced. Null without all three.
+ */
+export function poolMarketCap(raw: unknown): number | null {
+  if (!isObj(raw) || !isObj(raw.entry) || !isObj(raw.card)) return null;
+  const e = raw.entry;
+  const cardCap = num(raw.card.marketCapUsd);
+  const apiPrice = num(e.apiPrice);
+  const sqrt = typeof e.sqrtPriceX96 === 'string' && /^[1-9]\d*$/.test(e.sqrtPriceX96) ? e.sqrtPriceX96 : null;
+  if (cardCap === null || cardCap <= 0 || apiPrice === null || apiPrice <= 0 || sqrt === null || typeof e.quoteIsCurrency0 !== 'boolean') return null;
+  // pool price = currency1 per currency0 = (sqrtPriceX96 / 2^96)^2; both sides have 18 decimals.
+  const lnPool = 2 * (Math.log(Number(sqrt)) - 96 * Math.LN2);
+  const lnToken = e.quoteIsCurrency0 ? -lnPool : lnPool;
+  const cap = cardCap * Math.exp(lnToken - Math.log(apiPrice));
+  return Number.isFinite(cap) && cap > 0 ? cap : null;
+}
+
 export function extractNumbers(checksJson: unknown, rawJson: unknown): SignalNumbers {
   const checks = typeof checksJson === 'string' ? parseJson(checksJson) : checksJson;
   const raw = typeof rawJson === 'string' ? parseJson(rawJson) : rawJson;
@@ -156,7 +179,7 @@ export function extractNumbers(checksJson: unknown, rawJson: unknown): SignalNum
     num(deepFind(raw, ['creatorPct', 'creator_pct', 'creatorShare', 'creator_share']));
 
   const liquidityUsd = num(deepFind(raw, ['liquidityUsd', 'liquidity_usd'])) ?? num(deepFind(checks, ['liquidityUsd', 'liquidity_usd']));
-  const marketCapUsd = num(deepFind(raw, ['marketCapUsd', 'market_cap_usd']));
+  const marketCapUsd = poolMarketCap(raw) ?? num(deepFind(raw, ['marketCapUsd', 'market_cap_usd']));
 
   const reserve = deepFind(raw, ['quoteReserve', 'quote_reserve', 'quoteReserveWei', 'hypeReserve', 'hype_reserve']);
   let liquidityHype: string | null = null;
