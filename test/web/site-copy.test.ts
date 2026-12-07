@@ -91,6 +91,26 @@ describe('the site says what the agent really does', () => {
     expect(read('README.md')).not.toMatch(/partial take profit at 2x/);
   });
 
+  it('the home headline does not claim the agent buys only builders coins', () => {
+    const h1 = /<h1 id="h-hero">([^<]+)<\/h1>/.exec(pub('index.html'))![1]!;
+    expect(h1).not.toMatch(/buys their coins|only builders/i);
+    expect(h1).toMatch(/never sells at a loss/i);
+  });
+
+  it('parking is described where the limits are: terminal, home, README and the generated rules line', () => {
+    const park = (risk.exits as { parkAfterHours?: number | null }).parkAfterHours;
+    expect(park).toBe(72);
+    for (const [name, text] of [
+      ['index.html', pub('index.html')],
+      ['terminal.html', pub('terminal.html')],
+      ['README.md', read('README.md')],
+    ] as const) {
+      expect(text, name).toMatch(/parked/i);
+      expect(text, name).toContain('3 days');
+    }
+    expect(pub('common.js')).toContain('is parked: it frees its slot');
+  });
+
   it('the Builders List does not promise re-checks that do not exist yet', () => {
     for (const f of ['builders.html', 'builders.js']) expect(pub(f), f).not.toMatch(/flagged|removed/i);
   });

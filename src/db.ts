@@ -158,7 +158,7 @@ create table if not exists positions (
   token text not null,
   opened_at integer not null,
   closed_at integer,
-  status text not null,                  -- 'open' | 'closed'
+  status text not null,                  -- 'open' | 'parked' | 'closed' (parked: see COLUMNS, parked_at)
   dry_run integer not null,
   cost_wei text not null,                -- HYPE spent, fees included
   tokens_bought text not null,
@@ -255,7 +255,7 @@ create table if not exists settlements (
   week text not null,
   at integer not null,
   dry_run integer not null,
-  status text not null,                  -- 'done' | 'rolled' | 'skipped' | 'pending_approval' | 'approved' | 'failed'
+  status text not null,                  -- 'done' | 'rolled' | 'skipped' | 'pending_approval' | 'approved' | 'failed' | 'expired'
   wallet_value_wei text,
   capital_in_wei text,
   taken_out_wei text,
@@ -306,6 +306,16 @@ const COLUMNS: ReadonlyArray<{ table: string; column: string; type: string; back
   },
   // Live sends: the nonce the transaction was signed with (reconciliation reads it).
   { table: 'sends', column: 'nonce', type: 'integer' },
+  {
+    // When a position was parked (status 'parked', owner decision 2026-12-07): open
+    // longer than exits.parkAfterHours without its take-profit. A parked position
+    // still holds its tokens and waits for the take-profit, never sold at a loss,
+    // but no longer counts against maxOpenPositions. Positions already older than
+    // that are parked by the agent's next loop (src/agent/park.ts), not here.
+    table: 'positions',
+    column: 'parked_at',
+    type: 'integer',
+  },
 ];
 
 const TRIGGERS = `
@@ -350,11 +360,21 @@ export function migrate(d: DB): void {
 
 let instance: DB | null = null;
 
-function open(path: string): DB {
+/**
+ * How long a statement waits for another process's write lock before it fails
+ * with "database is locked". Every process (scanner, agent, poster, jobs, web)
+ * opens the file through openDatabase(), so every connection gets it. Write
+ * transactions use .immediate(): they take the write lock at BEGIN, where this
+ * timeout applies, instead of failing at once when a read turns into a write.
+ */
+export const BUSY_TIMEOUT_MS = 5000;
+
+/** Opens (and migrates) a database file with WAL and the busy timeout. Exported for tests. */
+export function openDatabase(path: string): DB {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const d = new Database(path);
+  d.pragma(`busy_timeout = ${BUSY_TIMEOUT_MS}`);
   d.pragma('journal_mode = WAL');
-  d.pragma('busy_timeout = 5000');
   d.exec(SCHEMA);
   migrate(d);
   return d;
@@ -362,13 +382,13 @@ function open(path: string): DB {
 
 /** The shared database handle for this process. */
 export function db(): DB {
-  if (!instance) instance = open(config.dbPath);
+  if (!instance) instance = openDatabase(config.dbPath);
   return instance;
 }
 
 /** Tests only: replace the handle with a fresh in-memory database. */
 export function useTestDb(): DB {
-  instance = open(':memory:');
+  instance = openDatabase(':memory:');
   return instance;
 }
 

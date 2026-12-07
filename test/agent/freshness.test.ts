@@ -88,6 +88,8 @@ describe('buy candidates are fresh passes only', () => {
       create table signals (token text primary key, scanned_at integer not null, onchain_status text not null, builder_checked_at integer);
       create table scan_runs (id integer primary key autoincrement, token text not null, at integer not null);
       create table sends (id integer primary key autoincrement, purpose text, ref text, tx_hash text);
+      create table positions (id integer primary key autoincrement, token text not null, status text not null);
+      insert into positions (token, status) values ('0xa', 'open');
       insert into signals values ('0xa', 100, 'pass', 150), ('0xb', 200, 'refused', null);`);
     migrate(old);
     migrate(old); // idempotent
@@ -96,6 +98,8 @@ describe('buy candidates are fresh passes only', () => {
       { token: '0xb', first_pass_at: null, first_verdict_at: null },
     ]);
     expect((old.pragma('table_info(sends)') as Array<{ name: string }>).map((c) => c.name)).toContain('nonce');
+    // parking: positions.parked_at, null for existing rows (the agent parks them on its next loop)
+    expect(old.prepare('select status, parked_at from positions').all()).toEqual([{ status: 'open', parked_at: null }]);
     old.close();
   });
 });

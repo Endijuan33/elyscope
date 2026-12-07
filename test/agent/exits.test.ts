@@ -10,6 +10,7 @@ const RULES: ExitRules = {
   timeStopHours: 48,
   moonbagPct: 0,
   neverSellAtLoss: false,
+  parkAfterHours: null,
 };
 
 const E18 = 10n ** 18n;
@@ -182,6 +183,7 @@ describe('owner rules 2026-12-07: never cut losses, at 3x take out the initial +
     timeStopHours: null,
     moonbagPct: 10,
     neverSellAtLoss: true,
+    parkAfterHours: 72,
   };
 
   it('never sells at a loss: deep drop, a liquidity break, a refused pool or a week open', () => {

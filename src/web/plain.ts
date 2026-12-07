@@ -215,7 +215,7 @@ export interface JournalRow {
   data_json: string | null;
 }
 
-export type JournalKind = 'bought' | 'buy_sent' | 'planned' | 'not_bought' | 'waiting' | 'buy_failed' | 'sold' | 'holding' | 'sale_not_sent' | 'stopped';
+export type JournalKind = 'bought' | 'buy_sent' | 'planned' | 'not_bought' | 'waiting' | 'buy_failed' | 'sold' | 'holding' | 'parked' | 'sale_not_sent' | 'stopped';
 
 export interface JournalEntry {
   /** The newest journal id of this line (pagination: ask for before = minId). */
@@ -263,6 +263,7 @@ function entryOf(steps: JournalRow[]): JournalEntry {
     const tx = txHashOf(final.data_json, final.reason);
     if (final.action === 'sell') return { ...base, kind: 'sold', label: 'Sold', text: plain, txHash: tx, oldRules: old };
     if (final.action === 'refused') return { ...base, kind: 'sale_not_sent', label: 'Sale not sent', text: plain, oldRules: old };
+    if (/^parked after /i.test(final.reason)) return { ...base, kind: 'parked', label: 'Parked', text: plain.replace(/^parked /i, ''), oldRules: false };
     return { ...base, kind: 'holding', label: 'Holding', text: plain.replace(/^holding(:\s*|\s+)/i, ''), oldRules: old };
   }
 

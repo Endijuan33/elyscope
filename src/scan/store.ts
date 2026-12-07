@@ -172,7 +172,7 @@ export function saveScan(r: ScanRecord): void {
     db()
       .prepare('insert into scan_runs (token, at, status, score, reasons, checks_json, raw_json) values (?, ?, ?, ?, ?, ?, ?)')
       .run(token, r.at, r.status, r.score, reasons, checks, raw);
-  })();
+  }).immediate();
 }
 
 export interface BuilderRecord {
@@ -285,24 +285,28 @@ export function builderDue(nowSec: number): string[] {
 export const SCAN_RUNS_KEEP_SEC = 7 * 86_400;
 
 /**
- * Deletes scan_runs rows older than keepSec, oldest first, in batches of
- * `batch` rows (short write transactions, so the agent and the web server are
- * never blocked for long), at most maxBatches per call. Returns the rows deleted.
- * The signals table keeps the latest result per token, so nothing current is lost.
+ * Deletes scan_runs rows older than keepSec, oldest first, in small batches of
+ * `batch` rows with a short pause between them (pauseMs), at most maxBatches per
+ * call. Each batch is its own short write transaction and the pause lets the
+ * agent, the poster and the jobs take the write lock in between, so retention
+ * never holds it long ("database is locked"). Returns the rows deleted. The
+ * signals table keeps the latest result per token, so nothing current is lost.
  */
-export function pruneScanRuns(
+export async function pruneScanRuns(
   nowSec: number,
-  opts: { keepSec?: number; batch?: number; maxBatches?: number } = {},
-): number {
+  opts: { keepSec?: number; batch?: number; maxBatches?: number; pauseMs?: number } = {},
+): Promise<number> {
   const cutoff = nowSec - (opts.keepSec ?? SCAN_RUNS_KEEP_SEC);
-  const batch = opts.batch ?? 2000;
-  const maxBatches = opts.maxBatches ?? 50;
+  const batch = opts.batch ?? 500;
+  const maxBatches = opts.maxBatches ?? 200;
+  const pauseMs = opts.pauseMs ?? 50;
   const del = db().prepare('delete from scan_runs where id in (select id from scan_runs where at < ? order by at, id limit ?)');
   let total = 0;
   for (let i = 0; i < maxBatches; i++) {
     const n = del.run(cutoff, batch).changes;
     total += n;
     if (n < batch) break;
+    if (pauseMs > 0) await new Promise((r) => setTimeout(r, pauseMs));
   }
   return total;
 }

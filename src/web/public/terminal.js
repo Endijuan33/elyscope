@@ -184,7 +184,9 @@
     } else box.appendChild(kpi('Profit', 'No closed trades', 'Counted once a trade closes', 'tone-muted small'));
     const pos = st.positions || {};
     const lim = st.limits && st.limits !== E.UNKNOWN ? st.limits : null;
-    box.appendChild(kpi('Open positions', typeof pos.count === 'number' ? String(pos.count) : E.UNKNOWN, lim ? 'At most ' + lim.maxOpenPositions + ' at a time' : ''));
+    const openN = typeof pos.openCount === 'number' ? pos.openCount : pos.count;
+    const parkedNote = pos.parkedCount ? ', ' + pos.parkedCount + ' parked' : '';
+    box.appendChild(kpi('Open positions', typeof openN === 'number' ? String(openN) : E.UNKNOWN, (lim ? 'At most ' + lim.maxOpenPositions + ' at a time' : '') + parkedNote));
     const b = st.burned || {};
     box.appendChild(kpi('$ESCOPE burned', b.count ? E.fmtDec(b.tokens, 2) : 'None yet', b.count ? E.plural(b.count, 'burn') : 'Burns start with the first buyback', b.count ? '' : 'tone-muted small'));
   }
@@ -364,7 +366,7 @@
       box.appendChild(
         item(
           E.tokenLabel(p.name, p.symbol, p.token),
-          dots('Opened ' + E.ago(p.openedAt), builderSpan(p.builder), positionMcap(p, st)),
+          dots('Opened ' + E.ago(p.openedAt), p.status === 'parked' ? 'Parked, no slot, waits for the take-profit' : null, builderSpan(p.builder), positionMcap(p, st)),
           E.isUnknown(p.valueHype) ? 'value unknown' : E.hype(p.valueHype),
           positionSub(p),
           [E.ext(p.dexscreenerUrl, 'DexScreener'), E.ext(p.montraUrl, 'Montra')],
@@ -526,7 +528,7 @@
     }
   }
 
-  const SETTLE_STATUS = { done: 'paid out', rolled: 'rolled to next week', skipped: 'skipped', failed: 'failed', pending_approval: 'waiting for approval' };
+  const SETTLE_STATUS = { done: 'paid out', rolled: 'rolled to next week', skipped: 'skipped', failed: 'failed', pending_approval: 'waiting for approval', expired: 'expired, not approved in 7 days, nothing paid' };
 
   function renderSettlements(data) {
     const box = E.clear($('settlements'));

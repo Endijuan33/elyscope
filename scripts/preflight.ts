@@ -11,7 +11,7 @@ import { formatEther, parseEther } from 'viem';
 import { publicClient } from '../src/chain.js';
 import { config } from '../src/config.js';
 import { heldRoles } from '../src/env.js';
-import { capitalInWei, openPositionCount } from '../src/ledger.js';
+import { capitalInWei, openPositionCount, parkedPositionCount } from '../src/ledger.js';
 import { errMsg } from '../src/log.js';
 import { MONTRA } from '../src/montra/addresses.js';
 import { montraAddresses } from '../src/montra/core.js';
@@ -129,6 +129,7 @@ async function main(): Promise<void> {
       (liveCapital > 0n ? '' : '. Live buys are refused until the AGENT funding is recorded as a capital_events row (dry_run 0, with its tx hash).'),
   );
   add('INFO', 'open positions', `live ${openPositionCount(false)}, dry-run ${openPositionCount(true)}`);
+  add('INFO', 'parked positions', `live ${parkedPositionCount(false)}, dry-run ${parkedPositionCount(true)}`);
 
   const width = Math.max(...rows.map((r) => r.item.length));
   console.log('Elyscope preflight (phase 3b). Read-only: nothing is sent or signed.\n');

@@ -2,20 +2,20 @@
 import type { Hex } from 'viem';
 import { publicClient } from '../chain.js';
 import type { Address } from '../config.js';
-import { openPositionCount } from '../ledger.js';
+import { openPositionCount, parkedPositionCount } from '../ledger.js';
 import { tokenBalance } from '../montra/pool.js';
 import type { TxOutcome } from '../sender.js';
 import { AGENT_PARAMS } from './params.js';
 
 /**
  * Gas to keep free above the reserve before a buy: the buy itself, its later
- * approve + sell, and an approve + sell for every position already open.
+ * approve + sell, and an approve + sell for every position already open or parked.
  * Null when the gas price cannot be read.
  */
 export async function gasHeadroomWei(dryRun: boolean): Promise<bigint | null> {
   try {
     const gasPrice = await publicClient.getGasPrice();
-    const txs = 3n + 2n * BigInt(openPositionCount(dryRun));
+    const txs = 3n + 2n * BigInt(openPositionCount(dryRun) + parkedPositionCount(dryRun));
     return gasPrice * AGENT_PARAMS.gasUnitsPerTx * txs;
   } catch {
     return null;

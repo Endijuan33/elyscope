@@ -1,5 +1,6 @@
 /**
- * Exits for open positions (phase 3a step 3). Runs every loop, PAUSED or not
+ * Exits for open and parked positions (phase 3a step 3; parked: src/agent/park.ts,
+ * watched for the take-profit exactly like open ones). Runs every loop, PAUSED or not
  * (sells stay allowed while PAUSED). While KILL exists the loop does not run
  * at all: the send function refuses everything, sells included.
  *

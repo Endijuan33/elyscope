@@ -496,7 +496,7 @@ describe('robustness and status', () => {
     const r = await tick();
     expect(r.lastError).toBeNull();
     const hb = writeHeartbeat(r.lastError);
-    expect(hb).toEqual({ at: now(), live: false, paused: false, killed: false, open: 1, lastError: null });
+    expect(hb).toEqual({ at: now(), live: false, paused: false, killed: false, open: 1, parked: 0, lastError: null });
     expect(JSON.parse(kvGet(HEARTBEAT_KEY)!)).toEqual(hb);
 
     S.market.add(B);
@@ -520,7 +520,7 @@ describe('robustness and status', () => {
     await tick();
     const s = await agentStatus();
     expect(s.line).toMatch(
-      /^dry-run \| KILL no \| PAUSED no \| balance 3\.6\d+ HYPE \(\d+\.\d\d USD\) \| open 1\/3 \| buys today 1\/10 \| realized today 0 HYPE \| capital 4 HYPE \| price 25 USD\/HYPE from test fixed price$/,
+      /^dry-run \| KILL no \| PAUSED no \| balance 3\.6\d+ HYPE \(\d+\.\d\d USD\) \| open 1\/3 \| parked 0 \| buys today 1\/10 \| realized today 0 HYPE \| capital 4 HYPE \| price 25 USD\/HYPE from test fixed price$/,
     );
     expect(s.line).not.toMatch(/[–—]/);
   });

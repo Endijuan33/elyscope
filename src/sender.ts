@@ -18,11 +18,12 @@
  *      settlements and launches; sells stay allowed.
  *   5. trade_buy: signal gate (on-chain PASS, min score, builder verdict
  *      stored, red_flag never, none/unknown only with buyWithoutGithub and a
- *      smaller size, weak smaller), one buy per token (no open position, no
- *      earlier trade_buy that was not refused or failed), the call posted
- *      first, open positions, trades per day, daily loss stop, drawdown stop
- *      (trips KILL), the absolute risk.maxTradeHype cap, a sane HYPE/USD price
- *      and the USD size cap converted to HYPE with a logged price source.
+ *      smaller size, weak smaller), one buy per token (no open or parked
+ *      position, no earlier trade_buy that was not refused or failed), the call
+ *      posted first, open positions (parked ones excluded), trades per day,
+ *      daily loss stop, drawdown stop (trips KILL), the absolute
+ *      risk.maxTradeHype cap, a sane HYPE/USD price and the USD size cap
+ *      converted to HYPE with a logged price source.
  *   6. swaps: a fresh quoteExactIn, minAmountOut within the slippage cap,
  *      buyback clip size and price impact.
  *   7. gas reserve: balance after value and gas stays above the reserve.
@@ -479,6 +480,7 @@ async function checkTradeBuy(swap: SwapArgs, value: bigint, risk: Risk, dryRun: 
   const maxHypeWei = parseEther(String(risk.maxTradeHype));
   if (value > maxHypeWei) return no(`size ${formatEther(value)} HYPE above maxTradeHype (${risk.maxTradeHype} HYPE)`);
 
+  // Parked positions (open longer than exits.parkAfterHours) do not count: openPositionCount is status 'open' only.
   if (openPositionCount(dryRun) >= risk.maxOpenPositions) return no(`max open positions (${risk.maxOpenPositions}) reached`);
   const dayStart = startOfDay(risk.timezone);
   const buysToday = (
@@ -490,11 +492,13 @@ async function checkTradeBuy(swap: SwapArgs, value: bigint, risk: Risk, dryRun: 
   ).n;
   if (buysToday >= risk.maxTradesPerDay) return no(`max trades per day (${risk.maxTradesPerDay}) reached`);
 
-  // One buy per token: never a second buy while a position holds it or an earlier buy could have filled.
+  // One buy per token: never a second buy while a position holds it (open or parked)
+  // or an earlier buy could have filled.
   const flag = dryRun ? 1 : 0;
-  if (db().prepare(`select 1 from positions where token = ? and dry_run = ? and status = 'open' limit 1`).get(token, flag)) {
-    return no('an open position already holds this token: one position per token');
-  }
+  const holding = db()
+    .prepare(`select status from positions where token = ? and dry_run = ? and status in ('open','parked') limit 1`)
+    .get(token, flag) as { status: string } | undefined;
+  if (holding) return no(`${holding.status === 'parked' ? 'a parked' : 'an open'} position already holds this token: one position per token`);
   const earlier = db()
     .prepare(
       `select id, status from sends where purpose = 'trade_buy' and ref = ? and dry_run = ? and status in ('simulated','sent','confirmed') order by id limit 1`,
@@ -564,7 +568,8 @@ function checkSellCostBasis(req: TxRequest, swap: SwapArgs, gasCost: bigint, ris
     | undefined;
   if (!row) return no(`never sell at a loss: position ${cb.positionId} not found`);
   if (!eq(row.token, swap.key.currency1)) return no(`never sell at a loss: position ${cb.positionId} holds another token`);
-  if (row.status !== 'open') return no(`never sell at a loss: position ${cb.positionId} is ${row.status}`);
+  // A parked position (open longer than exits.parkAfterHours) still sells at its take-profit, under the same guard.
+  if (row.status !== 'open' && row.status !== 'parked') return no(`never sell at a loss: position ${cb.positionId} is ${row.status}`);
   const rowCost = toBigOrNull(row.cost_wei);
   const rowBought = toBigOrNull(row.tokens_bought);
   if (rowCost === null || rowBought === null) return no('never sell at a loss: the cost basis on the position row is unreadable');

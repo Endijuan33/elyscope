@@ -102,7 +102,7 @@ export function journalSteps(token: string, meta: SignalMeta, steps: Step[], dry
   const at = now();
   db().transaction(() => {
     for (const s of steps) insertDecision(token, meta, s, dryRun, at);
-  })();
+  }).immediate();
   return true;
 }
 
@@ -125,11 +125,18 @@ export interface PositionRow {
   exit_reason: string | null;
   builder_verdict: string | null;
   call_post_id: number | null;
+  /** Set when the position was parked (status 'parked'), else null. */
+  parked_at?: number | null;
 }
 
+/**
+ * Every position the exit loop watches: open AND parked. A parked position frees
+ * its slot of maxOpenPositions but still waits for its take-profit exactly like
+ * an open one, and is never sold at a loss.
+ */
 export function openPositionRows(dryRun: boolean): PositionRow[] {
   return db()
-    .prepare(`select * from positions where status = 'open' and dry_run = ? order by id`)
+    .prepare(`select * from positions where status in ('open','parked') and dry_run = ? order by id`)
     .all(flag(dryRun)) as PositionRow[];
 }
 
@@ -254,7 +261,7 @@ export function recordBuy(b: BuyRecord): { positionId: number; tradeId: number }
       reason: b.note,
     });
     return { positionId, tradeId };
-  })();
+  }).immediate();
 }
 
 export interface SellRecord {
@@ -333,28 +340,30 @@ export function recordSell(s: SellRecord): SellResult {
           ? `${s.exitReason}, moonbag kept: ${fmtAmount(left)} tokens`
           : s.exitReason
         : p.exit_reason;
+    // A sale that does not close the position keeps its status: open stays open, parked stays parked.
     db()
       .prepare(
-        `update positions set tokens_left = ?, proceeds_wei = ?, tp_done = ?, peak_value_wei = ?, status = ?, closed_at = ?, exit_reason = ? where id = ?`,
+        `update positions set tokens_left = ?, proceeds_wei = ?, tp_done = ?, peak_value_wei = ?,
+         status = case when ? = 1 then 'closed' when status = 'parked' then 'parked' else 'open' end, closed_at = ?, exit_reason = ? where id = ?`,
       )
       .run(
         left.toString(),
         proceeds.toString(),
         JSON.stringify(tpDone),
         peak === null ? null : peak.toString(),
-        closed ? 'closed' : 'open',
+        closed ? 1 : 0,
         closed ? s.at : null,
         exitReason,
         p.id,
       );
     return { tradeId, closed, needsReview, position: getPosition(p.id)! };
-  })();
+  }).immediate();
 }
 
 /** Live only: replace a TOKENS_UNKNOWN position's placeholder with the balance read from the chain. */
 export function reconcileTokens(positionId: number, chainBalance: bigint): PositionRow {
   db()
-    .prepare(`update positions set tokens_bought = ?, tokens_left = ?, exit_reason = null where id = ? and status = 'open'`)
+    .prepare(`update positions set tokens_bought = ?, tokens_left = ?, exit_reason = null where id = ? and status in ('open','parked')`)
     .run(chainBalance.toString(), chainBalance.toString(), positionId);
   log.info('position tokens reconciled from the chain', { positionId, tokens: chainBalance.toString() });
   return getPosition(positionId)!;

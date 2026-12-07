@@ -57,13 +57,14 @@ describe('settle(): the spec cases', () => {
     expect(week2.newHwm).toBe(H(25));
   });
 
-  it('open positions: skip and say so, nothing computed or moved', () => {
+  it('open or parked positions no longer block the week: they count at 0 and it settles', () => {
+    // the wallet balance already paid for the positions; their value is not counted
     const r = settle({ walletValue: H(210), capitalIn: H(150), takenOut: 0n, hwm: 0n, minProfit: MIN, openPositions: 2 }, SPLIT);
-    expect(r.action).toBe('skip');
-    expect(r.profit).toBeNull();
-    expect(r.buyback).toBe(0n);
-    expect(r.newHwm).toBe(0n);
-    expect(r.reason).toMatch(/2 open position/);
+    expect(r.action).toBe('settle');
+    expect(r.profit).toBe(H(60));
+    expect(r.buyback).toBe(H(36));
+    expect(r.newHwm).toBe(H(60));
+    expect(r.reason).toMatch(/2 open or parked positions counted at 0/);
   });
 
   it('new capital arriving after a settlement is capital, not profit', () => {

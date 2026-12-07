@@ -52,7 +52,7 @@ export function recordPost(
     const id = Number(r.lastInsertRowid);
     if (markup) db().prepare('insert or replace into post_markup (post_id, reply_markup) values (?, ?)').run(id, JSON.stringify(markup));
     return id;
-  })();
+  }).immediate();
 }
 
 /** The URL buttons stored with a posts row, or null. */

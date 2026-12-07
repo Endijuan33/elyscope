@@ -62,7 +62,7 @@ vi.mock('../../src/posting/index.js', () => ({
 }));
 
 import { runSettlement } from '../../src/jobs/settle.js';
-import { useTestDb } from '../../src/db.js';
+import { db, useTestDb } from '../../src/db.js';
 import { paperBalanceWei, takenOutWei } from '../../src/ledger.js';
 import { setHypeUsdForTest } from '../../src/price.js';
 import { setRiskOverrideForTest } from '../../src/risk.js';
@@ -192,13 +192,66 @@ describe('weekly settlement job, dry-run', () => {
       hwm_after_wei: H(82).toString(),
     });
 
-    // ---- week 53: an open position -> skipped, and it says so
+    // ---- week 53: an open position no longer blocks the week. It counts at 0: its $5 cost
+    // left the wallet, so profit to date is 77, 5 under the HWM: a losing week, it rolls.
     addOpenPosition(5);
     const w53 = await runSettlement({ slot: W53 });
-    expect(w53.status).toBe('skipped');
-    expect(w53.reason).toMatch(/open position/);
-    expect(settlement('2026-W53')).toMatchObject({ status: 'skipped', profit_wei: null, buyback_wei: null, hwm_after_wei: H(82).toString() });
-    expect(m.posts.filter((p) => p.kind === 'settlement').map((p) => p.payload.action)).toEqual(['settle', 'roll', 'roll', 'settle', 'skip']);
+    expect(w53.status).toBe('rolled');
+    expect(w53.reason).toMatch(/1 open or parked position counted at 0/);
+    expect(w53.lines.join('\n')).toMatch(/open positions\s+1 \(open and parked, counted at 0/);
+    expect(settlement('2026-W53')).toMatchObject({ status: 'rolled', profit_wei: H(-5).toString(), buyback_wei: '0', hwm_after_wei: H(82).toString() });
+    expect(m.posts.filter((p) => p.kind === 'settlement').map((p) => p.payload.action)).toEqual(['settle', 'roll', 'roll', 'settle', 'roll']);
+  });
+
+  it('a week with an open position settles, the HWM moves, and the later 3x sale counts once', async () => {
+    addCapital('start', 100);
+    addCollection('BUYBACK', 1);
+    addClosedPosition({ cost: 10, proceeds: 70, closedAt: Math.floor(W49.getTime() / 1000) - 7200 }); // +60
+    const held = addOpenPosition(25); // still open at the settlement: counted at 0
+    expect(paperBalanceWei('AGENT')).toBe(H(135));
+
+    // ---- week 49: profit to date 135 - 100 = 35, settles with the position open
+    const w49 = await runSettlement({ slot: W49 });
+    expect(w49.status).toBe('done');
+    expect(settlement('2026-W49')).toMatchObject({
+      status: 'done',
+      wallet_value_wei: H(135).toString(),
+      profit_wei: H(35).toString(),
+      buyback_wei: H(21).toString(),
+      costs_wei: H('3.5').toString(),
+      stays_wei: H('10.5').toString(),
+      hwm_after_wei: H(35).toString(),
+      wallet_after_wei: H('110.5').toString(),
+    });
+    expect(takenOutWei(true)).toBe(H('24.5'));
+
+    // the position is parked, then reaches 3x: sells cost x 1.1 = 27.5 and closes with a moonbag
+    db().prepare(`update positions set status = 'parked', parked_at = ? where id = ?`).run(Math.floor(W49.getTime() / 1000), held);
+    db()
+      .prepare(`insert into trades (position_id, token, side, at, dry_run, amount_in, amount_out, status) values (?, ?, 'sell', ?, 1, '900', ?, 'simulated')`)
+      .run(held, '0x8888888888888888888888888888888888888888', Math.floor(W50.getTime() / 1000) - 3600, H('27.5').toString());
+    db()
+      .prepare(`update positions set status = 'closed', closed_at = ?, tokens_left = '100', proceeds_wei = ? where id = ?`)
+      .run(Math.floor(W50.getTime() / 1000) - 3600, H('27.5').toString(), held);
+    expect(paperBalanceWei('AGENT')).toBe(H(138));
+
+    // ---- week 50: the sale's proceeds are new wallet value: 27.5 above the HWM of 35
+    const w50 = await runSettlement({ slot: W50 });
+    expect(w50.status).toBe('done');
+    expect(settlement('2026-W50')).toMatchObject({
+      wallet_value_wei: H(138).toString(),
+      taken_out_wei: H('24.5').toString(),
+      hwm_before_wei: H(35).toString(),
+      profit_wei: H('27.5').toString(),
+      buyback_wei: H('16.5').toString(),
+      hwm_after_wei: H('62.5').toString(),
+    });
+
+    // ---- week 51: nothing new: the same sale is never counted again
+    const w51 = await runSettlement({ slot: W51 });
+    expect(w51.status).toBe('rolled');
+    expect(settlement('2026-W51')).toMatchObject({ profit_wei: '0', buyback_wei: '0', hwm_after_wei: H('62.5').toString() });
+    expect(takenOutWei(true)).toBe(H('24.5') + H('16.5') + H('2.75'));
   });
 
   it('skips with no capital recorded, so the wallet is never counted as profit', async () => {

@@ -171,14 +171,14 @@ async function confirmedBuy(t: TradeRow, out: bigint | null, gas: bigint, ctx: T
     if (t.position_id === null) return;
     if (tokens !== null) {
       db()
-        .prepare(`update positions set cost_wei = ?, tokens_bought = ?, tokens_left = ?, exit_reason = null where id = ? and status = 'open'`)
+        .prepare(`update positions set cost_wei = ?, tokens_bought = ?, tokens_left = ?, exit_reason = null where id = ? and status in ('open','parked')`)
         .run(cost.toString(), tokens.toString(), tokens.toString(), t.position_id);
     } else {
       db()
-        .prepare(`update positions set cost_wei = ?, exit_reason = ? where id = ? and status = 'open'`)
+        .prepare(`update positions set cost_wei = ?, exit_reason = ? where id = ? and status in ('open','parked')`)
         .run(cost.toString(), `${TOKENS_UNKNOWN}: buy confirmed, the balance is read from the chain next`, t.position_id);
     }
-  })();
+  }).immediate();
   insertDecision(
     t.token,
     metaOf(signalByToken(t.token)),
@@ -278,7 +278,7 @@ async function failed(t: TradeRow, gas: bigint | null, why: string, ctx: TickCon
       db()
         .prepare(
           `update positions set status = 'closed', closed_at = ?, cost_wei = ?, tokens_bought = '0', tokens_left = '0', proceeds_wei = '0', exit_reason = ?
-           where id = ? and status = 'open'`,
+           where id = ? and status in ('open','parked')`,
         )
         .run(
           ctx.now,
@@ -287,7 +287,7 @@ async function failed(t: TradeRow, gas: bigint | null, why: string, ctx: TickCon
           t.position_id,
         );
     }
-  })();
+  }).immediate();
   if (t.side === 'sell' && t.position_id !== null) clearPendingSale(t.position_id);
   insertDecision(
     t.token,

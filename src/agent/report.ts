@@ -81,7 +81,7 @@ export function dryrunStats(from: number, to: number): DryrunStats {
   const opened = (
     d.prepare('select count(*) n from positions where dry_run = 1 and opened_at >= ? and opened_at <= ?').get(from, to) as { n: number }
   ).n;
-  const openNow = (d.prepare(`select count(*) n from positions where dry_run = 1 and status = 'open'`).get() as { n: number }).n;
+  const openNow = (d.prepare(`select count(*) n from positions where dry_run = 1 and status in ('open','parked')`).get() as { n: number }).n;
   const closedRows = d
     .prepare(
       `select id, cost_wei, proceeds_wei from positions where dry_run = 1 and status = 'closed' and closed_at >= ? and closed_at <= ?`,
@@ -210,7 +210,7 @@ export function renderDryrunReport(s: DryrunStats): string {
   L.push(`| Tokens that waited for the builder check | ${s.waitingForBuilderTokens} |`);
   L.push(`| Buys it would have made | ${s.buys.count} on ${s.buys.tokens} tokens, ${hype(s.buys.hypeWei)} (${usd(s.buys.usd)}) |`);
   L.push(`| Sells (exits) | ${s.sells.count}, ${hype(s.sells.hypeWei)} out |`);
-  L.push(`| Positions opened / closed in the window / open now | ${s.positions.opened} / ${s.positions.closed} / ${s.positions.openNow} |`);
+  L.push(`| Positions opened / closed in the window / open now (parked included) | ${s.positions.opened} / ${s.positions.closed} / ${s.positions.openNow} |`);
   L.push(
     `| Simulated realized PnL | ${hype(s.realized.pnlWei)} (${usd(s.realized.usd)}) on ${s.realized.closed} closed: ${s.realized.wins} won, ${s.realized.losses} lost |`,
   );

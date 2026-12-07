@@ -4,7 +4,9 @@
  *   2. Mode: live only when liveAllowedNow() (DRY_RUN=false at start AND in
  *      .env now AND no KILL); otherwise dry-run with the paper wallet, whose
  *      start capital is recorded on the first dry-run start.
- *   3. Exits for every open position (also while PAUSED).
+ *   3. Parking: an open position older than exits.parkAfterHours without its
+ *      take-profit becomes 'parked' (frees its slot, src/agent/park.ts). Then
+ *      exits for every open and parked position (also while PAUSED).
  *   4. Drawdown stop: (equity + taken out) / capital - 1 at or under
  *      risk.totalDrawdownStopPct trips KILL.
  *   5. PAUSED: no new buys. Otherwise the buy decision for each candidate signal.
@@ -12,7 +14,7 @@
 import { formatEther } from 'viem';
 import { config } from '../config.js';
 import { kvSet, now } from '../db.js';
-import { capitalInWei, openPositionCount, realizedPnlWeiSince, walletBalanceWei } from '../ledger.js';
+import { capitalInWei, openPositionCount, parkedPositionCount, realizedPnlWeiSince, walletBalanceWei } from '../ledger.js';
 import { errMsg, logger, redact } from '../log.js';
 import { hypeUsd } from '../price.js';
 import { loadRisk, type Risk } from '../risk.js';
@@ -26,6 +28,7 @@ import type { TickContext } from './context.js';
 import { manageOpenPositions, type ExitPassResult } from './exit-loop.js';
 import { NO_META, insertDecision, journalSteps } from './journal.js';
 import { AGENT_PARAMS } from './params.js';
+import { parkStalePositions } from './park.js';
 import { settlePendingTrades } from './pending.js';
 import { buysToday, drawdown } from './risk-check.js';
 import { candidateSignals, type SignalRow } from './signals.js';
@@ -141,8 +144,15 @@ export async function tick(nowSec: number = now()): Promise<TickResult> {
 
   // Live: settle transactions that left without a receipt before anything else (never resent).
   const settled = dryRun ? null : await settlePendingTrades(ctx);
+  let parkError: string | null = null;
+  try {
+    parkStalePositions(ctx);
+  } catch (e) {
+    parkError = `parking: ${errMsg(e)}`;
+    log.error('parking failed', { error: errMsg(e) });
+  }
   const exits = await manageOpenPositions(ctx);
-  const exitError = exits.errors.at(-1) ?? settled?.errors.at(-1) ?? null;
+  const exitError = exits.errors.at(-1) ?? settled?.errors.at(-1) ?? parkError;
   if (isKilled()) return { state: 'killed', dryRun, exits, lastError: exitError };
   if (await drawdownMonitor(ctx)) return { state: 'killed', dryRun, exits, note: 'drawdown stop tripped KILL', lastError: exitError };
   if (isPaused()) return { state: 'paused', dryRun, exits, lastError: exitError };
@@ -155,7 +165,10 @@ export interface Heartbeat {
   live: boolean;
   paused: boolean;
   killed: boolean;
+  /** Positions taking a slot of maxOpenPositions (status 'open'). */
   open: number;
+  /** Parked positions (still held and watched for the take-profit, no slot). */
+  parked: number;
   lastError: string | null;
 }
 
@@ -164,7 +177,7 @@ export const HEARTBEAT_KEY = 'agent:heartbeat';
 /**
  * Written every loop for the web terminal, which shows DRY RUN / LIVE from it
  * and marks the agent stale when `at` is older than 2 minutes. `open` counts
- * the open positions of the current mode. The error text is redacted and short.
+ * the open positions of the current mode, `parked` the parked ones. The error text is redacted and short.
  */
 export function writeHeartbeat(lastError: string | null): Heartbeat {
   const live = liveAllowedNow();
@@ -174,6 +187,7 @@ export function writeHeartbeat(lastError: string | null): Heartbeat {
     paused: isPaused(),
     killed: isKilled(),
     open: openPositionCount(!live),
+    parked: parkedPositionCount(!live),
     lastError: lastError ? redact(lastError).replace(/\s+/g, ' ').slice(0, 200) : null,
   };
   kvSet(HEARTBEAT_KEY, JSON.stringify(hb));
@@ -189,6 +203,7 @@ export interface AgentStatus {
   usdPerHype: number | null;
   priceSource: string | null;
   openPositions: number;
+  parkedPositions: number;
   buysToday: number | null;
   realizedTodayHype: string | null;
   capitalHype: string;
@@ -208,6 +223,7 @@ export async function agentStatus(): Promise<AgentStatus> {
   const price = await hypeUsd().catch(() => null);
   const balance = await walletBalanceWei('AGENT', dryRun).catch(() => null);
   const open = openPositionCount(dryRun);
+  const parked = parkedPositionCount(dryRun);
   const buys = risk ? buysToday(dryRun, risk.timezone) : null;
   const realized = risk ? realizedPnlWeiSince(startOfDay(risk.timezone), dryRun) : null;
   const capital = capitalInWei(dryRun);
@@ -218,6 +234,7 @@ export async function agentStatus(): Promise<AgentStatus> {
     `PAUSED ${paused ? 'yes' : 'no'}`,
     `balance ${balance === null ? 'unknown' : `${formatEther(balance)} HYPE${usd}`}`,
     `open ${open}/${risk?.maxOpenPositions ?? '?'}`,
+    `parked ${parked}`,
     `buys today ${buys ?? 'unknown'}/${risk?.maxTradesPerDay ?? '?'}`,
     `realized today ${realized === null ? 'unknown' : `${formatEther(realized)} HYPE`}`,
     `capital ${formatEther(capital)} HYPE`,
@@ -232,6 +249,7 @@ export async function agentStatus(): Promise<AgentStatus> {
     usdPerHype: price?.usd ?? null,
     priceSource: price?.source ?? null,
     openPositions: open,
+    parkedPositions: parked,
     buysToday: buys,
     realizedTodayHype: realized === null ? null : formatEther(realized),
     capitalHype: formatEther(capital),

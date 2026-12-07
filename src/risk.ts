@@ -60,6 +60,13 @@ export const riskSchema = z.object({
     neverSellAtLoss: z.boolean().default(true),
     /** Share of the position that is never sold (moonbag), in % of the tokens left. 0 = may sell everything. */
     moonbagPct: z.number().min(0).max(100).default(0),
+    /**
+     * A position open this long without reaching its take-profit is parked (owner
+     * decision 2026-12-07): it no longer counts against maxOpenPositions, is never
+     * sold at a loss, and the exit loop keeps watching it for the take-profit.
+     * null = never park.
+     */
+    parkAfterHours: z.number().positive().nullable().default(null),
   }),
   posting: z.object({
     maxPostsPerHour: z.number().int().positive(),

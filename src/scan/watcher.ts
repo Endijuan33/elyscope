@@ -91,7 +91,7 @@ export class Watcher {
       db().transaction(() => {
         for (const ev of evs) if (upsertChainLaunch(ev, at) === 'inserted') inserted += 1;
         kvSet(CURSOR_KEY, to.toString());
-      })();
+      }).immediate();
       report.fromBlock ??= from;
       report.toBlock = to;
       report.events += evs.length;
@@ -172,12 +172,12 @@ export class Watcher {
   }
 
   /** scan_runs retention (7 days), at most once per PRUNE_EVERY_SEC. Never throws. */
-  private pruneIfDue(): void {
+  private async pruneIfDue(): Promise<void> {
     const t = now();
     if (t - this.lastPruneAt < PRUNE_EVERY_SEC) return;
     this.lastPruneAt = t;
     try {
-      const n = pruneScanRuns(t);
+      const n = await pruneScanRuns(t);
       if (n > 0) log.info('old scan_runs deleted', { rows: n });
     } catch (e) {
       log.error('scan_runs retention failed', { error: errMsg(e) });
@@ -225,7 +225,7 @@ export class Watcher {
       report.errors += 1;
       log.error('scan pass failed', { error: errMsg(e) });
     }
-    this.pruneIfDue();
+    await this.pruneIfDue();
     return report;
   }
 

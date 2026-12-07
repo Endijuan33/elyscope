@@ -48,18 +48,40 @@ export interface OpenPosition {
   tokens_left: string;
   cost_wei: string;
   opened_at: number;
+  /** 'open' counts against maxOpenPositions; 'parked' (open longer than exits.parkAfterHours) does not. */
+  status: 'open' | 'parked';
+  parked_at: number | null;
 }
 
-export function openPositions(dryRun: boolean): OpenPosition[] {
+/**
+ * Statuses of a position that still holds its tokens: 'open', and 'parked' (open
+ * longer than exits.parkAfterHours without its take-profit). Both are watched by
+ * the exit loop, valued in equity and never sold at a loss; only 'open' takes a
+ * slot of maxOpenPositions.
+ */
+export const HELD_STATUSES = `('open','parked')`;
+
+/** Every position that still holds tokens: open and parked. Equity, settlement and the site use this. */
+export function heldPositions(dryRun: boolean): OpenPosition[] {
   return db()
     .prepare(
-      `select id, token, tokens_left, cost_wei, opened_at from positions where status = 'open' and dry_run = ?`,
+      `select id, token, tokens_left, cost_wei, opened_at, status, parked_at from positions where status in ${HELD_STATUSES} and dry_run = ? order by id`,
     )
     .all(flag(dryRun)) as OpenPosition[];
 }
 
+/** Open positions only (parked ones excluded). */
+export function openPositions(dryRun: boolean): OpenPosition[] {
+  return heldPositions(dryRun).filter((p) => p.status === 'open');
+}
+
+/** Positions that take a slot of maxOpenPositions: status 'open' only, parked ones are free. */
 export function openPositionCount(dryRun: boolean): number {
-  return openPositions(dryRun).length;
+  return (db().prepare(`select count(*) n from positions where status = 'open' and dry_run = ?`).get(flag(dryRun)) as { n: number }).n;
+}
+
+export function parkedPositionCount(dryRun: boolean): number {
+  return (db().prepare(`select count(*) n from positions where status = 'parked' and dry_run = ?`).get(flag(dryRun)) as { n: number }).n;
 }
 
 /** Realized PnL in HYPE wei of positions closed at or after `since` (unix seconds). */
@@ -136,7 +158,8 @@ export async function agentEquityForRiskWei(
   const balance = await walletBalanceWei('AGENT', dryRun);
   if (balance === null) unknown.push('agent balance');
   let total = balance ?? 0n;
-  for (const p of openPositions(dryRun)) {
+  // Parked positions still hold their tokens: they count in equity like open ones.
+  for (const p of heldPositions(dryRun)) {
     const amount = big(p.tokens_left);
     if (amount <= 0n) continue;
     try {
@@ -150,13 +173,13 @@ export async function agentEquityForRiskWei(
   return { equity: unknown.length ? null : total, unknown, unsellable };
 }
 
-/** AGENT equity in HYPE wei: balance plus every open position at its sell quote. Null when anything is unknown. */
+/** AGENT equity in HYPE wei: balance plus every open or parked position at its sell quote. Null when anything is unknown. */
 export async function agentEquityWei(dryRun: boolean): Promise<{ equity: bigint | null; unknown: string[] }> {
   const unknown: string[] = [];
   const balance = await walletBalanceWei('AGENT', dryRun);
   if (balance === null) unknown.push('agent balance');
   let total = balance ?? 0n;
-  for (const p of openPositions(dryRun)) {
+  for (const p of heldPositions(dryRun)) {
     const v = await sellValueWei(p.token as Address, big(p.tokens_left));
     if (v === null) unknown.push(`position ${p.id} (${p.token})`);
     else total += v;

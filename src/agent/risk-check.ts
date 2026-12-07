@@ -49,6 +49,7 @@ const no = (reason: string, tripKill = false): PreCheck => ({ ok: false, reason,
 
 export async function preBuyRisk(dryRun: boolean, risk: Risk, price: UsdPrice | null): Promise<PreCheck> {
   if (isPaused()) return no('PAUSED: no new buys, buybacks, settlements or launches');
+  // Parked positions do not take a slot: openPositionCount counts status 'open' only.
   if (openPositionCount(dryRun) >= risk.maxOpenPositions) return no(`max open positions (${risk.maxOpenPositions}) reached`);
   if (buysToday(dryRun, risk.timezone) >= risk.maxTradesPerDay) return no(`max trades per day (${risk.maxTradesPerDay}) reached`);
   const badPrice = insaneHypeUsd(price);

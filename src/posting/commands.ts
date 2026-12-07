@@ -24,7 +24,7 @@
  */
 import { config } from '../config.js';
 import { db, kvGet, kvSet, now } from '../db.js';
-import { openPositions } from '../ledger.js';
+import { openPositionCount, parkedPositionCount } from '../ledger.js';
 import { errMsg, logger } from '../log.js';
 import { liveAllowedNow } from '../sender.js';
 import { isKilled, isPaused, setPaused, tripKill } from '../state.js';
@@ -108,7 +108,8 @@ export function statusText(): string {
     `X posting: ${config.xEnabled ? 'enabled' : 'disabled'}`,
     `KILL: ${killed ? 'SET, every transaction is refused (only a human can remove the file)' : 'not set'}`,
     `PAUSED: ${yesNo(isPaused())}`,
-    `Open positions: ${openPositions(false).length} live, ${openPositions(true).length} dry run`,
+    `Open positions: ${openPositionCount(false)} live, ${openPositionCount(true)} dry run`,
+    `Parked positions: ${parkedPositionCount(false)} live, ${parkedPositionCount(true)} dry run (no slot, still wait for the take-profit)`,
     `Last scan: ${scan === null ? 'unknown' : `${iso(scan)} (${ago(scan)})`}`,
   ].join('\n');
 }

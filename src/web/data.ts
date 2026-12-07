@@ -10,7 +10,7 @@ import { formatUnits } from 'viem';
 import { addressUrl, montraTokenUrl, txUrl } from '../chain.js';
 import { config, type Address } from '../config.js';
 import { db, now } from '../db.js';
-import { capitalInWei, openPositions, paperBalanceWei, sellValueWei, takenOutWei, walletBalanceWei } from '../ledger.js';
+import { capitalInWei, heldPositions, paperBalanceWei, sellValueWei, takenOutWei, walletBalanceWei } from '../ledger.js';
 import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
 import { asVerdict, extractNumbers, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
 import { cleanText, defang, isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
@@ -193,7 +193,7 @@ export function liveFeedTokens(limit = 100) {
        from (
          -- Open positions first, then every on-chain pass of the last 24 h, then the
          -- latest scans: the tokens whose current market cap matters most come first.
-         select p.token token, 3000000000 + max(p.opened_at) scanned_at from positions p where p.status = 'open' group by p.token
+         select p.token token, 3000000000 + max(p.opened_at) scanned_at from positions p where p.status in ('open','parked') group by p.token
          union all
          select token, 2000000000 + scanned_at from signals where onchain_status = 'pass' and scanned_at >= strftime('%s', 'now') - 86400
          union all
@@ -1203,6 +1203,8 @@ function limitsJson() {
 interface PositionRow {
   id: number;
   token: string;
+  status: string;
+  parked_at: number | null;
   opened_at: number;
   cost_wei: string;
   tokens_bought: string;
@@ -1247,11 +1249,12 @@ export async function stateJson() {
   ]);
   const paper = dryRun ? paperBalanceWei('AGENT') : null;
 
-  const open = openPositions(dryRun);
+  // Open and parked positions: both still hold their tokens and wait for the take-profit.
+  const open = heldPositions(dryRun);
   const posRows = open.length
     ? (d
         .prepare(
-          `select p.id, p.token, p.opened_at, p.cost_wei, p.tokens_bought, p.tokens_left, p.proceeds_wei, p.builder_verdict,
+          `select p.id, p.token, p.status, p.parked_at, p.opened_at, p.cost_wei, p.tokens_bought, p.tokens_left, p.proceeds_wei, p.builder_verdict,
                   s.name, s.symbol, s.builder_verdict s_verdict, s.builder_score, s.builder_reasons, s.github_url, s.onchain_score, s.raw_json
            from positions p left join signals s on s.token = lower(p.token)
            where p.id in (select value from json_each(?)) order by p.opened_at asc`,
@@ -1268,12 +1271,22 @@ export async function stateJson() {
     const atScan = extractNumbers(null, p.raw_json).marketCapUsd;
     const m = marketNow(p.token, atScan, posCalls.get(p.token.toLowerCase()) ?? null);
     const pnl = positionPnl(value, p.proceeds_wei, p.cost_wei);
+    const parked = p.status === 'parked';
     return {
       id: p.id,
       token: p.token.toLowerCase(),
       name: safeName(p.name, 60),
       symbol: safeName(p.symbol?.replace(/^\$+/, ''), 20),
+      /**
+       * 'open' takes a slot of maxOpenPositions; 'parked' was open longer than
+       * exits.parkAfterHours without its take-profit: no slot, still waits for the
+       * take-profit, never sold at a loss.
+       */
+      status: parked ? ('parked' as const) : ('open' as const),
+      parkedAt: parked ? (p.parked_at ?? UNKNOWN) : null,
       openedAt: p.opened_at,
+      /** Seconds since the buy. */
+      ageSec: Math.max(0, now() - p.opened_at),
       costHype: dec(p.cost_wei),
       tokensLeft: dec(p.tokens_left),
       proceedsHype: dec(p.proceeds_wei),
@@ -1368,11 +1381,22 @@ export async function stateJson() {
       walletValue: {
         hype: equity === null ? UNKNOWN : formatUnits(equity, 18),
         usd: usd(equity),
-        source: dryRun ? 'paper balance plus open positions at their sell quote' : 'balance plus open positions at their sell quote',
+        source: dryRun
+          ? 'paper balance plus open and parked positions at their sell quote'
+          : 'balance plus open and parked positions at their sell quote',
       },
     },
     price: price ? { hypeUsd: price.usd, source: price.source, at: Math.floor(price.at / 1000) } : { hypeUsd: UNKNOWN, source: UNKNOWN, at: UNKNOWN },
-    positions: { count: positions.length, open: positions },
+    positions: {
+      /** Every position still held: open and parked. */
+      count: positions.length,
+      /** Positions taking a slot of maxOpenPositions. */
+      openCount: positions.filter((p) => p.status === 'open').length,
+      /** Parked positions: no slot, still wait for the take-profit, never sold at a loss. */
+      parkedCount: positions.filter((p) => p.status === 'parked').length,
+      /** Open and parked positions (see each one's status), oldest first. */
+      open: positions,
+    },
     liveMarket: liveMarketInfo(),
     capital: {
       inHype: formatUnits(capitalIn, 18),

@@ -76,6 +76,7 @@ export const SPEC_RISK: Risk = {
     timeStopHours: 48,
     moonbagPct: 0,
     neverSellAtLoss: false,
+    parkAfterHours: null,
   },
   posting: { maxPostsPerHour: 6, minScore: 60 },
   capital: { startingUsd: 100 },
@@ -460,7 +461,7 @@ export function insertPosition(p: {
   token: string;
   costWei: bigint;
   tokens: bigint;
-  status?: 'open' | 'closed';
+  status?: 'open' | 'parked' | 'closed';
   proceedsWei?: bigint;
   openedAt?: number;
   closedAt?: number | null;

@@ -17,7 +17,7 @@ Site: [elyscope.fun](https://elyscope.fun)
 - **50% Buyback & Burn:** buys back $ESCOPE and burns it permanently
 - **50% Agent Pot:** trading capital for the Elyscope agent
 
-**Agent weekly profit**, counted only above the previous high, so a loss has to be won back first:
+**Agent weekly profit**, counted only above the previous high, so a loss has to be won back first. The week settles even with open or parked positions: they count at 0 (unrealized gains never count), and their sale proceeds count once, when they come in:
 
 - **60% Buyback & Burn:** more $ESCOPE bought back and burned
 - **30% Agent Wallet:** stays in the agent so it trades bigger
@@ -38,9 +38,10 @@ The loop: more volume brings more fees, more burns and a bigger agent. That mean
 
 The limits live in [`config/risk.json`](config/risk.json), and every transaction is checked against them:
 
-- at most $10 per trade ($5 without a GitHub link), 3 open positions and 10 buys a day, only passes at most 5 minutes old
+- at most $10 per trade ($5 without a GitHub link), 10 open positions and 10 buys a day, only passes at most 5 minutes old
 - a daily loss stop and a total drawdown stop that halts trading
 - exits: never sell at a loss; at 3x the agent sells enough to take out the initial + 10% and keeps the rest as a moonbag; no stop loss, no trailing stop, no time stop and no liquidity break exit
+- parking: a position open longer than 3 days (`exits.parkAfterHours`) without reaching 3x is parked. It no longer counts against the 10 open positions, still waits for 3x, is never sold at a loss and still blocks a second buy of the same token
 - exits before 7 Dec 2026 13:12 UTC followed the older rules (stop loss -35%, trailing stop, liquidity break)
 - no token without a passing on-chain check, and never a token with a builder red flag
 

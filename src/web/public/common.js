@@ -338,6 +338,12 @@
     if (x.timeStopHours === null) no.push('time stop');
     if (x.liquidityBreakPct === null) no.push('liquidity break exit');
     if (no.length) out.push('No ' + (no.length > 1 ? no.slice(0, -1).join(', no ') + ' and no ' + no[no.length - 1] : no[0]) + '.');
+    if (typeof x.parkAfterHours === 'number' && x.parkAfterHours > 0) {
+      const hrs = x.parkAfterHours;
+      const after = hrs % 24 === 0 ? plural(hrs / 24, 'day') : plural(hrs, 'hour');
+      const tp = (x.takeProfit || []).map((r) => r.atMultiple).filter((m) => typeof m === 'number').sort((a, b) => a - b)[0];
+      out.push('A position open longer than ' + after + ' without its take-profit is parked: it frees its slot, still waits for ' + (tp ? tp + 'x' : 'its take-profit') + ' and is never sold at a loss.');
+    }
     const text = out.join(' ');
     return text ? 'Exits: ' + text.charAt(0).toLowerCase() + text.slice(1) : '';
   }
@@ -354,7 +360,7 @@
 
   // ---- the agent's latest actions (home and terminal)
 
-  const ACT_TONE = { bought: 'tone-good', buy_sent: 'tone-good', sold: 'tone-eye', holding: 'tone-accent', planned: 'tone-warn', not_bought: 'muted', waiting: 'muted', buy_failed: 'tone-bad', sale_not_sent: 'tone-bad', stopped: 'tone-bad' };
+  const ACT_TONE = { bought: 'tone-good', buy_sent: 'tone-good', sold: 'tone-eye', holding: 'tone-accent', parked: 'tone-accent', planned: 'tone-warn', not_bought: 'muted', waiting: 'muted', buy_failed: 'tone-bad', sale_not_sent: 'tone-bad', stopped: 'tone-bad' };
 
   /** One line of /activity.json: "$QTX Bought 0.0839 HYPE for ..., half size, no GitHub link" and the time. */
   function activityRow(a) {

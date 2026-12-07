@@ -5,8 +5,11 @@
  * - Once a week at risk.settlement.schedule, in risk.timezone.
  * - Capital is the starting $100, every AGENT fee deposit and every manual
  *   top-up (capital_events). Capital is never profit.
- * - Only when ALL positions are closed (only closed trades count); otherwise
- *   the week is skipped and says so.
+ * - Only closed trades count (owner decision 2026-12-07): the week settles
+ *   even with open or parked positions, and those count at 0. The wallet value
+ *   is the AGENT balance alone, so a held position's cost is already out of it
+ *   and its unrealized gain never counts. When it sells later, the proceeds
+ *   come in as wallet value and count once, above the high-water mark only.
  * - The math runs in HYPE (the agent trades in HYPE); USD is used only for the
  *   minimum (risk.settlement.minProfitUsd, about $20) and for display:
  *       profitToDate = walletValue + takenOut - capitalIn
@@ -35,11 +38,19 @@
  *    buyback run burns it.
  * 4. While one settlement waits for approval or execution, the next week skips
  *    (one settlement at a time, so the same profit is never paid twice).
+ * 5. An approved settlement is recomputed from the wallet, capital and HWM at
+ *    execution time (before its first transfer) and pays the lower of the
+ *    approved and the recomputed amounts; nothing is paid when the recomputed
+ *    profit is at or under the minimum (status 'rolled').
+ * 6. A 'pending_approval' row older than APPROVAL_EXPIRES_SEC (7 days) expires
+ *    (status 'expired', journaled, the owner is alerted): nothing is paid, the
+ *    HWM stays, and it never blocks later weeks.
  */
 import { formatEther, parseEther } from 'viem';
 import { config, type Address } from '../config.js';
 import { db, kvGet, kvSet, now, toJson } from '../db.js';
-import { capitalInWei, openPositions, takenOutWei, walletBalanceWei } from '../ledger.js';
+import { capitalInWei, heldPositions, takenOutWei, walletBalanceWei } from '../ledger.js';
+import { insertDecision, NO_META } from '../agent/journal.js';
 import { errMsg, logger } from '../log.js';
 import { hypeUsd, type UsdPrice } from '../price.js';
 import { loadRisk, type Risk } from '../risk.js';
@@ -48,7 +59,7 @@ import { isKilled, isPaused } from '../state.js';
 import { runBuyback, type BuybackResult } from './buyback.js';
 import { sendAlert } from './monitor.js';
 import { formatSlot, isoWeekLabel, parseSchedule, prevRun } from './schedule.js';
-import { configuredLive, hypeOrNull, plain, safePublish, toBig } from './util.js';
+import { configuredLive, hypeOrNull, minBig, plain, safePublish, toBig } from './util.js';
 
 const log = logger('jobs.settle');
 
@@ -56,7 +67,7 @@ const log = logger('jobs.settle');
 // The pure function
 
 export interface SettleInput {
-  /** AGENT wallet value in HYPE wei with every position closed. */
+  /** AGENT wallet balance in HYPE wei. Open and parked positions are not in it: they count at 0. */
   walletValue: bigint;
   /** Start + fee deposits + top-ups, in HYPE wei. */
   capitalIn: bigint;
@@ -66,6 +77,7 @@ export interface SettleInput {
   hwm: bigint;
   /** The minimum profit in HYPE wei (minProfitUsd converted at the current price). */
   minProfit: bigint;
+  /** Open and parked positions, for the record only: they count at 0 and never block the week. */
   openPositions: number;
 }
 
@@ -77,7 +89,7 @@ export interface SettlementSplit {
 
 export interface SettleResult {
   action: 'settle' | 'roll' | 'skip';
-  /** Profit above the HWM (negative in a losing week). Null when skipped: not known with positions open. */
+  /** Profit above the HWM (negative in a losing week). Null when it is not known. */
   profit: bigint | null;
   profitToDate: bigint | null;
   buyback: bigint;
@@ -101,15 +113,9 @@ export function settle(input: SettleInput, split: SettlementSplit = loadRisk().s
   if (bb < 0n || cs < 0n || st < 0n || bb + cs + st !== 10_000n) throw new Error('settle(): the split must add up to 100%');
 
   const nothing = { buyback: 0n, costs: 0n, stays: 0n, newHwm: hwm, walletAfter: walletValue };
-  if (open > 0) {
-    return {
-      action: 'skip',
-      profit: null,
-      profitToDate: null,
-      ...nothing,
-      reason: `${open} open position(s): the settlement runs only when every position is closed (only closed trades count)`,
-    };
-  }
+  // Open and parked positions count at 0 (conservative): their cost already left the
+  // wallet, their unrealized gain never counts. Their later sale proceeds count once.
+  const held = open > 0 ? ` (${open} open or parked position${open === 1 ? '' : 's'} counted at 0)` : '';
   const profitToDate = walletValue + takenOut - capitalIn;
   const profit = profitToDate - hwm;
   if (profit <= 0n) {
@@ -120,8 +126,8 @@ export function settle(input: SettleInput, split: SettlementSplit = loadRisk().s
       ...nothing,
       reason:
         profit < 0n
-          ? `${formatEther(-profit)} HYPE below the high-water mark: a losing week, no buyback, and nothing counts as profit until the wallet is back above it`
-          : 'no profit above the high-water mark: no buyback',
+          ? `${formatEther(-profit)} HYPE below the high-water mark: a losing week, no buyback, and nothing counts as profit until the wallet is back above it${held}`
+          : `no profit above the high-water mark: no buyback${held}`,
     };
   }
   if (profit < minProfit) {
@@ -130,7 +136,7 @@ export function settle(input: SettleInput, split: SettlementSplit = loadRisk().s
       profit,
       profitToDate,
       ...nothing,
-      reason: `profit ${formatEther(profit)} HYPE is under the ${formatEther(minProfit)} HYPE minimum: it rolls to next week (the high-water mark stays, so it still counts)`,
+      reason: `profit ${formatEther(profit)} HYPE is under the ${formatEther(minProfit)} HYPE minimum: it rolls to next week (the high-water mark stays, so it still counts)${held}`,
     };
   }
   const buyback = (profit * bb) / 10_000n;
@@ -145,8 +151,15 @@ export function settle(input: SettleInput, split: SettlementSplit = loadRisk().s
     stays,
     newHwm: profitToDate,
     walletAfter: walletValue - buyback - costs,
-    reason: `profit ${formatEther(profit)} HYPE above the high-water mark: ${split.buybackPct}% buyback and burn, ${split.costsPct}% running costs, ${split.staysPct}% stays`,
+    reason: `profit ${formatEther(profit)} HYPE above the high-water mark: ${split.buybackPct}% buyback and burn, ${split.costsPct}% running costs, ${split.staysPct}% stays${held}`,
   };
+}
+
+/** The split of a profit: buyback and costs rounded down, the rest stays. */
+function splitProfit(profit: bigint, split: SettlementSplit): { buyback: bigint; costs: bigint; stays: bigint } {
+  const buyback = (profit * pctBps(split.buybackPct)) / 10_000n;
+  const costs = (profit * pctBps(split.costsPct)) / 10_000n;
+  return { buyback, costs, stays: profit - buyback - costs };
 }
 
 // ---------------------------------------------------------------------------
@@ -197,6 +210,8 @@ export interface SettlementRunResult {
 
 /** Retry an approved settlement at most this often. */
 const RETRY_GAP_SEC = 600;
+/** A settlement waiting for /approve longer than this expires (status 'expired'): nothing is paid. */
+export const APPROVAL_EXPIRES_SEC = 7 * 86_400;
 /** An approved settlement that moved nothing is given up (status 'failed', the profit rolls) after this many attempts. */
 const MAX_ATTEMPTS_WITHOUT_TRANSFER = 6;
 
@@ -301,8 +316,8 @@ function mathLines(
   const usd = (wei: bigint | null): string =>
     wei === null || !s.price ? '' : ` (about ${(Number(formatEther(wei)) * s.price.usd).toFixed(2)} USD)`;
   const lines = [
-    `  open positions       ${s.open}`,
-    `  wallet value         ${h(s.wallet)}${usd(s.wallet)} (${s.dryRun ? 'paper wallet' : 'on chain'}, every position closed)`,
+    `  open positions       ${s.open} (open and parked, counted at 0: unrealized gains never count, the cost spent is not profit)`,
+    `  wallet value         ${h(s.wallet)}${usd(s.wallet)} (${s.dryRun ? 'paper wallet' : 'on chain'} balance, positions not included)`,
     `  capital in           ${h(s.capitalIn)} (start + fee deposits + top-ups: capital, never profit)`,
     `  taken out so far     ${h(s.takenOut)} (earlier settlement transfers)`,
     `  profit to date       ${h(m.profitToDate)} = wallet value + taken out - capital in`,
@@ -427,6 +442,7 @@ export async function runSettlement(opts: SettlementOptions = {}): Promise<Settl
   if (!config.wallets.AGENT) return skipRow('AGENT_ADDRESS is not set');
   if (!config.wallets.BUYBACK) return skipRow('BUYBACK_ADDRESS is not set');
   if (!config.costsAddress) return skipRow('COSTS_ADDRESS is not set (the running-costs wallet, a public address)');
+  await expireStaleApprovals();
   const unfinished = db()
     .prepare(`select id, week, status from settlements where dry_run = ? and status in ('pending_approval','approved') and week != ? limit 1`)
     .get(flag, week) as { id: number; week: string; status: string } | undefined;
@@ -434,7 +450,7 @@ export async function runSettlement(opts: SettlementOptions = {}): Promise<Settl
     return skipRow(`settlement ${unfinished.week} (#${unfinished.id}) is still ${unfinished.status}: one settlement at a time`);
   }
 
-  const open = openPositions(dryRun).length;
+  const open = heldPositions(dryRun).length;
   const capitalIn = capitalInWei(dryRun);
   const takenOut = takenOutWei(dryRun);
   const wallet = await walletBalanceWei('AGENT', dryRun);
@@ -509,13 +525,94 @@ export async function runSettlement(opts: SettlementOptions = {}): Promise<Settl
   return executeSettlement(res.id, res.lines);
 }
 
+type Recheck =
+  | { kind: 'pay'; profit: bigint; buyback: bigint; costs: bigint; stays: bigint; newHwm: bigint; walletAfter: bigint; lowered: boolean; line: string }
+  | { kind: 'wait'; reason: string }
+  | { kind: 'roll'; profit: bigint; hwm: bigint; reason: string };
+
+/**
+ * Recomputes an approved settlement from the wallet, capital and HWM right now
+ * (open and parked positions at 0, as in runSettlement) and pays the lower of
+ * the approved and the recomputed amounts. Nothing is paid when the recomputed
+ * profit is at or under the minimum. An unknown wallet or price waits.
+ */
+async function recheckAtExecution(row: SettlementRow, dryRun: boolean, risk: Risk): Promise<Recheck> {
+  const wallet = await walletBalanceWei('AGENT', dryRun);
+  if (wallet === null) return { kind: 'wait', reason: 'AGENT wallet value unknown at execution: the amounts cannot be rechecked' };
+  const price = await hypeUsd();
+  if (!price) return { kind: 'wait', reason: 'HYPE/USD price unknown at execution: the minimum cannot be rechecked' };
+  const capitalIn = capitalInWei(dryRun);
+  const takenOut = takenOutWei(dryRun);
+  const hwm = currentHwm(dryRun);
+  const minProfit = parseEther((risk.settlement.minProfitUsd / price.usd).toFixed(18));
+  const profit = wallet + takenOut - capitalIn - hwm;
+  if (profit <= 0n || profit <= minProfit) {
+    return {
+      kind: 'roll',
+      profit,
+      hwm,
+      reason: `at execution the profit is ${h(profit)} (wallet ${h(wallet)} + taken out ${h(takenOut)} - capital ${h(capitalIn)} - high-water mark ${h(hwm)}), at or under the ${h(minProfit)} minimum: nothing paid, the high-water mark stays`,
+    };
+  }
+  const approved = {
+    profit: toBig(row.profit_wei) ?? 0n,
+    buyback: toBig(row.buyback_wei) ?? 0n,
+    costs: toBig(row.costs_wei) ?? 0n,
+  };
+  const fresh = splitProfit(profit, risk.settlement);
+  const lowered = profit < approved.profit;
+  const paid = {
+    profit: minBig(approved.profit, profit),
+    buyback: minBig(approved.buyback, fresh.buyback),
+    costs: minBig(approved.costs, fresh.costs),
+  };
+  const stays = paid.profit - paid.buyback - paid.costs;
+  return {
+    kind: 'pay',
+    ...paid,
+    stays,
+    newHwm: hwm + paid.profit,
+    walletAfter: wallet - paid.buyback - paid.costs,
+    lowered,
+    line: lowered
+      ? `recheck at execution: profit now ${h(profit)}, under the approved ${h(approved.profit)}: paying the lower amounts, ${h(paid.buyback)} buyback and ${h(paid.costs)} costs`
+      : `recheck at execution: profit now ${h(profit)}, at or above the approved ${h(approved.profit)}: paying the approved amounts`,
+  };
+}
+
+/**
+ * Expires every 'pending_approval' settlement older than APPROVAL_EXPIRES_SEC:
+ * status 'expired', a journal line and an alert to the owner. Nothing is paid and
+ * the high-water mark stays (it moves only on 'done'), so the profit counts again
+ * in a later week, and the expired row no longer blocks later weeks.
+ */
+export async function expireStaleApprovals(nowSec: number = now()): Promise<number[]> {
+  const rows = db()
+    .prepare(`select id, week, at, dry_run from settlements where status = 'pending_approval' and at <= ? order by id`)
+    .all(nowSec - APPROVAL_EXPIRES_SEC) as Array<{ id: number; week: string; at: number; dry_run: number }>;
+  const expired: number[] = [];
+  for (const r of rows) {
+    const days = Math.round(APPROVAL_EXPIRES_SEC / 86_400);
+    const reason = `Settlement ${r.week} (#${r.id}) expired: not approved within ${days} days, nothing was paid, the high-water mark stays and the profit counts again in a later week`;
+    const changed = db()
+      .prepare(`update settlements set status = 'expired', reason = ? where id = ? and status = 'pending_approval'`)
+      .run(plain(reason), r.id).changes;
+    if (changed !== 1) continue;
+    expired.push(r.id);
+    insertDecision(null, NO_META, { stage: 'risk', action: 'refused', reason, data: { settlementId: r.id, week: r.week, waitedSec: nowSec - r.at } }, r.dry_run === 1, nowSec);
+    log.warn('settlement expired', { id: r.id, week: r.week });
+    await sendAlert('settlement_expired', String(r.id), 'warn', reason);
+  }
+  return expired;
+}
+
 /**
  * Executes an 'approved' settlement: the two transfers (each made once), then
  * 'done', then the buyback for exactly the buyback share, then the post.
  * Safe to call again: it continues where it stopped.
  */
 export async function executeSettlement(id: number, linesSoFar: string[] = []): Promise<SettlementRunResult> {
-  const row = rowById(id);
+  let row = rowById(id);
   const res: SettlementRunResult = {
     id,
     week: row?.week ?? 'unknown',
@@ -550,6 +647,53 @@ export async function executeSettlement(id: number, linesSoFar: string[] = []): 
   const attempts = Number(kvGet(`settle:attempts:${id}`) ?? 0) + 1;
   kvSet(`settle:attempts:${id}`, String(attempts));
   kvSet(`settle:attempt:${id}`, String(now()));
+
+  // Before the first transfer: recompute from the wallet now and pay the lower amounts.
+  // Once a transfer was made the amounts are fixed (a retry sends only what is missing).
+  if (!transferMade(id, costsAddr, dryRun) && !transferMade(id, buybackAddr, dryRun)) {
+    let risk: Risk;
+    try {
+      risk = loadRisk();
+    } catch (e) {
+      return wait(`risk config invalid: ${errMsg(e)}`);
+    }
+    const r = await recheckAtExecution(row, dryRun, risk);
+    if (r.kind === 'wait') return wait(r.reason);
+    if (r.kind === 'roll') {
+      db()
+        .prepare(
+          `update settlements set status = 'rolled', profit_wei = ?, buyback_wei = '0', costs_wei = '0', stays_wei = '0', hwm_after_wei = ?, reason = ? where id = ? and status = 'approved'`,
+        )
+        .run(r.profit.toString(), r.hwm.toString(), plain(r.reason), id);
+      res.status = 'rolled';
+      res.action = 'roll';
+      res.reason = r.reason;
+      say(`rolled: ${r.reason}`);
+      log.info('approved settlement rolled at execution', { id, week: row.week, profit: r.profit });
+      await sendAlert('settlement_recheck', String(id), 'warn', `Settlement ${row.week} (#${id}) was approved, but ${r.reason}.`);
+      await publishSettlement(id, row.week, { action: 'roll', profit: r.profit, profitToDate: null, buyback: 0n, costs: 0n, stays: 0n, newHwm: r.hwm, walletAfter: 0n, reason: r.reason }, 'roll', r.reason, res.txs, dryRun);
+      return res;
+    }
+    db()
+      .prepare(
+        `update settlements set profit_wei = ?, buyback_wei = ?, costs_wei = ?, stays_wei = ?, hwm_after_wei = ?, wallet_after_wei = ?, reason = ? where id = ? and status = 'approved'`,
+      )
+      .run(
+        r.profit.toString(),
+        r.buyback.toString(),
+        r.costs.toString(),
+        r.stays.toString(),
+        r.newHwm.toString(),
+        r.walletAfter.toString(),
+        plain(r.lowered ? `${row.reason ?? 'settled'}; ${r.line}` : (row.reason ?? 'settled')),
+        id,
+      );
+    say(r.line);
+    if (r.lowered) {
+      await sendAlert('settlement_recheck', String(id), 'info', `Settlement ${row.week} (#${id}): ${r.line}.`);
+    }
+    row = rowById(id)!;
+  }
 
   const costs = toBig(row.costs_wei) ?? 0n;
   const buyback = toBig(row.buyback_wei) ?? 0n;
@@ -637,6 +781,7 @@ export async function executeSettlement(id: number, linesSoFar: string[] = []): 
 
 /** Executes approved settlements of the current mode (after an /approve, or a retry), at most once per 10 minutes each. */
 export async function resumeApprovedSettlements(): Promise<SettlementRunResult[]> {
+  await expireStaleApprovals();
   const flag = configuredLive() ? 0 : 1;
   const rows = db().prepare(`select id from settlements where status = 'approved' and dry_run = ? order by id`).all(flag) as Array<{ id: number }>;
   const out: SettlementRunResult[] = [];

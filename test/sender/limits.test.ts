@@ -95,6 +95,21 @@ describe('max open positions', () => {
     expect(out.reason).toBe('max open positions (3) reached');
   });
 
+  it('parked positions do not count: 3 parked and 2 open still allow a buy, a third open one refuses', async () => {
+    const hold = (t: string, status: 'open' | 'parked'): void => {
+      S.market.add(t);
+      S.insertPosition({ token: t, costWei: S.hype(0.4), tokens: S.market.quote(t, true, S.hype(0.4)), status });
+    };
+    for (const t of [S.TOKEN_B, S.TOKEN_C, S.TOKEN_D]) hold(t, 'parked');
+    for (const t of ['0x00000000000000000000000000000000000000e1', '0x00000000000000000000000000000000000000f1']) hold(t, 'open');
+    const ok = await sendTx(S.buyReq(A, CAP));
+    expect(ok.reason).toBeUndefined();
+    expect(ok.status).toBe('simulated');
+    hold('0x00000000000000000000000000000000000000a7', 'open');
+    db().prepare(`delete from sends where purpose = 'trade_buy'`).run(); // only the slot count is under test here
+    expect((await sendTx(S.buyReq(A, CAP))).reason).toBe('max open positions (3) reached');
+  });
+
   it('closed positions and live positions do not count against the dry-run limit', async () => {
     for (const t of [S.TOKEN_B, S.TOKEN_C, S.TOKEN_D]) {
       S.insertPosition({ token: t, costWei: S.hype(0.4), tokens: 1n, status: 'closed', proceedsWei: S.hype(0.4) });
@@ -371,6 +386,11 @@ describe('H2: one buy per token', () => {
   it('refuses a buy while an open position holds the token', async () => {
     S.insertPosition({ token: A, costWei: S.hype(0.1), tokens: 1n });
     expect((await sendTx(S.buyReq(A, S.hype(0.1)))).reason).toBe('an open position already holds this token: one position per token');
+  });
+
+  it('refuses a buy while a parked position holds the token (one buy per token)', async () => {
+    S.insertPosition({ token: A, costWei: S.hype(0.1), tokens: 1n, status: 'parked' });
+    expect((await sendTx(S.buyReq(A, S.hype(0.1)))).reason).toBe('a parked position already holds this token: one position per token');
   });
 
   it('a trade without a ref is refused (the per-token checks need it)', async () => {

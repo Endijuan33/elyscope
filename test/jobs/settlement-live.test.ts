@@ -203,4 +203,87 @@ describe('live settlement approvals', () => {
     expect(await resumeApprovedSettlements()).toEqual([]); // throttled
     expect(status(r.id!)).toBe('approved');
   });
+
+  it('approval: the wallet fell before execution, the lower recomputed amounts are paid', async () => {
+    const r = await runSettlement({ slot: slot('2026-12-06T19:00:00Z') });
+    expect(r.math!.profit).toBe(H(60)); // approved: 36 / 6 / 18
+    m.balances[AGENT.toLowerCase()] = H(200); // a buy happened meanwhile: profit now 50
+    approve(r.id!);
+    const done = await executeSettlement(r.id!);
+    expect(done.status).toBe('done');
+    expect(done.lines.join('\n')).toMatch(/recheck at execution: profit now 50 HYPE, under the approved 60 HYPE/);
+    const transfers = rows<{ to_addr: string; value_wei: string }>(`select to_addr, value_wei from sends where purpose = 'settle_transfer' order by id`);
+    expect(transfers.map((t) => [t.to_addr, t.value_wei])).toEqual([
+      [COSTS.toLowerCase(), H(5).toString()],
+      [BUYBACK.toLowerCase(), H(30).toString()],
+    ]);
+    expect(rows('select profit_wei, buyback_wei, costs_wei, stays_wei, hwm_after_wei from settlements where id = ?', r.id)[0]).toEqual({
+      profit_wei: H(50).toString(),
+      buyback_wei: H(30).toString(),
+      costs_wei: H(5).toString(),
+      stays_wei: H(15).toString(),
+      hwm_after_wei: H(50).toString(),
+    });
+  });
+
+  it('approval: the wallet rose before execution, only the approved amounts are paid and the rest counts later', async () => {
+    const r = await runSettlement({ slot: slot('2026-12-06T19:00:00Z') });
+    m.balances[AGENT.toLowerCase()] = H(230); // profit now 80, approved 60
+    approve(r.id!);
+    expect((await executeSettlement(r.id!)).status).toBe('done');
+    const paid = rows<{ value_wei: string }>(`select value_wei from sends where purpose = 'settle_transfer' order by id`).map((t) => t.value_wei);
+    expect(paid).toEqual([H(6).toString(), H(36).toString()]);
+    expect(rows<{ hwm_after_wei: string }>('select hwm_after_wei from settlements where id = ?', r.id)[0]!.hwm_after_wei).toBe(H(60).toString());
+    // the 20 above the approved profit is not lost: next week it is profit above the HWM
+    const next = await runSettlement({ slot: slot('2026-12-13T19:00:00Z') });
+    expect(next.math!.profit).toBe(H(20));
+  });
+
+  it('approval: never pays when the recomputed profit is at or under the minimum', async () => {
+    const r = await runSettlement({ slot: slot('2026-12-06T19:00:00Z') });
+    m.balances[AGENT.toLowerCase()] = H(165); // profit now 15, the minimum is 20
+    approve(r.id!);
+    const res = await executeSettlement(r.id!);
+    expect(res.status).toBe('rolled');
+    expect(status(r.id!)).toBe('rolled');
+    expect(rows(`select * from sends where purpose = 'settle_transfer'`)).toHaveLength(0);
+    expect(m.posts.some((p) => p.kind === 'alert' && /was approved, but at execution the profit is 15 HYPE/.test(String(p.payload.message)))).toBe(true);
+    // nothing moved: the HWM stays 0 and the next week counts from there
+    m.balances[AGENT.toLowerCase()] = H(210);
+    const next = await runSettlement({ slot: slot('2026-12-13T19:00:00Z') });
+    expect(next.math!.profit).toBe(H(60));
+  });
+
+  it('a settlement waiting for approval longer than 7 days expires and never blocks later weeks', async () => {
+    const r = await runSettlement({ slot: slot('2026-12-06T19:00:00Z') });
+    expect(r.status).toBe('pending_approval');
+    // 6 days: still waiting
+    db().prepare('update settlements set at = ? where id = ?').run(Math.floor(Date.now() / 1000) - 6 * 86_400, r.id);
+    await resumeApprovedSettlements();
+    expect(status(r.id!)).toBe('pending_approval');
+    // 8 days: expired, journaled, the owner is alerted, nothing paid
+    db().prepare('update settlements set at = ? where id = ?').run(Math.floor(Date.now() / 1000) - 8 * 86_400, r.id);
+    await resumeApprovedSettlements();
+    expect(status(r.id!)).toBe('expired');
+    expect(rows(`select * from sends where purpose = 'settle_transfer'`)).toHaveLength(0);
+    const alert = m.posts.find((p) => p.kind === 'alert' && /expired/.test(String(p.payload.message)))!;
+    expect(alert.payload.message).toMatch(/Settlement 2026-W49 \(#\d+\) expired: not approved within 7 days, nothing was paid/);
+    expect(String(alert.payload.message)).not.toMatch(/[\u2013\u2014]/);
+    const journal = rows<{ stage: string; action: string; reason: string; dry_run: number }>('select stage, action, reason, dry_run from decisions');
+    expect(journal).toEqual([{ stage: 'risk', action: 'refused', reason: expect.stringMatching(/2026-W49 .* expired/), dry_run: 0 }]);
+    // an expired row cannot be approved any more, and the next week is not blocked
+    approve(r.id!);
+    expect(status(r.id!)).toBe('expired');
+    const next = await runSettlement({ slot: slot('2026-12-13T19:00:00Z') });
+    expect(next.status).toBe('pending_approval');
+    expect(next.math!.profit).toBe(H(60)); // the HWM never moved
+  });
+
+  it('runSettlement expires a stale approval itself before it checks for an unfinished one', async () => {
+    const r = await runSettlement({ slot: slot('2026-12-06T19:00:00Z') });
+    db().prepare('update settlements set at = ? where id = ?').run(Math.floor(Date.now() / 1000) - 8 * 86_400, r.id);
+    const next = await runSettlement({ slot: slot('2026-12-13T19:00:00Z') });
+    expect(status(r.id!)).toBe('expired');
+    expect(next.status).toBe('pending_approval');
+  });
 });
