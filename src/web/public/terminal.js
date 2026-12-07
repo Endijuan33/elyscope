@@ -1,9 +1,10 @@
 /*
- * The Elyscope home page: hero, live counters, how it works, the latest
- * decisions in plain words, the Builders List, then the live terminal
- * (wallet, key numbers, trading). Empty things stay hidden
- * until there is something to show. Refreshes every 12 seconds (state and
- * trades each time, the rest every third time).
+ * The /terminal page: one dense screen in the layout of the old Glint
+ * terminal. A launch pulse, the agent's key numbers, the launch feed as a
+ * table (stacked rows on a phone), and side panels for the agent wallet,
+ * decisions, builders, trades, burns and settlements. Unknown stays
+ * "unknown". Refreshes every 12 seconds (the fast parts each time, the rest
+ * every third time).
  */
 'use strict';
 
@@ -12,11 +13,15 @@
   const h = E.h;
   const $ = (id) => document.getElementById(id);
   const SVG = 'http://www.w3.org/2000/svg';
-  const RECENT_TRADES = 8;
+  const HOUR = 3600;
   let state = null;
-  const shown = { chart: false, positions: false, trades: false, burns: false, settlements: false };
   let tick = 0;
   let backoff = 0;
+  let tab = 'all';
+  let query = '';
+  let expanded = false;
+  const FIRST_ROWS = 20;
+  const feeds = { all: null, signal: null, pass: null };
 
   function s(tag, attrs) {
     const el = document.createElementNS(SVG, tag);
@@ -24,98 +29,362 @@
     return el;
   }
 
-  /** One list row: title and a muted line on the left, a number and a muted line on the right, links below. */
-  function row(title, sub, value, valueSub, links) {
-    const linkList = (links || []).filter(Boolean);
-    return h(
-      'div',
-      { class: 'row' },
-      h('div', { class: 'row-main' }, h('div', { class: 'row-title' }, title), sub ? h('div', { class: 'row-sub' }, sub) : null),
-      value || valueSub ? h('div', { class: 'row-side' }, value ? h('div', { class: 'row-value num' }, value) : null, valueSub ? h('div', { class: 'row-sub' }, valueSub) : null) : null,
-      linkList.length ? h('div', { class: 'row-links' }, linkList) : null,
-    );
-  }
-
   /** Joins the parts that are present with a middle dot. */
   function dots(...parts) {
     const out = [];
     for (const p of parts) {
       if (p === null || p === undefined || p === false || p === '') continue;
-      if (out.length) out.push(h('span', { class: 'dot', 'aria-hidden': 'true', text: ' \u00b7 ' }));
+      if (out.length) out.push(h('span', { class: 'dot', 'aria-hidden': 'true', text: ' · ' }));
       out.push(p);
     }
     return out;
   }
 
+  /** One compact panel row: title and a muted line left, a number and a muted line right. */
+  function item(title, sub, value, valueSub, links) {
+    const linkList = (links || []).filter(Boolean);
+    return h(
+      'div',
+      { class: 'li' },
+      h('div', { class: 'li-main' }, h('div', { class: 'li-title' }, title), sub ? h('div', { class: 'li-sub' }, sub) : null),
+      value || valueSub ? h('div', { class: 'li-side' }, value ? h('div', { class: 'li-value num' }, value) : null, valueSub ? h('div', { class: 'li-sub' }, valueSub) : null) : null,
+      linkList.length ? h('div', { class: 'li-links' }, linkList) : null,
+    );
+  }
+
   function empty(box, text) {
-    box.appendChild(h('p', { class: 'empty', text }));
+    box.appendChild(h('p', { class: 'p-empty', text }));
   }
 
-  function show(id, on) {
-    $(id).classList.toggle('hidden', !on);
+  /** Compact market cap: $9.7k, $1.2M. Null when unknown. */
+  function mcap(v) {
+    if (E.isUnknown(v) || typeof v !== 'number' || !isFinite(v)) return null;
+    if (v >= 1e9) return '$' + (v / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
+    if (v >= 1e6) return '$' + (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (v >= 1e3) return '$' + (v / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+    return '$' + Math.round(v);
   }
 
-  /** Trading and payouts appear only once there is something in them. */
-  function updateVisibility() {
-    show('trading', shown.chart || shown.positions || shown.trades);
-    show('positions-box', shown.positions);
-    show('trades-box', shown.trades);
-    show('payouts-box', shown.burns || shown.settlements);
-    show('burns-box', shown.burns);
-    show('settlements-box', shown.settlements);
+  /** Short age: 4m, 3h, 2d. */
+  function age(sec) {
+    if (E.isUnknown(sec)) return E.UNKNOWN;
+    const d = Math.max(0, Math.floor(Date.now() / 1000) - Number(sec));
+    if (d < 60) return 'now';
+    if (d < HOUR) return Math.floor(d / 60) + 'm';
+    if (d < 86400) return Math.floor(d / HOUR) + 'h';
+    return Math.floor(d / 86400) + 'd';
   }
 
-  // ---- state
+  function scoreTone(n) {
+    if (typeof n !== 'number') return 'tone-muted';
+    if (n >= 80) return 'tone-good';
+    if (n >= 70) return 'tone-accent';
+    if (n >= 40) return '';
+    return 'tone-muted';
+  }
+
+  function ticker(x) {
+    if (x.symbol) return '$' + x.symbol;
+    if (x.name) return x.name;
+    return E.shortHex(x.token, 6, 4);
+  }
+
+  // ---- header counts, status, pulse
+
+  function headCount(value, label, cls) {
+    return h('div', { class: 'hc' }, h('dt', { text: label }), h('dd', { class: 'num' + (cls ? ' ' + cls : ''), text: value }));
+  }
+
+  function renderCounts(c) {
+    const box = E.clear($('head-counts'));
+    if (!c) return;
+    box.appendChild(headCount(E.int(c.scanned), 'launches scanned'));
+    box.appendChild(headCount(E.int(c.passed), 'passed on chain'));
+    box.appendChild(headCount(E.int(c.signals), c.signals === 1 ? 'signal' : 'signals', 'tone-accent'));
+  }
+
+  function heat(p) {
+    const avg = p.launches24h / 24;
+    if (p.launches1h >= Math.max(3, avg * 1.4)) return { label: 'Busy', cls: 'busy' };
+    if (p.launches1h >= avg * 0.6 && p.launches1h > 0) return { label: 'Steady', cls: 'steady' };
+    return { label: 'Quiet', cls: 'quiet' };
+  }
+
+  function renderPulse(p) {
+    const bars = E.clear($('pulse-bars'));
+    const facts = E.clear($('pulse-facts'));
+    if (!p || !Array.isArray(p.hourly)) return;
+    const ht = heat(p);
+    $('pulse-1h').textContent = E.int(p.launches1h);
+    $('pulse-heat').textContent = ht.label;
+    $('pulse-heat').className = 't-heat ' + ht.cls;
+    $('pulse-dot').className = 'heat ' + ht.cls;
+    facts.appendChild(headCount(E.int(p.launches24h), 'in 24 hours'));
+    facts.appendChild(headCount(E.int(p.passed24h), 'passed on chain in 24 hours'));
+    facts.appendChild(headCount(E.isUnknown(p.lastLaunchAt) ? E.UNKNOWN : E.ago(p.lastLaunchAt), 'last launch'));
+
+    // One bar per hour, drawn as SVG (the CSP allows no inline styles).
+    const n = p.hourly.length;
+    const W = 480;
+    const H = 44;
+    const gap = 3;
+    const bw = (W - gap * (n - 1)) / n;
+    const max = Math.max(1, ...p.hourly.map((x) => x.launches));
+    const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'New launches per hour, last 24 hours' });
+    p.hourly.forEach((x, i) => {
+      const bh = Math.max(2, Math.round((x.launches / max) * H));
+      const r = s('rect', { x: (i * (bw + gap)).toFixed(2), y: H - bh, width: bw.toFixed(2), height: bh, rx: 1.5, class: i === n - 1 ? 'bar now' : x.launches === max && max > 1 ? 'bar peak' : 'bar' });
+      const t = s('title', {});
+      t.textContent = new Date(x.start * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ', ' + E.plural(x.launches, 'launch', 'launches');
+      r.appendChild(t);
+      svg.appendChild(r);
+    });
+    bars.appendChild(svg);
+    bars.appendChild(h('div', { class: 't-bars-axis' }, h('span', { text: '24 hours ago' }), h('span', { text: '12 hours ago' }), h('span', { text: 'now' })));
+  }
+
+  // ---- key numbers
+
+  function kpi(label, value, note, cls) {
+    return h('div', { class: 'kpi' }, h('dt', { text: label }), h('dd', { class: 'kpi-value num' + (cls ? ' ' + cls : ''), text: value }), h('dd', { class: 'kpi-note', text: note || '' }));
+  }
+
+  function renderKpis(st) {
+    const box = E.clear($('kpis'));
+    const a = st.agent || {};
+    const bal = a.balance || {};
+    box.appendChild(kpi('Wallet balance', E.hype(bal.hype, 3), E.isUnknown(bal.usd) ? 'USD value unknown' : E.usd(bal.usd)));
+    if (st.status && st.status.dryRun && a.paperBalance) {
+      const pb = a.paperBalance;
+      box.appendChild(kpi('Test balance', E.hype(pb.hype, 3), 'Simulated, ' + (E.isUnknown(pb.usd) ? 'USD value unknown' : E.usd(pb.usd))));
+    } else {
+      const wv = a.walletValue || {};
+      box.appendChild(kpi('Wallet value', E.hype(wv.hype, 3), 'With open positions, ' + (E.isUnknown(wv.usd) ? 'USD unknown' : E.usd(wv.usd))));
+    }
+    const pr = st.profit || {};
+    if (pr.closed) {
+      const pnl = E.signedHype(pr.realizedHype);
+      box.appendChild(kpi('Profit', pnl.text, E.plural(pr.closed, 'closed trade') + ', ' + pr.wins + ' in profit', pnl.cls));
+    } else box.appendChild(kpi('Profit', 'No closed trades', 'Counted once a trade closes', 'tone-muted small'));
+    const pos = st.positions || {};
+    const lim = st.limits && st.limits !== E.UNKNOWN ? st.limits : null;
+    box.appendChild(kpi('Open positions', typeof pos.count === 'number' ? String(pos.count) : E.UNKNOWN, lim ? 'At most ' + lim.maxOpenPositions + ' at a time' : ''));
+    const b = st.burned || {};
+    box.appendChild(kpi('$ESCOPE burned', b.count ? E.fmtDec(b.tokens, 2) : 'None yet', b.count ? E.plural(b.count, 'burn') : 'Burns start with the first buyback', b.count ? '' : 'tone-muted small'));
+  }
+
+  // ---- launch feed
+
+  function scanStatus(sg) {
+    const st = sg.onchain && sg.onchain.status;
+    const v = sg.builder && sg.builder.verdict;
+    if (sg.isSignal) return { text: 'Signal', cls: 'st-signal' };
+    if (st === 'pass') {
+      if (v === 'red_flag') return { text: 'Builder red flag', cls: 'st-bad' };
+      if (!v) return { text: 'Passed, builder pending', cls: 'st-pass' };
+      return { text: 'Passed, no GitHub', cls: 'st-pass' };
+    }
+    if (st === 'refused') return { text: 'Refused', cls: 'st-bad' };
+    if (st === 'skip') return { text: 'Skipped', cls: 'st-muted' };
+    return { text: 'Status unknown', cls: 'st-muted' };
+  }
+
+  function builderCell(sg) {
+    const b = sg.builder || {};
+    const st = sg.onchain && sg.onchain.status;
+    if (!b.verdict && st !== 'pass') return h('span', { class: 'tone-muted', text: 'not checked' });
+    return h('span', { class: 'tone-' + E.builderTone(b), text: E.builderText(b).replace(/^Builder /, '') });
+  }
+
+  function feedRow(sg) {
+    const st = scanStatus(sg);
+    const onchain = sg.onchain || {};
+    const score = typeof onchain.score === 'number' ? onchain.score : null;
+    const launched = E.isUnknown(sg.launchedAt) ? null : Number(sg.launchedAt);
+    const fresh = launched !== null && Date.now() / 1000 - launched < HOUR;
+    const cap = mcap(sg.numbers && sg.numbers.marketCapUsd);
+    const name = h('div', { class: 'tk' }, h('span', { class: 'tk-sym', text: ticker(sg) }), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'tk-name', text: sg.name }) : null);
+    name.setAttribute('title', sg.token);
+    const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub')].filter(Boolean);
+    const why = sg.why && sg.why !== E.UNKNOWN ? sg.why : null;
+    return h(
+      'tr',
+      { class: fresh ? 'fresh' : null },
+      h('td', { class: 'c-tok' }, name),
+      h('td', { class: 'c-age num', 'data-label': 'Age', title: launched ? 'Launched ' + E.when(launched) : 'Launch time unknown' }, launched ? age(launched) : E.UNKNOWN),
+      h('td', { class: 'c-cap num r', 'data-label': 'Market cap' }, cap || E.UNKNOWN),
+      h('td', { class: 'c-score num r ' + scoreTone(score), 'data-label': 'Score', title: 'On-chain score, 0 to 100' }, score === null ? E.UNKNOWN : String(score)),
+      h('td', { class: 'c-bld', 'data-label': 'Builder' }, builderCell(sg)),
+      h('td', { class: 'c-st' }, h('span', { class: 'st ' + st.cls, text: st.text }), why ? h('span', { class: 'c-why', text: why }) : null),
+      h('td', { class: 'c-links r' }, links.length ? links : h('span', { class: 'tone-muted', text: 'no links yet' })),
+    );
+  }
+
+  function currentList() {
+    const src = tab === 'signal' ? feeds.signal : tab === 'pass' ? feeds.pass : feeds.all;
+    if (!src) return null;
+    let list = src.signals || [];
+    if (tab === 'refused') list = list.filter((x) => x.onchain && x.onchain.status === 'refused');
+    if (tab === 'skip') list = list.filter((x) => x.onchain && x.onchain.status === 'skip');
+    if (query) {
+      const q = query.toLowerCase();
+      list = list.filter((x) => [x.name, x.symbol, x.token].some((v) => typeof v === 'string' && v.toLowerCase().includes(q)));
+    }
+    return list;
+  }
+
+  const EMPTY = {
+    all: 'Nothing scanned yet. Elyscope is watching for the next launch.',
+    signal: 'No signals yet. A signal needs the on-chain checks and a real GitHub repo.',
+    pass: 'No launch has passed the on-chain checks yet.',
+    refused: 'No refused launches among the latest 100.',
+    skip: 'No skipped launches among the latest 100.',
+  };
+
+  function renderFeed() {
+    const body = E.clear($('feed'));
+    const list = currentList();
+    const note = $('feed-note');
+    const all = feeds.all;
+    if (all && all.counts) renderCounts(all.counts);
+    if (!list) {
+      note.textContent = 'Loading';
+      return;
+    }
+    const total = all && all.counts ? all.counts.scanned : null;
+    $('feed-count').textContent = String(list.length);
+    if (tab === 'all' || tab === 'refused' || tab === 'skip') note.textContent = 'Latest ' + ((all && all.count) || 0) + (typeof total === 'number' ? ' of ' + E.int(total) + ' scanned launches' : ' scanned launches') + (query ? ', matching your search' : '') + '.';
+    else note.textContent = (tab === 'signal' ? 'Launches with every check passed and a GitHub repo.' : 'Every launch that passed the on-chain checks.') + (query ? ' Matching your search.' : '');
+    if (!list.length) {
+      body.appendChild(h('tr', { class: 'none' }, h('td', { colspan: '7', text: query ? 'Nothing matches your search.' : EMPTY[tab] })));
+      return;
+    }
+    const shownRows = expanded || query ? list : list.slice(0, FIRST_ROWS);
+    for (const sg of shownRows) body.appendChild(feedRow(sg));
+    if (shownRows.length < list.length) {
+      const more = h('button', { type: 'button', class: 't-more', text: 'Show all ' + list.length + ' launches' });
+      more.addEventListener('click', () => {
+        expanded = true;
+        renderFeed();
+      });
+      body.appendChild(h('tr', { class: 'more' }, h('td', { colspan: '7' }, more)));
+    }
+  }
+
+  function loadFeed(which) {
+    const status = which === 'signal' ? 'signal' : which === 'pass' ? 'pass' : 'all';
+    return E.getJson('/signals.json?status=' + status + '&limit=100').then((d) => {
+      feeds[status] = d;
+      renderFeed();
+    });
+  }
+
+  function setTab(next) {
+    tab = next;
+    for (const b of document.querySelectorAll('.t-tab')) b.setAttribute('aria-selected', b.getAttribute('data-tab') === tab ? 'true' : 'false');
+    renderFeed();
+    if ((tab === 'signal' || tab === 'pass') && !feeds[tab]) loadFeed(tab).catch(() => E.setUpdated(false, 1));
+  }
+
+  // ---- agent wallet, positions, decisions, builders
+
+  function builderSpan(b) {
+    return h('span', { class: 'tone-' + E.builderTone(b), text: E.builderText(b) });
+  }
 
   function renderWallet(st) {
     const a = st.agent || {};
-    const box = E.clear($('agent-addr'));
-    box.appendChild(E.short(a.address, null, 6, 4));
+    E.clear($('agent-addr')).appendChild(E.short(a.address, null, 8, 6));
     const ex = $('agent-explorer');
     if (a.explorerUrl) {
       ex.setAttribute('href', a.explorerUrl);
       ex.classList.remove('hidden');
     } else ex.classList.add('hidden');
     $('copy-addr').disabled = !a.address || a.address === E.UNKNOWN;
+    const lim = st.limits && st.limits !== E.UNKNOWN ? st.limits : null;
+    $('limits').textContent = lim ? 'Hard limits: up to $' + lim.maxTradeUsd + ' a trade, ' + lim.maxOpenPositions + ' open positions and ' + lim.maxTradesPerDay + ' trades a day.' : '';
+
+    const box = E.clear($('positions'));
+    const open = (st.positions && st.positions.open) || [];
+    $('pos-count').textContent = open.length ? String(open.length) : '';
+    if (!open.length) return empty(box, 'No open positions right now.');
+    for (const p of open) {
+      box.appendChild(
+        item(
+          E.tokenLabel(p.name, p.symbol, p.token),
+          dots('Opened ' + E.ago(p.openedAt), builderSpan(p.builder)),
+          E.isUnknown(p.valueHype) ? 'value unknown' : E.hype(p.valueHype),
+          'Cost ' + E.hype(p.costHype),
+          [E.ext(p.dexscreenerUrl, 'DexScreener'), E.ext(p.montraUrl, 'Montra')],
+        ),
+      );
+    }
   }
 
-  function figure(label, value, note, cls) {
-    return h('div', { class: 'figure' }, h('dt', { text: label }), h('dd', { class: 'figure-value num' + (cls ? ' ' + cls : ''), text: value }), note ? h('dd', { class: 'figure-note', text: note }) : null);
+  const VERB = { buy: 'bought', sell: 'sold', skip: 'skipped', refused: 'refused' };
+  const VERB_TONE = { buy: 'tone-good', sell: 'tone-eye', skip: 'tone-muted', refused: 'tone-bad' };
+
+  function renderActivity(data) {
+    const box = E.clear($('activity'));
+    const list = (data && data.activity) || [];
+    if (!list.length) return empty(box, 'No decisions yet. Elyscope is watching for the next launch.');
+    for (const a of list) {
+      const link = a.dexscreenerUrl || a.montraUrl;
+      const name = link ? E.ext(link, ticker(a)) : h('span', { text: ticker(a) });
+      if (name) name.setAttribute('title', a.name || a.token);
+      let why = a.why;
+      if (a.kind === 'buy') why = a.sizeHype ? E.hype(a.sizeHype) : '';
+      box.appendChild(
+        h(
+          'div',
+          { class: 'act' },
+          h('div', { class: 'act-text' }, h('span', { class: 'act-name' }, name), ' ', h('span', { class: VERB_TONE[a.kind] || 'tone-muted', text: VERB[a.kind] || a.kind }), why ? ', ' + why : ''),
+          E.time(a.at),
+        ),
+      );
+    }
   }
 
-  function renderFigures(st) {
-    const box = E.clear($('figures'));
-    const a = st.agent || {};
-    const bal = a.balance || {};
-    box.appendChild(figure('Wallet balance', E.hype(bal.hype), E.isUnknown(bal.usd) ? 'USD value unknown' : E.usd(bal.usd)));
-    if (st.status && st.status.dryRun && a.paperBalance) {
-      const pb = a.paperBalance;
-      box.appendChild(figure('Test balance', E.hype(pb.hype), 'Simulated trading, ' + (E.isUnknown(pb.usd) ? 'USD value unknown' : E.usd(pb.usd))));
-    } else {
-      const wv = a.walletValue || {};
-      box.appendChild(figure('Wallet value', E.hype(wv.hype), 'With open positions, ' + (E.isUnknown(wv.usd) ? 'USD value unknown' : E.usd(wv.usd))));
+  function renderBuilders(data) {
+    const box = E.clear($('builders'));
+    const list = (data && data.builders) || [];
+    $('builders-count').textContent = String(list.length);
+    if (!list.length) return empty(box, 'No builder has passed all checks yet.');
+    for (const b of list.slice(0, 6)) {
+      const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
+      box.appendChild(item(E.tokenLabel(b.name, b.symbol, b.token), repo, 'Builder ' + b.builderScore, 'On-chain ' + b.onchainScore, [E.ext(b.githubUrl, 'GitHub'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')]));
     }
-    // Profit and burns show once they exist, so a fresh agent does not read as dead.
-    const pr = st.profit || {};
-    if (pr.closed) {
-      const pnl = E.signedHype(pr.realizedHype);
-      box.appendChild(figure('Profit', pnl.text, E.plural(pr.closed, 'closed trade') + ', ' + pr.wins + ' in profit', pnl.cls));
+    if (list.length > 6) box.appendChild(h('p', { class: 'p-more' }, h('a', { href: '/#builders', text: 'All ' + list.length + ' on the Builders List' })));
+  }
+
+  // ---- trades and the profit chart
+
+  function callLinks(call) {
+    if (!call) return [];
+    return [call.telegramUrl ? E.ext(call.telegramUrl, 'Call on Telegram') : null, call.xUrl ? E.ext(call.xUrl, 'Call on X') : null];
+  }
+
+  function renderTrades(data) {
+    const box = E.clear($('trades'));
+    const list = (data && data.trades) || [];
+    $('trades-count').textContent = String(list.length);
+    if (!list.length) return empty(box, 'No trades yet. The agent buys only signals, after the call is public.');
+    for (const t of list) {
+      const buy = t.side === 'buy';
+      const title = [h('span', { class: 'side ' + (buy ? 'buy' : 'sell'), text: buy ? 'Buy' : 'Sell' }), ' ', E.tokenLabel(t.name, t.symbol, t.token)];
+      const sub = dots(E.time(t.at), t.mode === 'dry_run' ? 'test trade' : null, t.status === 'failed' ? h('span', { class: 'tone-bad', text: 'failed' }) : null, t.reason ? E.plain(t.reason) : null);
+      box.appendChild(item(title, sub, E.hype(t.hype), E.fmtDec(t.tokens, 2) + ' tokens', [t.txUrl ? E.ext(t.txUrl, 'Explorer') : null, ...callLinks(t.call), E.ext(t.dexscreenerUrl, 'DexScreener')]));
     }
-    const b = st.burned || {};
-    if (b.count) box.appendChild(figure('$ESCOPE burned', E.fmtDec(b.tokens, 2), E.plural(b.count, 'burn')));
   }
 
   function renderChart(st) {
     const box = E.clear($('pnl-chart'));
-    const pr = st.profit || {};
-    const series = pr.series || [];
-    shown.chart = series.length > 0;
-    updateVisibility();
+    const series = (st.profit && st.profit.series) || [];
+    box.classList.toggle('is-empty', !series.length);
     if (!series.length) return;
     box.appendChild(h('div', { class: 'chart-label', text: 'Profit from closed trades, in HYPE' }));
-    // Drawn at the box's own pixel width, so the labels stay readable on a phone.
     const W = Math.max(280, Math.round(box.clientWidth) || 600);
-    const H = W < 480 ? 170 : 200;
+    const H = W < 480 ? 150 : 170;
     const L = 58;
     const R = 10;
     const T = 12;
@@ -142,13 +411,11 @@
     const x = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R);
     const y = (v) => T + ((hi - v) / (hi - lo)) * (H - T - B);
     const tone = end.v >= 0 ? 'pos' : 'neg';
-
     const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, role: 'img', 'aria-label': 'Profit from closed trades over time, in HYPE' });
     svg.appendChild(s('line', { class: 'zero', x1: L, x2: W - R, y1: y(0), y2: y(0) }));
     let d = 'M' + x(pts[0].t).toFixed(1) + ' ' + y(pts[0].v).toFixed(1);
     for (let i = 1; i < pts.length; i++) d += ' H' + x(pts[i].t).toFixed(1) + ' V' + y(pts[i].v).toFixed(1);
-    const area = d + ' V' + y(0).toFixed(1) + ' H' + x(pts[0].t).toFixed(1) + ' Z';
-    svg.appendChild(s('path', { class: 'area ' + tone, d: area }));
+    svg.appendChild(s('path', { class: 'area ' + tone, d: d + ' V' + y(0).toFixed(1) + ' H' + x(pts[0].t).toFixed(1) + ' Z' }));
     svg.appendChild(s('path', { class: 'line ' + tone, d }));
     for (let i = 1; i < pts.length - 1; i++) {
       const dot = s('circle', { class: 'pt ' + (pts[i].v - pts[i - 1].v >= 0 ? 'pos' : 'neg'), cx: x(pts[i].t), cy: y(pts[i].v), r: 3 });
@@ -162,7 +429,6 @@
       t.textContent = text;
       svg.appendChild(t);
     };
-    // Axis labels at real values only: the best and worst running total, and zero.
     const yLabels = [{ v: 0, text: '0' }];
     if (top.v > 0) yLabels.push({ v: top.v, text: E.fmtDec(top.s, 4) });
     if (bottom.v < 0) yLabels.push({ v: bottom.v, text: E.fmtDec(bottom.s, 4) });
@@ -183,166 +449,17 @@
     }, 150);
   });
 
-  function builderSpan(b) {
-    return h('span', { class: 'tone-' + E.builderTone(b), text: E.builderText(b) });
-  }
-
-  function renderPositions(st) {
-    const box = E.clear($('positions'));
-    const open = (st.positions && st.positions.open) || [];
-    shown.positions = open.length > 0;
-    updateVisibility();
-    for (const p of open) {
-      box.appendChild(
-        row(
-          E.tokenLabel(p.name, p.symbol, p.token),
-          dots('Opened ' + E.ago(p.openedAt), builderSpan(p.builder)),
-          E.isUnknown(p.valueHype) ? 'value unknown' : E.hype(p.valueHype),
-          'Cost ' + E.hype(p.costHype),
-          [E.ext(p.dexscreenerUrl, 'DexScreener'), E.ext(p.montraUrl, 'Montra')],
-        ),
-      );
-    }
-  }
-
-  function renderCapital(st) {
-    const box = E.clear($('capital'));
-    const c = st.capital || {};
-    const hw = st.hwm || {};
-    const lim = st.limits && st.limits !== E.UNKNOWN ? st.limits : null;
-    const pos = st.positions || { count: 0 };
-    const p = st.price || {};
-    box.appendChild(E.fact('Starting capital', E.isUnknown(c.startingUsd) ? E.UNKNOWN : E.usd(c.startingUsd)));
-    box.appendChild(E.fact('Capital in', E.hype(c.inHype)));
-    if (c.feeDeposits) box.appendChild(E.fact('Fees in', E.hype(c.feesInHype) + ' (' + E.plural(c.feeDeposits, 'deposit') + ')'));
-    if (E.sign(c.takenOutHype) !== 0) box.appendChild(E.fact('Paid out', E.hype(c.takenOutHype)));
-    if (hw.hype) box.appendChild(E.fact('High-water mark', E.hype(hw.hype) + ' (week ' + hw.week + ')'));
-    if (pos.count) box.appendChild(E.fact('Open positions', String(pos.count) + (lim ? ' of ' + lim.maxOpenPositions : '')));
-    box.appendChild(E.fact('HYPE price', E.usd(p.hypeUsd)));
-  }
-
-  function renderAddresses(st) {
-    const box = E.clear($('addresses'));
-    const a = st.addresses || {};
-    const base = (st.links && st.links.explorer) || null;
-    const link = (addr) => (base && !E.isUnknown(addr) ? base + '/address/' + addr : null);
-    const item = (label, addr) => box.appendChild(h('div', { class: 'fact' }, h('dt', { text: label }), h('dd', null, E.short(addr, link(addr), 8, 6))));
-    item('Agent wallet', a.agent);
-    item('Buyback wallet', a.buyback);
-    item('Running costs wallet', a.costs);
-    item('$ESCOPE token', a.token);
-    item('Fee splitter', a.splitter);
-  }
-
-  function renderState(st) {
-    state = st;
-    E.renderStatus(st);
-    renderWallet(st);
-    renderFigures(st);
-    renderChart(st);
-    renderPositions(st);
-    renderCapital(st);
-    renderAddresses(st);
-  }
-
-  // ---- feeds
-
-  function callLinks(call) {
-    if (!call) return [];
-    return [call.telegramUrl ? E.ext(call.telegramUrl, 'Call on Telegram') : null, call.xUrl ? E.ext(call.xUrl, 'Call on X') : null];
-  }
-
-  function tradeRow(t) {
-    const buy = t.side === 'buy';
-    const title = [h('span', { class: buy ? 'tone-accent' : 'tone-eye', text: buy ? 'Buy' : 'Sell' }), ' ', E.tokenLabel(t.name, t.symbol, t.token)];
-    const test = t.mode === 'dry_run';
-    const sub = dots(E.time(t.at), test ? 'test trade' : null, t.status === 'failed' ? h('span', { class: 'tone-bad', text: 'failed' }) : null, t.reason ? E.plain(t.reason) : null);
-    const value = h('span', { text: E.hype(t.hype), title: E.isUnknown(t.priceHype) ? 'Price per token unknown' : 'Price per token: ' + E.fmtDec(t.priceHype, 12) + ' HYPE' });
-    return row(title, sub, value, E.fmtDec(t.tokens, 2) + ' tokens', [t.txUrl ? E.ext(t.txUrl, 'View on explorer') : null, ...callLinks(t.call), E.ext(t.dexscreenerUrl, 'DexScreener')]);
-  }
-
-  function renderTrades(data) {
-    const box = E.clear($('trades'));
-    const older = E.clear($('older-trades'));
-    const list = (data && data.trades) || [];
-    $('older-trades-box').classList.toggle('hidden', list.length <= RECENT_TRADES);
-    shown.trades = list.length > 0;
-    updateVisibility();
-    list.forEach((t, i) => (i < RECENT_TRADES ? box : older).appendChild(tradeRow(t)));
-  }
+  // ---- journal, burns, settlements, capital, addresses
 
   function renderDecisions(data) {
     const box = E.clear($('decisions'));
     const list = (data && data.decisions) || [];
-    show('journal-box', list.length > 0);
+    if (!list.length) return empty(box, 'The journal is empty so far.');
     for (const d of list) {
-      const tone = d.action === 'buy' ? 'tone-accent' : d.action === 'sell' ? 'tone-eye' : d.action === 'refused' ? 'tone-bad' : 'muted';
+      const tone = d.action === 'buy' ? 'tone-good' : d.action === 'sell' ? 'tone-eye' : d.action === 'refused' ? 'tone-bad' : 'tone-muted';
       const title = [h('span', { class: tone, text: E.actionLabel(d.action) }), ' ', d.token ? E.tokenLabel(d.name, d.symbol, d.token) : 'agent'];
-      box.appendChild(row(title, E.plain(d.reason), d.sizeHype ? E.hype(d.sizeHype) : null, E.time(d.at)));
+      box.appendChild(item(title, E.plain(d.reason), d.sizeHype ? E.hype(d.sizeHype) : null, E.time(d.at)));
     }
-  }
-
-  /** "$SOUL", or the name, or a short address. */
-  function ticker(x) {
-    if (x.symbol) return '$' + x.symbol;
-    if (x.name) return x.name;
-    return E.shortHex(x.token, 6, 4);
-  }
-
-  const VERB = { buy: 'bought', sell: 'sold', skip: 'skipped', refused: 'refused' };
-  const VERB_TONE = { buy: 'tone-good', sell: 'tone-eye', skip: 'muted', refused: 'tone-bad' };
-
-  function renderActivity(data) {
-    const box = E.clear($('activity'));
-    const list = (data && data.activity) || [];
-    if (!list.length) return empty(box, 'No decisions yet. Elyscope is watching for the next launch.');
-    for (const a of list) {
-      const link = a.dexscreenerUrl || a.montraUrl;
-      const name = link ? E.ext(link, ticker(a)) : h('span', { text: ticker(a) });
-      if (name) name.setAttribute('title', a.name || a.token);
-      let why = a.why;
-      if (a.kind === 'buy') why = a.sizeHype ? E.hype(a.sizeHype) : '';
-      box.appendChild(
-        h(
-          'div',
-          { class: 'act' },
-          h('div', { class: 'act-text' }, h('span', { class: 'act-name' }, name), ' ', h('span', { class: VERB_TONE[a.kind] || 'muted', text: VERB[a.kind] || a.kind }), why ? ', ' + why : ''),
-          E.time(a.at),
-        ),
-      );
-    }
-  }
-
-  function renderBuilders(data) {
-    const box = E.clear($('builders-list'));
-    const list = (data && data.builders) || [];
-    $('builders-note').textContent = list.length ? E.plural(list.length, 'project') : '';
-    if (!list.length) {
-      box.appendChild(h('p', { class: 'empty-line', text: 'No builder has passed all checks yet. Elyscope keeps watching.' }));
-      return;
-    }
-    for (const b of list) {
-      const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
-      const checked = E.isUnknown(b.checkedAt) ? E.UNKNOWN : E.day(b.checkedAt);
-      box.appendChild(
-        h(
-          'article',
-          { class: 'card builder' },
-          h('div', { class: 'card-top' }, h('h3', { class: 'card-title', text: E.tokenLabel(b.name, b.symbol, b.token) }), h('span', { class: 'status-active', text: b.status })),
-          h('div', { class: 'card-addr' }, E.short(b.token, b.montraUrl, 6, 4), E.copyButton(b.token)),
-          h('dl', { class: 'facts grid' }, E.fact('On-chain score', String(b.onchainScore)), E.fact('Builder score', String(b.builderScore)), E.fact('Checked', checked, 'plain')),
-          E.isUnknown(b.evidence) ? null : h('p', { class: 'card-note', text: E.plain(b.evidence) }),
-          h('div', { class: 'row-links' }, repo ? E.ext(b.githubUrl, 'GitHub ' + repo) : null, E.ext(b.xUrl, 'X'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')),
-        ),
-      );
-    }
-  }
-
-  function renderCounters(data) {
-    const c = (data && data.counters) || {};
-    $('c-scanned').textContent = E.int(c.scanned);
-    $('c-skipped').textContent = E.int(c.skipped);
-    $('c-builders').textContent = E.int(c.buildersVerified);
   }
 
   const BURN_STATUS = { done: 'done', simulated: 'test run', failed: 'failed', pending: 'pending' };
@@ -350,12 +467,11 @@
   function renderBurns(data) {
     const box = E.clear($('burns'));
     const list = (data && data.burns) || [];
-    $('burn-note').textContent = list.length ? E.fmtDec(data.totalBurned, 2) + ' $ESCOPE burned' : '';
-    shown.burns = list.length > 0;
-    updateVisibility();
+    $('burn-total').textContent = list.length ? E.fmtDec(data.totalBurned, 2) + ' burned' : '';
+    if (!list.length) return empty(box, 'No buyback yet. Fees and weekly profit buy $ESCOPE back and burn it.');
     for (const b of list) {
       box.appendChild(
-        row(
+        item(
           b.source === 'settlement' ? 'Weekly profit buyback' : 'Fee buyback',
           dots(E.time(b.at), BURN_STATUS[b.status] || E.plain(String(b.status).replace(/_/g, ' ')), b.note ? E.plain(b.note) : null),
           E.fmtDec(b.tokensBurned, 2) + ' $ESCOPE',
@@ -371,25 +487,59 @@
   function renderSettlements(data) {
     const box = E.clear($('settlements'));
     const list = (data && data.settlements) || [];
-    shown.settlements = list.length > 0;
-    updateVisibility();
+    if (!list.length) return empty(box, 'No weekly settlement yet. Each week, 60% of new profit buys back and burns $ESCOPE, 30% stays with the agent and 10% pays running costs.');
     for (const x of list) {
       const profit = E.signedHype(x.profitHype);
-      // A rolled or skipped week pays nothing: no split to show.
       const paid = x.status !== 'rolled' && x.status !== 'skipped' && x.status !== 'failed';
-      const split = paid
-        ? h('dl', { class: 'facts compact' }, E.fact('Buyback and burn', E.hype(x.buybackHype)), E.fact('Running costs', E.hype(x.costsHype)), E.fact('Stays with the agent', E.hype(x.staysHype)), E.isUnknown(x.hwmAfterHype) ? null : E.fact('New high-water mark', E.hype(x.hwmAfterHype)))
-        : null;
-      const r = row(
+      const r = item(
         'Week ' + x.week,
         dots(SETTLE_STATUS[x.status] || E.plain(String(x.status).replace(/_/g, ' ')), x.reason ? E.plain(x.reason) : null),
         h('span', { class: profit.cls, text: profit.text }),
         'Wallet value ' + E.hype(x.walletValueHype),
         (x.txs || []).map((t) => E.ext(t.url, (t.label ? t.label.charAt(0).toUpperCase() + t.label.slice(1) : 'Transaction') + ' on explorer')),
       );
-      if (split) r.insertBefore(split, r.querySelector('.row-links'));
+      if (paid) {
+        const split = h('dl', { class: 'facts compact' }, E.fact('Buyback and burn', E.hype(x.buybackHype)), E.fact('Running costs', E.hype(x.costsHype)), E.fact('Stays with the agent', E.hype(x.staysHype)));
+        r.insertBefore(split, r.querySelector('.li-links'));
+      }
       box.appendChild(r);
     }
+  }
+
+  function renderCapital(st) {
+    const box = E.clear($('capital'));
+    const c = st.capital || {};
+    const hw = st.hwm || {};
+    const p = st.price || {};
+    box.appendChild(E.fact('Starting capital', E.isUnknown(c.startingUsd) ? E.UNKNOWN : E.usd(c.startingUsd)));
+    box.appendChild(E.fact('Capital in', E.hype(c.inHype)));
+    if (c.feeDeposits) box.appendChild(E.fact('Fees in', E.hype(c.feesInHype) + ' (' + E.plural(c.feeDeposits, 'deposit') + ')'));
+    if (E.sign(c.takenOutHype) !== 0) box.appendChild(E.fact('Paid out', E.hype(c.takenOutHype)));
+    if (hw.hype) box.appendChild(E.fact('High-water mark', E.hype(hw.hype) + ' (week ' + hw.week + ')'));
+    box.appendChild(E.fact('HYPE price', E.usd(p.hypeUsd)));
+  }
+
+  function renderAddresses(st) {
+    const box = E.clear($('addresses'));
+    const a = st.addresses || {};
+    const base = (st.links && st.links.explorer) || null;
+    const link = (addr) => (base && !E.isUnknown(addr) ? base + '/address/' + addr : null);
+    const row = (label, addr) => box.appendChild(h('div', { class: 'fact' }, h('dt', { text: label }), h('dd', null, E.short(addr, link(addr), 8, 6))));
+    row('Agent wallet', a.agent);
+    row('Buyback wallet', a.buyback);
+    row('Running costs wallet', a.costs);
+    row('$ESCOPE token', a.token);
+    row('Fee splitter', a.splitter);
+  }
+
+  function renderState(st) {
+    state = st;
+    E.renderStatus(st);
+    renderKpis(st);
+    renderWallet(st);
+    renderChart(st);
+    renderCapital(st);
+    renderAddresses(st);
   }
 
   // ---- refresh loop
@@ -400,21 +550,34 @@
         if (err && err.rateLimited) backoff = 2;
         throw err;
       });
-    const jobs = [load('/state.json', renderState), load('/trades.json?limit=40', renderTrades)];
+    const jobs = [load('/state.json', renderState), loadFeed('all'), load('/pulse.json', renderPulse)];
+    if (tab === 'signal' || tab === 'pass') jobs.push(loadFeed(tab));
     if (full) {
       jobs.push(
+        load('/trades.json?limit=30', renderTrades),
         load('/activity.json?limit=10', renderActivity),
-        load('/builders.json', (d) => {
-          renderCounters(d);
-          renderBuilders(d);
-        }),
-        load('/decisions.json?limit=25', renderDecisions), load('/burns.json?limit=20', renderBurns), load('/settlements.json?limit=12', renderSettlements));
+        load('/builders.json', renderBuilders),
+        load('/decisions.json?limit=25', renderDecisions),
+        load('/burns.json?limit=20', renderBurns),
+        load('/settlements.json?limit=12', renderSettlements),
+      );
     }
     const results = await Promise.allSettled(jobs);
-    const failed = results.filter((r) => r.status === 'rejected').length;
-    E.setUpdated(failed === 0, failed);
+    const failed = results.filter((r) => r.status === 'rejected');
+    if (failed.some((r) => r.reason && r.reason.rateLimited)) backoff = 2;
+    E.setUpdated(failed.length === 0, failed.length);
   }
 
+  for (const b of document.querySelectorAll('.t-tab')) b.addEventListener('click', () => setTab(b.getAttribute('data-tab')));
+  let searchTimer = 0;
+  $('feed-search').addEventListener('input', (ev) => {
+    clearTimeout(searchTimer);
+    const v = ev.currentTarget.value;
+    searchTimer = setTimeout(() => {
+      query = v.trim();
+      renderFeed();
+    }, 120);
+  });
   $('copy-addr').addEventListener('click', (ev) => {
     const a = state && state.agent && state.agent.address;
     if (a && a !== E.UNKNOWN) E.copy(a, ev.currentTarget);

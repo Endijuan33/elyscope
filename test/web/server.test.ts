@@ -139,9 +139,16 @@ function seed(): void {
   set.run('2026-W49', t - 3600, 'pending_approval', null, null, null, null, null, null, null, null, null, null, null, 'waiting', '[]', null);
 
   d.prepare(`insert into scan_runs (token, at, status, score, reasons, checks_json, raw_json) values (?, ?, 'pass', 84, '[]', '{}', '{}')`).run(T.good, t - 30);
+
+  // Launch times: good launched 20 minutes ago (Montra time), refused only first seen 90 minutes ago,
+  // lowScore three days ago (outside the 24 hour pulse). The other tokens have no launch row.
+  const launch = d.prepare(`insert into launches (token, launched_at, source, first_seen_at) values (?, ?, 'api', ?)`);
+  launch.run(T.good, t - 1200, t - 1100);
+  launch.run(T.refused, null, t - 5400);
+  launch.run(T.lowScore, t - 3 * 86400, t - 3 * 86400 + 60);
 }
 
-const ENDPOINTS = ['/state.json', '/signals.json', '/signals.json?status=all', '/signals.json?status=signal','/trades.json', '/trades.json?mode=all', '/decisions.json', '/burns.json', '/settlements.json'];
+const ENDPOINTS = ['/state.json', '/pulse.json', '/signals.json', '/signals.json?status=all', '/signals.json?status=signal','/trades.json', '/trades.json?mode=all', '/decisions.json', '/burns.json', '/settlements.json'];
 
 let srv: { port: number; close: () => Promise<void> };
 
@@ -371,6 +378,31 @@ describe('JSON endpoints', () => {
     for (const t of [T.noGithub, T.refused, T.nasty]) expect(by(t).dexscreenerUrl, t).toBeNull();
   });
 
+  it('/signals.json: launch time from Montra, else first seen, unknown without a launch row; a plain why for refused and skipped', async () => {
+    const t = now();
+    const j = JSON.parse((await call(srv.port, '/signals.json?status=all')).body);
+    const by = (x: string) => j.signals.find((r: { token: string }) => r.token === x);
+    expect(Math.abs(by(T.good).launchedAt - (t - 1200))).toBeLessThanOrEqual(5);
+    expect(Math.abs(by(T.refused).launchedAt - (t - 5400))).toBeLessThanOrEqual(5);
+    expect(by(T.noGithub).launchedAt).toBe('unknown');
+    expect(by(T.good).why).toBe('');
+    expect(by(T.refused).why).not.toBe('');
+    expect(by(T.refused).why).not.toMatch(/^refused:/i);
+    for (const r of j.signals) if (r.onchain.status === 'pass') expect(r.why, r.token).toBe('');
+  });
+
+  it('/pulse.json: new launches in the last hour and day, 24 hourly bars, passes in 24 hours', async () => {
+    const t = now();
+    const p = JSON.parse((await call(srv.port, '/pulse.json')).body);
+    expect(p).toMatchObject({ launches1h: 1, launches24h: 2, passed24h: 1 });
+    expect(Math.abs(p.lastLaunchAt - (t - 1200))).toBeLessThanOrEqual(5);
+    expect(p.hourly).toHaveLength(24);
+    expect(p.hourly.reduce((a: number, x: { launches: number }) => a + x.launches, 0)).toBe(2);
+    for (let i = 1; i < 24; i++) expect(p.hourly[i].start - p.hourly[i - 1].start).toBe(3600);
+    expect(p.hourly[23].start).toBeLessThanOrEqual(t);
+    expect(t - p.hourly[23].start).toBeLessThan(3600);
+  });
+
   it('/trades.json: every trade with time, side, size, price, tx link, call link and builder verdict', async () => {
     const dry = JSON.parse((await call(srv.port, '/trades.json')).body);
     expect(dry.trades).toHaveLength(2);
@@ -447,8 +479,8 @@ describe('JSON endpoints', () => {
 });
 
 describe('pages and static files', () => {
-  it('serves / and /signals with a strict CSP and no secret', async () => {
-    for (const path of ['/', '/signals']) {
+  it('serves /, /terminal and /signals with a strict CSP and no secret', async () => {
+    for (const path of ['/', '/terminal', '/terminal/', '/signals']) {
       const r = await call(srv.port, path);
       expect(r.status).toBe(200);
       expect(r.headers['content-type']).toBe('text/html; charset=utf-8');
@@ -471,6 +503,7 @@ describe('pages and static files', () => {
     const types: Record<string, string> = {
       '/app.css': 'text/css; charset=utf-8',
       '/common.js': 'text/javascript; charset=utf-8',
+      '/home.js': 'text/javascript; charset=utf-8',
       '/terminal.js': 'text/javascript; charset=utf-8',
       '/signals.js': 'text/javascript; charset=utf-8',
       '/logo.png': 'image/png',
@@ -496,10 +529,28 @@ describe('pages and static files', () => {
 
   it('pages are written for visitors: no raw JSON links, API URLs or internal switch names', () => {
     const dir = join(ROOT, 'src', 'web', 'public');
-    for (const f of ['index.html', 'signals.html', 'terminal.js', 'signals.js']) {
+    for (const f of ['index.html', 'terminal.html', 'signals.html', 'home.js', 'terminal.js', 'signals.js']) {
       const src = readFileSync(join(dir, f), 'utf8');
       expect(src, f).not.toMatch(/href="\/[a-z]+\.json/);
       expect(src, f).not.toMatch(/verifyTradesUrl|eth_getBalance|usdSource|DRY RUN|KILL|Montra API:/);
+    }
+  });
+
+  it('every page links Home, Terminal and Signals, and the home page sends Live terminal to /terminal', async () => {
+    for (const path of ['/', '/terminal', '/signals']) {
+      const body = (await call(srv.port, path)).body;
+      const nav = /<nav class="nav"[^>]*>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
+      expect([...nav.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['/', '/terminal', '/signals']);
+      expect(nav.match(/aria-current="page"/g), path).toHaveLength(1);
+    }
+    const home = (await call(srv.port, '/')).body;
+    expect(home).toMatch(/<a class="btn primary" href="\/terminal">Live terminal<\/a>/);
+    expect(home).toContain('<script src="/home.js" defer></script>');
+    const term = (await call(srv.port, '/terminal')).body;
+    expect(term).toContain('<script src="/terminal.js" defer></script>');
+    expect(term).toContain('Public testing. Not financial advice.');
+    for (const id of ['feed', 'pulse-bars', 'kpis', 'agent-addr', 'positions', 'activity', 'trades', 'decisions', 'burns', 'settlements']) {
+      expect(term, id).toContain(`id="${id}"`);
     }
   });
 

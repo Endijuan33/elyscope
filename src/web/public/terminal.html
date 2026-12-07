@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Elyscope terminal</title>
+<meta name="description" content="Live Elyscope terminal: every new Montra launch it scanned, the agent wallet, trades, decisions and burns on one screen.">
+<meta name="theme-color" content="#050a14">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+<script src="/common.js" defer></script>
+<script src="/terminal.js" defer></script>
+</head>
+<body class="term">
+<header class="t-bar">
+  <div class="wrap wide t-bar-in">
+    <a class="brand" href="/" aria-label="Elyscope home">
+      <img src="/logo.png" alt="" width="360" height="236">
+      <span class="word">Elyscope</span><span class="ticker">$ESCOPE</span>
+    </a>
+    <nav class="nav" aria-label="Pages">
+      <a href="/">Home</a>
+      <a href="/terminal" aria-current="page">Terminal</a>
+      <a href="/signals">Signals</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap wide">
+  <main>
+    <section class="t-head" aria-labelledby="h-term">
+      <div class="t-head-text">
+        <h1 id="h-term">Terminal</h1>
+        <p class="t-lead">Every new Montra launch Elyscope checked, and what its agent did with them. Refreshes by itself.</p>
+        <p class="hero-status"><span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span><span class="badges" id="badges"></span></p>
+      </div>
+      <dl class="t-head-counts" id="head-counts"></dl>
+    </section>
+
+    <section class="panel t-pulse" aria-labelledby="h-pulse">
+      <div class="t-pulse-top">
+        <div>
+          <h2 class="p-label" id="h-pulse"><i class="heat" id="pulse-dot"></i>Launch pulse</h2>
+          <p class="t-pulse-main"><span class="t-big num" id="pulse-1h">unknown</span><span class="muted">new launches in the last hour</span><span class="t-heat" id="pulse-heat"></span></p>
+        </div>
+        <dl class="t-pulse-facts" id="pulse-facts"></dl>
+      </div>
+      <div class="t-bars" id="pulse-bars"></div>
+    </section>
+
+    <section class="t-kpis" aria-label="Agent numbers">
+      <dl class="t-kpi-grid" id="kpis"></dl>
+    </section>
+
+    <div class="t-grid">
+      <section class="panel t-feed" aria-labelledby="h-feed">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-feed">Launch feed</h2>
+            <p class="p-sub">Every new Montra launch the scanner checked, newest first.</p>
+          </div>
+          <span class="p-count num" id="feed-count"></span>
+        </div>
+        <div class="t-tools">
+          <div class="t-tabs" role="tablist" aria-label="Which launches">
+            <button type="button" role="tab" class="t-tab" data-tab="all" aria-selected="true">All</button>
+            <button type="button" role="tab" class="t-tab" data-tab="signal" aria-selected="false">Signals</button>
+            <button type="button" role="tab" class="t-tab" data-tab="pass" aria-selected="false">Passed</button>
+            <button type="button" role="tab" class="t-tab" data-tab="refused" aria-selected="false">Refused</button>
+            <button type="button" role="tab" class="t-tab" data-tab="skip" aria-selected="false">Skipped</button>
+          </div>
+          <input class="t-search" id="feed-search" type="search" placeholder="Search name, ticker or address" aria-label="Search the launch feed" autocomplete="off" spellcheck="false">
+        </div>
+        <p class="t-note" id="feed-note"></p>
+        <div class="t-table-box">
+          <table class="t-table" id="feed-table">
+            <thead>
+              <tr>
+                <th scope="col">Token</th>
+                <th scope="col">Age</th>
+                <th scope="col" class="r">Market cap</th>
+                <th scope="col" class="r">Score</th>
+                <th scope="col">Builder</th>
+                <th scope="col">Status</th>
+                <th scope="col" class="r">Links</th>
+              </tr>
+            </thead>
+            <tbody id="feed"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <aside class="t-side" aria-label="Agent">
+        <section class="panel" aria-labelledby="h-wallet">
+          <div class="p-head">
+            <div>
+              <h2 class="p-label" id="h-wallet">Agent wallet</h2>
+              <p class="p-sub">The public wallet the agent trades from.</p>
+            </div>
+          </div>
+          <div class="p-body">
+            <div class="t-addr">
+              <span class="wallet-addr" id="agent-addr">unknown</span>
+              <button class="copy" id="copy-addr" type="button">Copy</button>
+              <a id="agent-explorer" class="hidden" target="_blank" rel="noopener noreferrer">Explorer</a>
+            </div>
+            <p class="t-limits muted" id="limits"></p>
+            <h3 class="p-mini">Open positions <span class="num muted" id="pos-count"></span></h3>
+            <div class="t-list" id="positions"></div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="h-act">
+          <div class="p-head">
+            <div>
+              <h2 class="p-label" id="h-act">Latest decisions</h2>
+              <p class="p-sub">What Elyscope decided about the newest launches.</p>
+            </div>
+          </div>
+          <div class="t-list" id="activity"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="h-builders">
+          <div class="p-head">
+            <div>
+              <h2 class="p-label" id="h-builders">Builders List</h2>
+              <p class="p-sub">Passed every check, with a real builder on GitHub.</p>
+            </div>
+            <span class="p-count num" id="builders-count"></span>
+          </div>
+          <div class="t-list" id="builders"></div>
+        </section>
+      </aside>
+    </div>
+
+    <div class="t-grid two">
+      <section class="panel" aria-labelledby="h-trades">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-trades">Trades</h2>
+            <p class="p-sub">Every buy and sell of the agent, newest first.</p>
+          </div>
+          <span class="p-count num" id="trades-count"></span>
+        </div>
+        <div class="chart-box p-body is-empty" id="pnl-chart"></div>
+        <div class="t-list" id="trades"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="h-journal">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-journal">Agent journal</h2>
+            <p class="p-sub">Every buy, skip and refusal, with the reason.</p>
+          </div>
+        </div>
+        <div class="t-list t-scroll" id="decisions"></div>
+      </section>
+    </div>
+
+    <div class="t-grid two">
+      <section class="panel" aria-labelledby="h-burns">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-burns">Buyback and burn</h2>
+            <p class="p-sub">$ESCOPE bought back with fees and profit, then burned.</p>
+          </div>
+          <span class="p-count num" id="burn-total"></span>
+        </div>
+        <div class="t-list" id="burns"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="h-settle">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-settle">Weekly settlements</h2>
+            <p class="p-sub">Profit above the last high is split every week.</p>
+          </div>
+        </div>
+        <div class="t-list" id="settlements"></div>
+      </section>
+    </div>
+
+    <div class="t-grid two">
+      <section class="panel" aria-labelledby="h-capital">
+        <div class="p-head"><h2 class="p-label" id="h-capital">Capital</h2></div>
+        <dl class="facts p-body" id="capital"></dl>
+      </section>
+      <section class="panel" aria-labelledby="h-addresses">
+        <div class="p-head"><h2 class="p-label" id="h-addresses">Wallets and contracts</h2></div>
+        <dl class="facts wide p-body" id="addresses"></dl>
+      </section>
+    </div>
+
+    <section class="panel t-about" aria-labelledby="h-about">
+      <h2 class="p-label" id="h-about">How this page works</h2>
+      <p>The launch feed shows the latest 100 launches the scanner looked at. A launch becomes a signal only after it passes the on-chain checks and has a real GitHub repo behind it. The agent may buy only signals, small and within hard limits. Numbers that are not known show as unknown, never as zero.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Public testing. Not financial advice.</p>
+    <p class="updated" id="updated">Loading</p>
+    <noscript><p>This page needs JavaScript for the live numbers.</p></noscript>
+  </footer>
+</div>
+</body>
+</html>

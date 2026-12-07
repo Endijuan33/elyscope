@@ -133,6 +133,21 @@ function dexscreenerLinks(tokens: string[]): Map<string, string> {
   return out;
 }
 
+/**
+ * When each token launched, in unix seconds: the launch time Montra reported, else when the
+ * watcher first saw it (the same reference time the scanner uses). Tokens with no launch row are left out.
+ */
+function launchTimes(tokens: string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const unique = [...new Set(tokens.map((t) => t.toLowerCase()))];
+  if (!unique.length) return out;
+  const rows = db()
+    .prepare('select token, coalesce(launched_at, first_seen_at) t from launches where token in (select value from json_each(?))')
+    .all(JSON.stringify(unique)) as Array<{ token: string; t: number | null }>;
+  for (const r of rows) if (typeof r.t === 'number' && r.t > 0) out.set(r.token.toLowerCase(), r.t);
+  return out;
+}
+
 export interface BuilderJson {
   verdict: string | null;
   label: string;
@@ -254,15 +269,20 @@ export function signalsJson(q: SignalsQuery) {
     'signal',
     rows.map((r) => r.token),
   );
+  const launched = launchTimes(rows.map((r) => r.token));
   const signals = rows.map((row) => {
     const v = signalView(row);
     const n = v.numbers;
+    const isSignal = isSiteSignal(row);
     return {
       token: v.token,
       name: v.name,
       symbol: v.symbol,
       scannedAt: v.scannedAt,
-      isSignal: isSiteSignal(row),
+      launchedAt: launched.get(v.token) ?? UNKNOWN,
+      isSignal,
+      /** The first failed check in plain words, empty for a signal or a pass with nothing against it. */
+      why: isSignal || v.onchain.status === 'pass' ? '' : plainReason(v.onchain.reasons[0]),
       onchain: { status: v.onchain.status, score: v.onchain.score ?? UNKNOWN, reasons: v.onchain.reasons.slice(0, 5) },
       numbers: {
         holders: n.holders ?? UNKNOWN,
@@ -477,6 +497,44 @@ export function activityJson(limit = 10) {
   const pools = dexscreenerLinks(rows.map((r) => r.token));
   for (const r of rows) r.dexscreenerUrl = r.dexscreenerUrl ?? pools.get(r.token) ?? null;
   return { generatedAt: now(), count: rows.length, activity: rows };
+}
+
+// ---------------------------------------------------------------------------
+// /pulse.json: how busy Montra is, from the launches the watcher stored
+
+export interface PulseHour {
+  /** Unix seconds where this hour starts. */
+  start: number;
+  launches: number;
+}
+
+/**
+ * New launches in the last hour and the last 24 hours, one bar per hour (oldest first,
+ * the last bar is the current hour so far), plus how many tokens passed the on-chain
+ * checks in the last 24 hours. A launch counts at its launch time, else when it was first seen.
+ */
+export function pulseJson(at = now()) {
+  const d = db();
+  const hourStart = at - (at % 3600);
+  const from = hourStart - 23 * 3600;
+  const times = (
+    d.prepare('select coalesce(launched_at, first_seen_at) t from launches where coalesce(launched_at, first_seen_at) >= ?').all(Math.min(from, at - 86_400)) as Array<{
+      t: number;
+    }>
+  ).map((r) => r.t);
+  const hourly: PulseHour[] = Array.from({ length: 24 }, (_, i) => ({ start: from + i * 3600, launches: 0 }));
+  for (const t of times) {
+    if (t < from || t > at) continue;
+    const i = Math.min(23, Math.floor((t - from) / 3600));
+    hourly[i]!.launches += 1;
+  }
+  const launches1h = times.filter((t) => t > at - 3600 && t <= at).length;
+  const launches24h = times.filter((t) => t > at - 86_400 && t <= at).length;
+  const passed24h = (
+    d.prepare(`select count(distinct token) n from scan_runs where status = 'pass' and at > ?`).get(at - 86_400) as { n: number }
+  ).n;
+  const last = (d.prepare('select max(coalesce(launched_at, first_seen_at)) t from launches').get() as { t: number | null }).t;
+  return { generatedAt: at, launches1h, launches24h, passed24h, lastLaunchAt: last ?? UNKNOWN, hourly };
 }
 
 // ---------------------------------------------------------------------------

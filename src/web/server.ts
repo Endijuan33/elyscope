@@ -4,7 +4,8 @@
  * - GET and HEAD only; any other method answers 405. There is no write endpoint.
  * - JSON: /signals.json /state.json /trades.json /decisions.json /burns.json /settlements.json
  *   /builders.json (the Builders List) /activity.json (latest decisions in plain words)
- * - Pages: / (terminal) and /signals, plus a fixed list of static files loaded at start
+ *   /pulse.json (new launches per hour)
+ * - Pages: / (home), /terminal and /signals, plus a fixed list of static files loaded at start
  *   (no path from the URL ever reaches the filesystem).
  * - Per-IP token bucket (about 60 requests a minute), a short in-memory cache per
  *   endpoint (and one computation at a time per endpoint), security headers with a
@@ -27,6 +28,7 @@ import {
   burnsJson,
   currentMode,
   decisionsJson,
+  pulseJson,
   settlementsJson,
   signalsJson,
   stateJson,
@@ -85,8 +87,11 @@ const STATIC_ROUTES: Record<string, string> = {
   '/': 'index.html',
   '/signals': 'signals.html',
   '/signals/': 'signals.html',
+  '/terminal': 'terminal.html',
+  '/terminal/': 'terminal.html',
   '/app.css': 'app.css',
   '/common.js': 'common.js',
+  '/home.js': 'home.js',
   '/terminal.js': 'terminal.js',
   '/signals.js': 'signals.js',
   '/logo.png': 'logo.png',
@@ -230,10 +235,12 @@ type ApiRoute =
   | '/burns.json'
   | '/settlements.json'
   | '/builders.json'
-  | '/activity.json';
+  | '/activity.json'
+  | '/pulse.json';
 const API_ROUTES: ReadonlySet<string> = new Set<ApiRoute>([
   '/builders.json',
   '/activity.json',
+  '/pulse.json',
   '/signals.json',
   '/state.json',
   '/trades.json',
@@ -273,6 +280,8 @@ function apiRequest(path: ApiRoute, params: URLSearchParams): { key: string; bui
       const limit = intParam(params.get('limit'), 100, 1, 100);
       return { key: `${path}?limit=${limit}`, build: () => buildersJson(limit) };
     }
+    case '/pulse.json':
+      return { key: path, build: () => pulseJson() };
     case '/activity.json': {
       const limit = intParam(params.get('limit'), 10, 1, 25);
       return { key: `${path}?limit=${limit}`, build: () => activityJson(limit) };

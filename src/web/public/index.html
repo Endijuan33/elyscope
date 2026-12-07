@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="stylesheet" href="/app.css">
 <script src="/common.js" defer></script>
-<script src="/terminal.js" defer></script>
+<script src="/home.js" defer></script>
 </head>
 <body>
 <div class="band">
@@ -38,6 +38,7 @@
       </a>
       <nav class="nav" aria-label="Pages">
         <a href="/" aria-current="page">Home</a>
+        <a href="/terminal">Terminal</a>
         <a href="/signals">Signals</a>
       </nav>
     </header>
@@ -47,7 +48,7 @@
         <h1 id="h-hero">Scans. Checks. Finds real builders. Then buys their coins.</h1>
         <p class="hero-sub">Elyscope watches every new Montra launch on Elysium. It checks each token on chain, looks for a real builder on GitHub, and only then lets its agent buy, from a public wallet.</p>
         <div class="hero-actions">
-          <a class="btn primary" href="#terminal">Live terminal</a>
+          <a class="btn primary" href="/terminal">Live terminal</a>
           <a class="btn" href="#builders">Builders List</a>
         </div>
         <p class="hero-status"><span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span><span class="badges" id="badges"></span></p>
@@ -89,7 +90,8 @@
     </section>
 
     <section class="section" id="terminal" aria-labelledby="h-terminal">
-      <h2 class="section-title" id="h-terminal">Live terminal</h2>
+      <div class="section-head"><h2 class="section-title" id="h-terminal">Live terminal</h2><a class="more" href="/terminal">Open the terminal</a></div>
+      <p class="section-sub">The agent's public wallet and its key numbers. Every launch, trade, decision and burn is on the terminal page.</p>
       <div class="wallet-line">
         <span class="label">Agent wallet</span>
         <span class="wallet-addr" id="agent-addr">unknown</span>
@@ -97,48 +99,7 @@
         <a id="agent-explorer" class="hidden" target="_blank" rel="noopener noreferrer">View on explorer</a>
       </div>
       <dl class="figures" id="figures"></dl>
-
-      <div id="trading" class="hidden">
-        <div class="chart-box" id="pnl-chart"></div>
-        <div id="positions-box" class="hidden">
-          <h3 class="sub-head">Open positions</h3>
-          <div class="rows" id="positions"></div>
-        </div>
-        <div id="trades-box" class="hidden">
-          <h3 class="sub-head">Recent trades</h3>
-          <div class="rows" id="trades"></div>
-          <details class="fold inline hidden" id="older-trades-box">
-            <summary>Older trades</summary>
-            <div class="rows" id="older-trades"></div>
-          </details>
-        </div>
-      </div>
-
-      <div class="folds">
-        <details class="fold hidden" id="journal-box">
-          <summary>Agent journal <span class="muted">every buy, skip and refusal</span></summary>
-          <div class="rows" id="decisions"></div>
-        </details>
-        <details class="fold hidden" id="payouts-box">
-          <summary>Buybacks and weekly payouts <span class="muted" id="burn-note"></span></summary>
-          <div id="burns-box">
-            <h3 class="sub-head">Buyback and burn</h3>
-            <div class="rows" id="burns"></div>
-          </div>
-          <div id="settlements-box">
-            <h3 class="sub-head">Weekly settlements</h3>
-            <div class="rows" id="settlements"></div>
-          </div>
-        </details>
-        <details class="fold">
-          <summary>Capital</summary>
-          <dl class="facts" id="capital"></dl>
-        </details>
-        <details class="fold">
-          <summary>Wallets and contracts</summary>
-          <dl class="facts wide" id="addresses"></dl>
-        </details>
-      </div>
+      <div class="hero-actions"><a class="btn primary" href="/terminal">Open the terminal</a></div>
     </section>
   </main>
 
