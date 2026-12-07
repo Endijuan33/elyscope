@@ -68,7 +68,7 @@ async function main(): Promise<void> {
       `max ${risk.maxTradeUsd} USD per trade, ${risk.maxOpenPositions} open, ${risk.maxTradesPerDay} trades/day, ` +
         `daily loss stop ${risk.dailyLossStopUsd} USD, drawdown stop ${risk.totalDrawdownStopPct}%, gas reserve ${risk.gasReserveHype} HYPE, ` +
         `slippage ${risk.slippageBps / 100}%, min on-chain score ${risk.minOnchainScore}, buyWithoutGithub ${risk.buyWithoutGithub} ` +
-        `(no GitHub ${risk.noGithubSizePct}%, weak ${risk.weakBuilderSizePct}%), stop loss ${risk.exits.stopLossPct}%, ` +
+        `(no GitHub ${risk.noGithubSizePct}%, weak ${risk.weakBuilderSizePct}%), stop loss ${risk.exits.stopLossPct === null ? "off" : `${risk.exits.stopLossPct}%`}, ` +
         `trailing ${risk.exits.trailingStopPct}%, time stop ${risk.exits.timeStopHours}h`,
     );
   } catch (e) {

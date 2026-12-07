@@ -187,12 +187,28 @@ export function liveFeedTokens(limit = 100) {
               case when json_valid(l.api_json)
                 then json_type(l.api_json, '$.raw.metadataUri') is not null or json_extract(l.api_json, '$.links.twitter') is not null
                 else 0 end known
-       from (select token, scanned_at from signals order by scanned_at desc, token asc limit ?) s
+       from (
+         -- Open positions first, then every on-chain pass of the last 24 h, then the
+         -- latest scans: the tokens whose current market cap matters most come first.
+         select p.token token, 3000000000 + max(p.opened_at) scanned_at from positions p where p.status = 'open' group by p.token
+         union all
+         select token, 2000000000 + scanned_at from signals where onchain_status = 'pass' and scanned_at >= strftime('%s', 'now') - 86400
+         union all
+         select token, scanned_at from (select token, scanned_at from signals order by scanned_at desc, token asc limit ?)
+       ) s
        left join launches l on l.token = s.token
        order by s.scanned_at desc, s.token asc`,
     )
     .all(limit) as Array<{ token: string; known: number | null }>;
-  return rows.map((r) => ({ token: r.token.toLowerCase(), linksKnown: r.known === 1 }));
+  const seen = new Set<string>();
+  const out: Array<{ token: string; linksKnown: boolean }> = [];
+  for (const r of rows) {
+    const token = r.token.toLowerCase();
+    if (seen.has(token)) continue;
+    seen.add(token);
+    out.push({ token, linksKnown: r.known === 1 });
+  }
+  return out.slice(0, limit);
 }
 
 /**

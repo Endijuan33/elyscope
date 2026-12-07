@@ -79,6 +79,32 @@ async function poolFacts(token: Address): Promise<PoolCheck> {
 type StaleCheck = { ok: true; note: string; data: Record<string, string> } | { ok: false; reason: string };
 
 /**
+ * Market cap in USD from the pool's spot price: HYPE is currency0 and the token
+ * currency1 (both 18 decimals), so tokens per HYPE = (sqrtPriceX96 / 2^96)^2.
+ * Circulating supply = supply minus burned from the stored Montra card. Null
+ * when anything is unknown: never a guessed number.
+ */
+export function spotMarketCapUsd(token: string, sqrtPriceX96: bigint | null | undefined, usdPerHype: number | null | undefined): number | null {
+  if (!sqrtPriceX96 || sqrtPriceX96 <= 0n || !usdPerHype || !Number.isFinite(usdPerHype) || usdPerHype <= 0) return null;
+  const row = db()
+    .prepare(`select json_extract(raw_json, '$.card.supply') as supply, json_extract(raw_json, '$.card.burned') as burned from signals where token = ?`)
+    .get(token.toLowerCase()) as { supply: unknown; burned: unknown } | undefined;
+  const big = (v: unknown): bigint | null => {
+    if (typeof v === 'string' && /^\d+$/.test(v)) return BigInt(v);
+    if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return BigInt(v);
+    return null;
+  };
+  const supply = big(row?.supply);
+  if (supply === null || supply <= 0n) return null;
+  const circulating = supply - (big(row?.burned) ?? 0n);
+  if (circulating <= 0n) return null;
+  const tokensPerHype = (Number(sqrtPriceX96) / 2 ** 96) ** 2;
+  if (!Number.isFinite(tokensPerHype) || tokensPerHype <= 0) return null;
+  const mcap = (Number(circulating) / 1e18 / tokensPerHype) * usdPerHype;
+  return Number.isFinite(mcap) && mcap > 0 ? Number(mcap.toFixed(2)) : null;
+}
+
+/**
  * For a stale scan: re-run the sell quote at the intended size. The intended
  * size is the largest this agent could buy (maxTradeUsd at full size); if that
  * sells, any smaller size does too. Also re-runs the scanner's liquidity rule:
@@ -246,12 +272,14 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext): Promise<
   }
 
   // (e) the call goes out first, then the buy.
+  const entryMcapUsd = spotMarketCapUsd(token, info.sqrtPriceX96, ctx.price.usd);
   const payload: CallPayload = {
     token,
     symbol: sig.symbol,
     name: sig.name,
     sizeHype: fmt(sizeWei),
     sizeUsd: Number(sizeUsd.toFixed(2)),
+    entryMcapUsd,
     onchainScore: sig.onchain_score,
     builderScore: sig.builder_score,
     builderVerdict: gate.verdict,

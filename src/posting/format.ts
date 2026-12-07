@@ -247,14 +247,16 @@ export function formatCall(p: CallPayload, ctx: FormatContext): Formatted {
   const usd = num(p.sizeUsd) === null ? '' : ` (about ${fmtUsd(p.sizeUsd)})`;
   const github = safeGithubUrl(p.githubUrl);
   const verdict = p.builderVerdict;
+  const entry = num(p.entryMcapUsd ?? null) === null ? null : fmtUsd(p.entryMcapUsd as number);
 
   const tg: string[] = [
     `<b>Call: the agent is buying ${e(label)}</b>`,
     `<code>${e(token)}</code>`,
     '',
     `Size: ${e(hype(p.sizeHype))} HYPE${e(usd)}`,
-    `On-chain score: ${e(String(p.onchainScore))}/100`,
   ];
+  if (entry) tg.push(`Entry market cap: ${e(entry)}`);
+  tg.push(`On-chain score: ${e(String(p.onchainScore))}/100`);
   if (verdict === 'none') tg.push('Builder: no builder evidence');
   else if (verdict === 'red_flag') tg.push(`${WARN} <b>Builder red flag${e(builderScore(p.builderScore))}</b>`);
   else tg.push(`Builder: ${e(verdict)}${e(builderScore(p.builderScore))}`);
@@ -266,6 +268,7 @@ export function formatCall(p: CallPayload, ctx: FormatContext): Formatted {
   const x = fitX([
     { text: `Call: the agent is buying ${label}`, drop: 0 },
     { text: `Size: ${hype(p.sizeHype)} HYPE${usd}`, drop: 0 },
+    { text: entry ? `Entry market cap: ${entry}` : '', drop: 1 },
     { text: `On-chain ${p.onchainScore}/100, ${builderShort(verdict, p.builderScore)}`, drop: 0 },
     { text: `CA: ${token}`, drop: 0 },
     { text: p.dryRun ? 'Dry run: simulated trade, no transaction.' : '', drop: 0 },

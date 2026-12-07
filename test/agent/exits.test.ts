@@ -54,6 +54,12 @@ describe('stop loss -35%', () => {
   it('holds at 0.66x', () => {
     expect(decideExit(input({ quote: at(0.66) }), RULES).action).toBe('hold');
   });
+
+  it('never sells on a loss when the stop loss is off (null)', () => {
+    const off = { ...RULES, stopLossPct: null };
+    expect(decideExit(input({ quote: at(0.65) }), off).kind).not.toBe('stop_loss');
+    expect(decideExit(input({ quote: at(0.2) }), off).kind).not.toBe('stop_loss');
+  });
 });
 
 describe('take-profit ladder', () => {

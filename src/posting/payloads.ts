@@ -29,6 +29,7 @@ const schemas: Record<PostKind, z.ZodTypeAny> = {
     name: text(400).nullable(),
     sizeHype: hype,
     sizeUsd: finite.nullable(),
+    entryMcapUsd: finite.nullable().optional(),
     onchainScore: score,
     builderScore: score.nullable(),
     builderVerdict: verdict,

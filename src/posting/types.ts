@@ -26,6 +26,8 @@ export interface CallPayload {
   /** HYPE amount as a decimal string, e.g. "0.16". */
   sizeHype: string;
   sizeUsd: number | null;
+  /** Market cap in USD at the moment of the call, from the pool's spot price. Null when unknown. */
+  entryMcapUsd?: number | null;
   onchainScore: number;
   builderScore: number | null;
   builderVerdict: 'ok' | 'weak' | 'none' | 'unknown' | 'red_flag';

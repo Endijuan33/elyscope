@@ -32,7 +32,8 @@ export const riskSchema = z.object({
   /** The agent buys only signals whose pass (or builder verdict) is at most this old: fresh calls only. */
   buyMaxSignalAgeSec: z.number().int().positive().default(300),
   exits: z.object({
-    stopLossPct: z.number().max(0),
+    /** null = no stop loss (owner decision 2026-12-07); a number is the loss in % that sells. */
+    stopLossPct: z.number().max(0).nullable(),
     trailingStopPct: z.number().positive(),
     takeProfit: z.array(
       z.object({ atMultiple: z.number().gt(1), sellPct: z.number().gt(0).max(100) }),

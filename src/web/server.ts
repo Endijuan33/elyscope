@@ -460,7 +460,7 @@ export async function startWebServer(opts: WebOptions & { host?: string; port?: 
   });
   log.info('web server listening', { host, port, mode: currentMode() });
   if (opts.liveMarket !== false) {
-    const live = new LiveMarket({ api: { listTokens, getToken }, feed: () => liveFeedTokens(100) });
+    const live = new LiveMarket({ api: { listTokens, getToken }, feed: () => liveFeedTokens(140) });
     setLiveMarket(live);
     live.start();
     web.server.once('close', () => {

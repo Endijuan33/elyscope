@@ -14,7 +14,7 @@
   "callMaxAgeSec": 600,
   "buyMaxSignalAgeSec": 300,
   "exits": {
-    "stopLossPct": -35,
+    "stopLossPct": null,
     "trailingStopPct": 25,
     "takeProfit": [{ "atMultiple": 2, "sellPct": 50 }],
     "liquidityBreakPct": 30,

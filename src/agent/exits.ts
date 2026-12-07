@@ -7,7 +7,7 @@
  * With a sell quote, checked in this order; the first that fires decides:
  *   1. liquidity break: the sell quote per token fell more than
  *      exits.liquidityBreakPct since the last good quote (the previous loop).
- *   2. stop loss: multiple at or under 1 + exits.stopLossPct / 100.
+ *   2. stop loss: multiple at or under 1 + exits.stopLossPct / 100 (off when stopLossPct is null).
  *   3. trailing stop: once armed, multiple at or under the peak multiple x
  *      (1 - exits.trailingStopPct / 100). It arms after the first take-profit,
  *      or once the peak is high enough that the trail level is at or above
@@ -168,7 +168,7 @@ export function decideExit(i: ExitInput, rules: ExitRules): ExitDecision {
       all,
     );
   }
-  if (multiple !== null && multiple <= 1 + rules.stopLossPct / 100) {
+  if (rules.stopLossPct !== null && multiple !== null && multiple <= 1 + rules.stopLossPct / 100) {
     return decision('sell', 'stop_loss', `stop loss ${rules.stopLossPct}%`, `price ${x(multiple)} of entry, at or under the ${rules.stopLossPct}% stop`, v, all);
   }
   const trailFactor = 1 - rules.trailingStopPct / 100;
