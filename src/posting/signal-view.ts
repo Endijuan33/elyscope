@@ -43,6 +43,8 @@ export interface SignalNumbers {
   top10Pct: number | null;
   creatorPct: number | null;
   liquidityUsd: number | null;
+  /** Market cap in USD from the Montra card at scan time. */
+  marketCapUsd: number | null;
   /** HYPE (decimal string) on the quote side of the pool, when the scan stored it. */
   liquidityHype: string | null;
 }
@@ -154,6 +156,7 @@ export function extractNumbers(checksJson: unknown, rawJson: unknown): SignalNum
     num(deepFind(raw, ['creatorPct', 'creator_pct', 'creatorShare', 'creator_share']));
 
   const liquidityUsd = num(deepFind(raw, ['liquidityUsd', 'liquidity_usd'])) ?? num(deepFind(checks, ['liquidityUsd', 'liquidity_usd']));
+  const marketCapUsd = num(deepFind(raw, ['marketCapUsd', 'market_cap_usd']));
 
   const reserve = deepFind(raw, ['quoteReserve', 'quote_reserve', 'quoteReserveWei', 'hypeReserve', 'hype_reserve']);
   let liquidityHype: string | null = null;
@@ -164,7 +167,7 @@ export function extractNumbers(checksJson: unknown, rawJson: unknown): SignalNum
     if (num(h) !== null) liquidityHype = String(h);
   }
 
-  return { holders, top10Pct, creatorPct, liquidityUsd, liquidityHype };
+  return { holders, top10Pct, creatorPct, liquidityUsd, marketCapUsd, liquidityHype };
 }
 
 /** The pool id a stored scan read on chain (raw_json.pool.poolId), or null when there is none. */

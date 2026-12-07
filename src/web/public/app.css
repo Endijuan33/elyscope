@@ -307,10 +307,6 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .reasons { margin: var(--s1) 0 0; padding: 0 0 0 18px; color: var(--sub); }
 .reasons li { margin: 2px 0; }
 
-/* rules */
-.rules { margin: 0; padding: 0 0 0 20px; color: var(--sub); }
-.rules li { margin: var(--s2) 0; }
-.rules .num { color: var(--text); }
 
 .foot { margin-top: var(--s7); padding-top: var(--s4); border-top: 1px solid var(--hair); color: var(--sub); font-size: var(--fs-small); }
 .foot p { margin: var(--s1) 0; }

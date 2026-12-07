@@ -270,6 +270,7 @@ export function signalsJson(q: SignalsQuery) {
         creatorPct: n.creatorPct ?? UNKNOWN,
         liquidityUsd: n.liquidityUsd ?? UNKNOWN,
         liquidityHype: n.liquidityHype ?? UNKNOWN,
+        marketCapUsd: n.marketCapUsd ?? UNKNOWN,
       },
       builder: {
         checked: v.builder.checked,

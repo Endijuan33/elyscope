@@ -110,12 +110,12 @@ describe('text helpers', () => {
 describe('signal numbers', () => {
   it('reads holders, top 10, creator and liquidity from checks_json and raw_json', () => {
     const n = extractNumbers(rows.good.checks_json, rows.good.raw_json);
-    expect(n).toEqual({ holders: 34, top10Pct: 31.2, creatorPct: 2.1, liquidityUsd: 1234.56, liquidityHype: '19.7' });
+    expect(n).toEqual({ holders: 34, top10Pct: 31.2, creatorPct: 2.1, liquidityUsd: 1234.56, marketCapUsd: null, liquidityHype: '19.7' });
   });
 
   it('leaves what it cannot find as null (shown as unknown), never 0', () => {
     const n = extractNumbers('{}', '{}');
-    expect(n).toEqual({ holders: null, top10Pct: null, creatorPct: null, liquidityUsd: null, liquidityHype: null });
+    expect(n).toEqual({ holders: null, top10Pct: null, creatorPct: null, liquidityUsd: null, marketCapUsd: null, liquidityHype: null });
     const f = formatSignal(signalView({ ...rows.good, checks_json: '{}', raw_json: '{}' }), ctx);
     expect(f.telegram).toContain('holders unknown, top 10 unknown, creator unknown, liquidity unknown');
   });

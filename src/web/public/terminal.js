@@ -1,7 +1,7 @@
 /*
  * The Elyscope home page: hero, live counters, how it works, the latest
  * decisions in plain words, the Builders List, then the live terminal
- * (wallet, key numbers, trading) and the rules. Empty things stay hidden
+ * (wallet, key numbers, trading). Empty things stay hidden
  * until there is something to show. Refreshes every 12 seconds (state and
  * trades each time, the rest every third time).
  */
@@ -234,68 +234,6 @@
     item('Fee splitter', a.splitter);
   }
 
-  function renderRules(st) {
-    const box = E.clear($('rules'));
-    const l = st.limits;
-    const n = (v) => h('span', { class: 'num', text: String(v) });
-    const li = (...parts) => box.appendChild(h('li', null, ...parts));
-    if (!l || l === E.UNKNOWN) {
-      li('The rules could not be read right now.');
-      return;
-    }
-    const sched = (x) => {
-      const m = /^weekly (\w+) (\d\d:\d\d)$/.exec(x || '');
-      const days = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
-      if (m) return 'every ' + (days[m[1]] || m[1]) + ' at ' + m[2];
-      const d = /^daily (\d\d:\d\d)$/.exec(x || '');
-      if (d) return 'every day at ' + d[1];
-      return x || E.UNKNOWN;
-    };
-    const tz = (l.timezone || '').split('/').pop().replace(/_/g, ' ');
-    const tp = (l.exits.takeProfit || []).map((t) => 'sells ' + t.sellPct + '% at ' + t.atMultiple + 'x').join(', ');
-    li('Buys only tokens that pass every on-chain check with a score of at least ', n(l.minOnchainScore), ', and only after the GitHub builder check.');
-    li(
-      'A builder red flag never buys. No GitHub means no buy',
-      l.buyWithoutGithub ? h('span', null, ', except that it is switched on now with at most ', n(l.noGithubSizePct + '%'), ' of the normal size') : '',
-      '. A weak builder buys at ',
-      n(l.weakBuilderSizePct + '%'),
-      ' of the normal size.',
-    );
-    li('Every buy is posted as a call before it happens, never after.');
-    li('At most ', n('$' + l.maxTradeUsd), ' per trade, ', n(l.maxOpenPositions), ' open positions and ', n(l.maxTradesPerDay), ' trades a day.');
-    li('After a loss of ', n('$' + Math.abs(l.dailyLossStopUsd)), ' in one day, no new trades that day. A drop of ', n(Math.abs(l.totalDrawdownStopPct) + '%'), ' of capital stops all trading.');
-    li(
-      'Exits: stop loss at ',
-      n(l.exits.stopLossPct + '%'),
-      ', a trailing stop of ',
-      n(l.exits.trailingStopPct + '%'),
-      tp ? ', take profit ' + tp : '',
-      ', an exit when liquidity drops ',
-      n(l.exits.liquidityBreakPct + '%'),
-      ' and a time limit of ',
-      n(l.exits.timeStopHours + ' hours'),
-      '.',
-    );
-    li('Token fees are split at launch, for good: 50% buys $ESCOPE back and burns it, 50% goes to the agent as trading capital. No dev share.');
-    li(
-      'Profit is counted once a week, ',
-      sched(l.settlement.schedule),
-      tz ? ' (' + tz + ' time)' : '',
-      '. Fees and the starting capital are capital, never profit. Only closed trades count, and only profit above the previous best (the high-water mark).',
-    );
-    li(
-      'Weekly profit splits ',
-      n(l.settlement.buybackPct + '%'),
-      ' buyback and burn, ',
-      n(l.settlement.staysPct + '%'),
-      ' stays with the agent and ',
-      n(l.settlement.costsPct + '%'),
-      ' pays running costs. A losing week pays nothing, and less than ',
-      n('$' + l.settlement.minProfitUsd),
-      ' of profit rolls to the next week.',
-    );
-  }
-
   function renderState(st) {
     state = st;
     E.renderStatus(st);
@@ -304,7 +242,6 @@
     renderChart(st);
     renderPositions(st);
     renderCapital(st);
-    renderRules(st);
     renderAddresses(st);
   }
 

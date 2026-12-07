@@ -20,6 +20,15 @@
     return typeof b.score === 'number' ? word + ', ' + b.score : word;
   }
 
+  /** Compact market cap: $9.7k, $1.2M. Null when unknown. */
+  function mcap(v) {
+    if (E.isUnknown(v) || typeof v !== 'number' || !isFinite(v)) return null;
+    if (v >= 1e9) return '$' + (v / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
+    if (v >= 1e6) return '$' + (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (v >= 1e3) return '$' + (v / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+    return '$' + Math.round(v);
+  }
+
   function liquidity(n) {
     if (!E.isUnknown(n.liquidityUsd)) return E.usd(n.liquidityUsd);
     if (!E.isUnknown(n.liquidityHype)) return E.hype(n.liquidityHype, 2);
@@ -47,6 +56,7 @@
         E.fact('Holders', E.int(n.holders)),
         E.fact('Top 10 hold', E.pct(n.top10Pct)),
         E.fact('Creator holds', E.pct(n.creatorPct)),
+        E.fact('Market cap', mcap(n.marketCapUsd) || E.UNKNOWN),
         E.fact('Liquidity', liquidity(n)),
       ),
       firstReason ? h('p', { class: 'card-note', text: E.plain(firstReason) }) : null,
@@ -103,6 +113,7 @@
       const st = scanStatus(sg);
       const first = ((sg.onchain && sg.onchain.reasons) || [])[0];
       const reason = first && !sg.isSignal ? E.plain(first).replace(/^(refused|skipped|skip):\s*/i, '') : null;
+      const cap = mcap(sg.numbers && sg.numbers.marketCapUsd);
       const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub')].filter(Boolean);
       box.appendChild(
         h(
@@ -112,7 +123,7 @@
             'div',
             { class: 'row-main' },
             h('div', { class: 'row-title', text: E.tokenLabel(sg.name, sg.symbol, sg.token) }),
-            h('div', { class: 'row-sub' }, h('span', { class: st.cls, text: st.text }), reason ? ': ' + reason : null, ', ', E.time(sg.scannedAt)),
+            h('div', { class: 'row-sub' }, h('span', { class: st.cls, text: st.text }), reason ? ': ' + reason : null, cap ? ', MCap ' + cap : null, ', ', E.time(sg.scannedAt)),
           ),
           links.length ? h('div', { class: 'row-side side-links' }, links) : null,
         ),
