@@ -192,7 +192,7 @@ describe('JSON endpoints', () => {
   it('/state.json: wallet, balance with USD and price source, positions, capital, fees, profit, HWM, burns, limits, switches', async () => {
     const s = JSON.parse((await call(srv.port, '/state.json')).body);
     expect(s.mode).toBe('dry_run');
-    expect(s.status).toMatchObject({ dryRun: true, postDryRun: true, kill: false, paused: false, buyWithoutGithub: false, xEnabled: false });
+    expect(s.status).toMatchObject({ dryRun: true, postDryRun: true, kill: false, paused: false, buyWithoutGithub: true, xEnabled: false });
     expect(s.status.scanner.live).toBe(true);
     expect(s.agent.address).toBe('0x1111111111111111111111111111111111111111');
     expect(s.agent.explorerUrl).toBe('https://elysium.kinetiq.xyz/explorer/address/0x1111111111111111111111111111111111111111');
@@ -215,7 +215,7 @@ describe('JSON endpoints', () => {
     expect(s.profit.series.map((p: { cumHype: string }) => p.cumHype)).toEqual(['0.08', '0.04']);
     expect(s.hwm).toMatchObject({ hype: '0.96', week: '2026-W48' });
     expect(s.burned).toEqual({ tokens: '1234567', count: 1 });
-    expect(s.limits).toMatchObject({ maxTradeUsd: 10, maxOpenPositions: 3, maxTradesPerDay: 10, slippageBps: 150, buyWithoutGithub: false });
+    expect(s.limits).toMatchObject({ maxTradeUsd: 10, maxOpenPositions: 3, maxTradesPerDay: 10, slippageBps: 150, buyWithoutGithub: true });
     expect(s.limits.settlement).toMatchObject({ buybackPct: 60, costsPct: 10, staysPct: 30, minProfitUsd: 20 });
     expect(s.addresses.token).toBe('unknown');
   });

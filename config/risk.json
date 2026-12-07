@@ -7,9 +7,9 @@
   "gasReserveHype": 0.1,
   "slippageBps": 150,
   "minOnchainScore": 70,
-  "buyWithoutGithub": false,
+  "buyWithoutGithub": true,
   "noGithubSizePct": 50,
-  "weakBuilderSizePct": 75,
+  "weakBuilderSizePct": 100,
   "maxSellImpactPct": 5,
   "callMaxAgeSec": 600,
   "exits": {
