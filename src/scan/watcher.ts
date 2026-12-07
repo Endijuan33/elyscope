@@ -19,9 +19,11 @@ import { runBuilderCheck } from '../builder/index.js';
 import { formatScanLine } from './format.js';
 import { CURSOR_KEY, SCAN_RULES } from './rules.js';
 import { scanToken, type ScanOutcome } from './scanner.js';
-import { builderDue, dueTokens, getSignal, upsertApiLaunch, upsertChainLaunch } from './store.js';
+import { builderDue, dueTokens, getSignal, pruneScanRuns, upsertApiLaunch, upsertChainLaunch } from './store.js';
 
 const log = logger('watcher');
+/** scan_runs retention runs at most this often (each run deletes in small batches). */
+const PRUNE_EVERY_SEC = 600;
 
 export interface WatcherOptions {
   /** Start this many blocks back from the latest block on the first tick, ignoring the saved cursor. */
@@ -51,6 +53,7 @@ export class Watcher {
   private latest: bigint | null = null;
   private stopped = false;
   private idleMs = 0;
+  private lastPruneAt = 0;
 
   constructor(private readonly opts: WatcherOptions = {}) {}
 
@@ -168,6 +171,19 @@ export class Watcher {
     }
   }
 
+  /** scan_runs retention (7 days), at most once per PRUNE_EVERY_SEC. Never throws. */
+  private pruneIfDue(): void {
+    const t = now();
+    if (t - this.lastPruneAt < PRUNE_EVERY_SEC) return;
+    this.lastPruneAt = t;
+    try {
+      const n = pruneScanRuns(t);
+      if (n > 0) log.info('old scan_runs deleted', { rows: n });
+    } catch (e) {
+      log.error('scan_runs retention failed', { error: errMsg(e) });
+    }
+  }
+
   /** One full pass. Never throws. */
   async tick(): Promise<TickReport> {
     const report: TickReport = {
@@ -209,6 +225,7 @@ export class Watcher {
       report.errors += 1;
       log.error('scan pass failed', { error: errMsg(e) });
     }
+    this.pruneIfDue();
     return report;
   }
 

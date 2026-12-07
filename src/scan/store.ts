@@ -280,3 +280,29 @@ export function builderDue(nowSec: number): string[] {
       .all(nowSec - SCAN_RULES.builderRetryEverySec, SCAN_RULES.builderMaxAttempts) as Array<{ token: string }>
   ).map((r) => r.token);
 }
+
+/** scan_runs rows are kept this long (the audit of every scan grows ~4,000 rows an hour). */
+export const SCAN_RUNS_KEEP_SEC = 7 * 86_400;
+
+/**
+ * Deletes scan_runs rows older than keepSec, oldest first, in batches of
+ * `batch` rows (short write transactions, so the agent and the web server are
+ * never blocked for long), at most maxBatches per call. Returns the rows deleted.
+ * The signals table keeps the latest result per token, so nothing current is lost.
+ */
+export function pruneScanRuns(
+  nowSec: number,
+  opts: { keepSec?: number; batch?: number; maxBatches?: number } = {},
+): number {
+  const cutoff = nowSec - (opts.keepSec ?? SCAN_RUNS_KEEP_SEC);
+  const batch = opts.batch ?? 2000;
+  const maxBatches = opts.maxBatches ?? 50;
+  const del = db().prepare('delete from scan_runs where id in (select id from scan_runs where at < ? order by at, id limit ?)');
+  let total = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const n = del.run(cutoff, batch).changes;
+    total += n;
+    if (n < batch) break;
+  }
+  return total;
+}
