@@ -29,6 +29,8 @@ export const riskSchema = z.object({
   weakBuilderSizePct: z.number().min(0).max(100),
   maxSellImpactPct: z.number().positive(),
   callMaxAgeSec: z.number().int().positive(),
+  /** The agent buys only signals whose pass (or builder verdict) is at most this old: fresh calls only. */
+  buyMaxSignalAgeSec: z.number().int().positive().default(300),
   exits: z.object({
     stopLossPct: z.number().max(0),
     trailingStopPct: z.number().positive(),

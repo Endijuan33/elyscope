@@ -12,6 +12,7 @@
   "weakBuilderSizePct": 100,
   "maxSellImpactPct": 5,
   "callMaxAgeSec": 600,
+  "buyMaxSignalAgeSec": 300,
   "exits": {
     "stopLossPct": -35,
     "trailingStopPct": 25,

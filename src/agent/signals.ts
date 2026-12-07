@@ -22,21 +22,26 @@ export interface SignalRow {
 const COLUMNS = `s.token, s.name, s.symbol, s.scanned_at, s.onchain_status, s.onchain_score, s.onchain_reasons, s.github_url,
   s.builder_score, s.builder_verdict, s.builder_reasons, s.builder_checked_at, s.updated_at`;
 
-/** Signals scanned within signalMaxAgeSec that the agent has not traded in this mode yet, newest first. */
-export function candidateSignals(nowSec: number, dryRun: boolean): SignalRow[] {
+/**
+ * Fresh on-chain passes the agent has not traded in this mode yet, newest first.
+ * Fresh = the pass or its builder verdict is at most maxAgeSec old (owner rule:
+ * buy when the call comes, never an old pass, for example after a restart or a
+ * config change).
+ */
+export function candidateSignals(nowSec: number, dryRun: boolean, maxAgeSec: number = AGENT_PARAMS.signalMaxAgeSec): SignalRow[] {
   return db()
     .prepare(
       // Only on-chain PASS signals are buy candidates. Taking every recent signal let
       // the ~330 junk launches an hour fill all the slots and starve the rare pass
       // (seen live: the only pass of a 4 h window was never evaluated).
       `select ${COLUMNS} from signals s
-       where s.scanned_at >= ?
+       where max(s.scanned_at, coalesce(s.builder_checked_at, 0)) >= ?
          and s.onchain_status = 'pass'
          and not exists (select 1 from positions p where p.token = lower(s.token) and p.dry_run = ?)
        order by s.scanned_at desc
        limit ?`,
     )
-    .all(nowSec - AGENT_PARAMS.signalMaxAgeSec, dryRun ? 1 : 0, AGENT_PARAMS.maxCandidates) as SignalRow[];
+    .all(nowSec - maxAgeSec, dryRun ? 1 : 0, AGENT_PARAMS.maxCandidates) as SignalRow[];
 }
 
 export function signalByToken(token: string): SignalRow | undefined {

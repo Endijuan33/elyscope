@@ -75,7 +75,7 @@ function inputsKey(sig: SignalRow, risk: Risk, dryRun: boolean): string {
 }
 
 async function buyPass(ctx: TickContext): Promise<BuyPassResult> {
-  const rows = candidateSignals(ctx.now, ctx.dryRun);
+  const rows = candidateSignals(ctx.now, ctx.dryRun, ctx.risk.buyMaxSignalAgeSec);
   const res: BuyPassResult = { candidates: rows.length, evaluated: 0, bought: 0, errors: [] };
   for (const sig of rows) {
     if (isKilled() || isPaused()) break;

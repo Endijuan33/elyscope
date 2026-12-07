@@ -66,7 +66,7 @@ export const SPEC_RISK: Risk = {
   noGithubSizePct: 50,
   weakBuilderSizePct: 75,
   maxSellImpactPct: 5,
-  callMaxAgeSec: 600,
+  callMaxAgeSec: 600, buyMaxSignalAgeSec: 300,
   exits: {
     stopLossPct: -35,
     trailingStopPct: 25,
