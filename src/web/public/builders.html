@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Elysium Builders List</title>
+<meta name="description" content="Every Montra token on Elysium that passed the on-chain checks and has a verified builder on GitHub. Public, so anyone can see who is legit.">
+<meta name="theme-color" content="#050a14">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+<script src="/common.js" defer></script>
+<script src="/builders.js" defer></script>
+</head>
+<body class="term">
+<header class="t-bar">
+  <div class="wrap wide t-bar-in">
+    <a class="brand" href="/" aria-label="Elyscope home">
+      <img src="/logo.png" alt="" width="360" height="236">
+      <span class="word">Elyscope</span><span class="ticker">$ESCOPE</span>
+    </a>
+    <nav class="nav" aria-label="Pages">
+      <a href="/">Home</a>
+      <a href="/terminal">Terminal</a>
+      <a href="/builders" aria-current="page">Builders</a>
+      <a href="/signals">Signals</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap wide">
+  <main>
+    <section class="t-head" aria-labelledby="h-builders">
+      <div class="t-head-text">
+        <h1 id="h-builders">Elysium Builders List</h1>
+        <p class="t-lead">Every token that passed the on-chain checks and has a verified builder on GitHub. Builders are re-checked over time, and the list is public so anyone can see who is legit.</p>
+        <p class="hero-status"><span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span><span class="badges" id="badges"></span></p>
+      </div>
+      <dl class="t-head-counts" id="head-counts"></dl>
+    </section>
+
+    <section class="panel" aria-labelledby="h-list">
+      <div class="p-head">
+        <div>
+          <h2 class="p-label" id="h-list">Verified builders</h2>
+          <p class="p-sub">Passed every check, with a real builder on GitHub.</p>
+        </div>
+        <span class="p-count num" id="list-count"></span>
+      </div>
+      <div class="t-tools hidden" id="list-tools">
+        <div class="t-tabs" role="group" aria-label="Sort the list">
+          <button type="button" class="t-tab" data-sort="newest" aria-pressed="true">Newest</button>
+          <button type="button" class="t-tab" data-sort="builder" aria-pressed="false">Builder score</button>
+          <button type="button" class="t-tab" data-sort="onchain" aria-pressed="false">On-chain score</button>
+        </div>
+        <input class="t-search" id="list-search" type="search" placeholder="Search name, ticker, address or repo" aria-label="Search the Builders List" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="b-empty hidden" id="list-empty">
+        <i class="mati pulse b-empty-eye" aria-hidden="true"></i>
+        <div>
+          <p class="b-empty-title">No builder has passed all checks yet.</p>
+          <p class="b-empty-text">Elyscope checks every new Montra launch and adds builders here the moment one passes.</p>
+        </div>
+      </div>
+      <p class="p-empty" id="list-loading">Loading the list.</p>
+      <div class="t-table-box hidden" id="list-box">
+        <table class="t-table b-table">
+          <thead>
+            <tr>
+              <th scope="col">Project</th>
+              <th scope="col">Token</th>
+              <th scope="col">GitHub</th>
+              <th scope="col" class="r">On-chain</th>
+              <th scope="col" class="r">Builder</th>
+              <th scope="col">Checked</th>
+              <th scope="col">Main evidence</th>
+              <th scope="col">Status</th>
+              <th scope="col" class="r">Links</th>
+            </tr>
+          </thead>
+          <tbody id="list"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="t-grid two">
+      <section class="panel" aria-labelledby="h-needs">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-needs">What a builder needs</h2>
+            <p class="p-sub">The real checks, in plain words. Every one must pass.</p>
+          </div>
+        </div>
+        <div class="p-body b-needs">
+          <h3 class="p-mini">On chain</h3>
+          <ul class="b-rules" id="rules-onchain">
+            <li>Paired with HYPE in a standard Montra pool, with no token tax</li>
+            <li>At least 20 holders</li>
+            <li>The top 10 wallets hold under 50% of the supply</li>
+            <li>The creator holds under 10% of the supply</li>
+            <li>Under 20% of the supply bought in the launch block and the 3 blocks after it</li>
+            <li>A real buy and sell test that works once the anti-snipe window has closed, with enough liquidity to sell</li>
+            <li>A pool fee under 5%</li>
+          </ul>
+          <p class="b-note">The agent only trades tokens that also score at least <span class="num">70</span> of 100 on chain.</p>
+          <h3 class="p-mini">On GitHub</h3>
+          <ul class="b-rules" id="rules-builder">
+            <li>The repo exists, is public and is not empty</li>
+            <li>It matches the project: the name, ticker, website or X handle shows up in the repo</li>
+            <li>Not a copy: a fork needs 10 or more commits of its own</li>
+            <li>The repo is older than the launch: 30 days or more counts fully, under 7 days does not count</li>
+            <li>Work over time: 10 or more commits on at least 5 days, across 14 days or more</li>
+            <li>Real contributors, not only brand-new or bot accounts</li>
+            <li>Still active after the first push, with more commits or releases</li>
+            <li>Real code in the repo, not only a README that describes a product</li>
+            <li>A passing CI run and a license help a little; stars and forks count very little</li>
+          </ul>
+          <p class="b-note">A builder needs a score of at least <span class="num">60</span> of 100 and no red flag. A single dump commit or a burst of commits just before launch, a repo that does not mention the project, or brand-new accounts are red flags. Elyscope only reads the code, it never runs it.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="h-recent">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-recent">Recently checked, not listed</h2>
+            <p class="p-sub">The latest launches that passed on chain and got a builder check, but did not make the list.</p>
+          </div>
+          <span class="p-count num" id="recent-count"></span>
+        </div>
+        <div class="t-list" id="recent"></div>
+      </section>
+    </div>
+
+    <section class="panel t-about" aria-labelledby="h-about">
+      <h2 class="p-label" id="h-about">How this list works</h2>
+      <p>A launch lands here only after it passes every on-chain check and the GitHub check finds a real builder behind it. Status shows where a builder stands: active means in good standing, flagged and removed are for builders who rug, abandon the repo or dump after they were listed. Numbers that are not known show as unknown, never as zero. Automated checks, not a guarantee.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Public testing. Not financial advice.</p>
+    <p class="updated" id="updated">Loading</p>
+    <noscript><p>This page needs JavaScript for the live list.</p></noscript>
+  </footer>
+</div>
+</body>
+</html>

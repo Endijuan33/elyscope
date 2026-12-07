@@ -1,9 +1,9 @@
 /*
  * The Elyscope home page: hero, live counters, how it works, the latest
- * decisions in plain words, the Builders List, and a small teaser of the
- * live terminal (the agent wallet and its key numbers). The full terminal
- * lives on /terminal. Refreshes every 12 seconds (state each time, the rest
- * every third time).
+ * decisions in plain words, a short Builders List preview (the full list is
+ * on /builders), and a small teaser of the live terminal (the agent wallet
+ * and its key numbers). The full terminal lives on /terminal. Refreshes
+ * every 12 seconds (state each time, the rest every third time).
  */
 'use strict';
 
@@ -14,6 +14,7 @@
   let state = null;
   let tick = 0;
   let backoff = 0;
+  const PREVIEW = 4;
 
   function empty(box, text) {
     box.appendChild(h('p', { class: 'empty', text }));
@@ -102,12 +103,12 @@
   function renderBuilders(data) {
     const box = E.clear($('builders-list'));
     const list = (data && data.builders) || [];
-    $('builders-note').textContent = list.length ? E.plural(list.length, 'project') : '';
     if (!list.length) {
       box.appendChild(h('p', { class: 'empty-line', text: 'No builder has passed all checks yet. Elyscope keeps watching.' }));
       return;
     }
-    for (const b of list) {
+    // A short preview: the newest few. The full list, with search and sort, is on /builders.
+    for (const b of list.slice(0, PREVIEW)) {
       const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
       const checked = E.isUnknown(b.checkedAt) ? E.UNKNOWN : E.day(b.checkedAt);
       box.appendChild(

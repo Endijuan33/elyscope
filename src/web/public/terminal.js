@@ -354,7 +354,7 @@
       const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
       box.appendChild(item(E.tokenLabel(b.name, b.symbol, b.token), repo, 'Builder ' + b.builderScore, 'On-chain ' + b.onchainScore, [E.ext(b.githubUrl, 'GitHub'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')]));
     }
-    if (list.length > 6) box.appendChild(h('p', { class: 'p-more' }, h('a', { href: '/#builders', text: 'All ' + list.length + ' on the Builders List' })));
+    if (list.length > 6) box.appendChild(h('p', { class: 'p-more' }, h('a', { href: '/builders', text: 'All ' + list.length + ' on the Builders List' })));
   }
 
   // ---- trades and the profit chart

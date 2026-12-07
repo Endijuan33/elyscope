@@ -49,7 +49,7 @@ vi.mock('../../src/chain.js', async (importOriginal) => {
 
 import { db, now, useTestDb } from '../../src/db.js';
 import { setHypeUsdForTest } from '../../src/price.js';
-import { isSiteSignal, isVerifiedBuilder, plainReason } from '../../src/web/data.js';
+import { isSiteSignal, isVerifiedBuilder, notListedReason, plainReason } from '../../src/web/data.js';
 import { createWebServer, type WebOptions } from '../../src/web/server.js';
 import { insertAll, POOL, T } from '../posting/fixtures.js';
 
@@ -295,7 +295,28 @@ describe('JSON endpoints', () => {
       });
       expect(typeof j.builders[0].checkedAt).toBe('number');
       // skipped = refused + skipped on chain + passes without GitHub + red flags
-      expect(j.counters).toEqual({ scanned: 7, skipped: 5, buildersVerified: 1 });
+      expect(j.counters).toEqual({ scanned: 7, skipped: 5, buildersVerified: 1, signals: 2 });
+      // Recently checked, not listed: every pass whose builder check is stored but did not make the list.
+      expect(j.notListed.map((r: { token: string; verdict: string; why: string }) => [r.token, r.verdict, r.why])).toEqual([
+        [T.noGithub, 'none', 'no GitHub link found'],
+        [T.redFlag, 'red_flag', 'repo forked yesterday, one commit'],
+        [T.unknown, 'unknown', 'GitHub could not be read, so the builder is not verified'],
+        [T.lowScore, 'none', 'no GitHub link found'],
+        [T.nasty, 'ok', 'no usable GitHub link'],
+      ]);
+      expect(j.notListed[1]).toMatchObject({
+        name: 'NotInEmploymentEducationTraining',
+        builderScore: 12,
+        onchainScore: 71,
+        githubUrl: 'https://github.com/neet-dev/neet',
+        montraUrl: `https://montramarkets.xyz/token/${T.redFlag}`,
+        dexscreenerUrl: `https://dexscreener.com/elysium/${POOL.redFlag}`,
+      });
+      expect(typeof j.notListed[0].checkedAt).toBe('number');
+      // An unsafe link is never served, refused launches never reach the builder check.
+      expect(j.notListed[4].githubUrl).toBeNull();
+      expect(j.notListed.map((r: { token: string }) => r.token)).not.toContain(T.refused);
+      expect(JSON.stringify(j.notListed)).not.toMatch(/github api failed|javascript:/);
       // A stored handle that is not a plain X handle never becomes a link.
       db().prepare('update signals set builder_facts = ? where token = ?').run(JSON.stringify({ context: { handle: 'evil.example/x' } }), T.good);
       expect(JSON.parse((await call(own.port, '/builders.json')).body).builders[0].xUrl).toBeNull();
@@ -304,6 +325,37 @@ describe('JSON endpoints', () => {
       db().prepare('update signals set builder_facts = ? where token = ?').run(facts.builder_facts, T.good);
       await own.close();
     }
+  });
+
+  it('notListedReason: why a checked pass is not on the list, in plain words', () => {
+    const facts = (checks: Record<string, unknown>) => JSON.stringify({ checks });
+    const weak = {
+      builder_verdict: 'weak',
+      builder_reasons: JSON.stringify(['2 contributors', 'thin history: 3 commits on 1 days']),
+      github_url: 'https://github.com/a/b',
+    };
+    // The first failed step in check order, never popularity.
+    expect(
+      notListedReason({
+        ...weak,
+        builder_facts: facts({
+          exists: { pass: true, reason: 'public repo' },
+          popularity: { pass: false, reason: '0 stars, 0 forks' },
+          commits: { pass: false, reason: 'thin history: 3 commits on 1 days' },
+          license: { pass: false, reason: 'no license' },
+        }),
+      }),
+    ).toBe('thin history: 3 commits on 1 days');
+    expect(notListedReason({ ...weak, builder_facts: null })).toBe('too little builder evidence on GitHub');
+    expect(notListedReason({ ...weak, builder_facts: '{not json' })).toBe('too little builder evidence on GitHub');
+    // Outside text in a reason is cleaned like every other public text.
+    expect(
+      notListedReason({ ...weak, builder_facts: facts({ readme: { pass: false, reason: 'see https://evil.example/x now' } }) }),
+    ).not.toContain('https://');
+    expect(notListedReason({ builder_verdict: 'red_flag', builder_reasons: null, builder_facts: null, github_url: null })).toBe('builder red flag');
+    expect(notListedReason({ builder_verdict: 'none', builder_reasons: '["no github link found"]', builder_facts: null, github_url: null })).toBe(
+      'no GitHub link found',
+    );
   });
 
   it('isVerifiedBuilder: only an on-chain pass with verdict ok and a safe GitHub link', () => {
@@ -479,8 +531,8 @@ describe('JSON endpoints', () => {
 });
 
 describe('pages and static files', () => {
-  it('serves /, /terminal and /signals with a strict CSP and no secret', async () => {
-    for (const path of ['/', '/terminal', '/terminal/', '/signals']) {
+  it('serves /, /terminal, /builders and /signals with a strict CSP and no secret', async () => {
+    for (const path of ['/', '/terminal', '/terminal/', '/builders', '/builders/', '/signals']) {
       const r = await call(srv.port, path);
       expect(r.status).toBe(200);
       expect(r.headers['content-type']).toBe('text/html; charset=utf-8');
@@ -505,6 +557,7 @@ describe('pages and static files', () => {
       '/common.js': 'text/javascript; charset=utf-8',
       '/home.js': 'text/javascript; charset=utf-8',
       '/terminal.js': 'text/javascript; charset=utf-8',
+      '/builders.js': 'text/javascript; charset=utf-8',
       '/signals.js': 'text/javascript; charset=utf-8',
       '/logo.png': 'image/png',
       '/hero-eye.png': 'image/png',
@@ -529,28 +582,44 @@ describe('pages and static files', () => {
 
   it('pages are written for visitors: no raw JSON links, API URLs or internal switch names', () => {
     const dir = join(ROOT, 'src', 'web', 'public');
-    for (const f of ['index.html', 'terminal.html', 'signals.html', 'home.js', 'terminal.js', 'signals.js']) {
+    for (const f of ['index.html', 'terminal.html', 'builders.html', 'signals.html', 'home.js', 'terminal.js', 'builders.js', 'signals.js']) {
       const src = readFileSync(join(dir, f), 'utf8');
       expect(src, f).not.toMatch(/href="\/[a-z]+\.json/);
       expect(src, f).not.toMatch(/verifyTradesUrl|eth_getBalance|usdSource|DRY RUN|KILL|Montra API:/);
     }
   });
 
-  it('every page links Home, Terminal and Signals, and the home page sends Live terminal to /terminal', async () => {
-    for (const path of ['/', '/terminal', '/signals']) {
+  it('every page links Home, Terminal, Builders and Signals, and the home page sends Live terminal to /terminal', async () => {
+    const current: Record<string, string> = { '/': '/', '/terminal': '/terminal', '/builders': '/builders', '/signals': '/signals' };
+    for (const path of Object.keys(current)) {
       const body = (await call(srv.port, path)).body;
       const nav = /<nav class="nav"[^>]*>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
-      expect([...nav.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['/', '/terminal', '/signals']);
+      expect([...nav.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['/', '/terminal', '/builders', '/signals']);
       expect(nav.match(/aria-current="page"/g), path).toHaveLength(1);
+      expect(nav, path).toContain(`<a href="${current[path]}" aria-current="page">`);
     }
     const home = (await call(srv.port, '/')).body;
     expect(home).toMatch(/<a class="btn primary" href="\/terminal">Live terminal<\/a>/);
+    // The Builders List button and the home preview's link go to the full page.
+    expect(home).toContain('<a class="btn" href="/builders">Builders List</a>');
+    expect(home).toMatch(/id="h-builders">Builders List<\/h2><a class="more" href="\/builders">/);
+    expect(home).not.toContain('href="#builders"');
     expect(home).toContain('<script src="/home.js" defer></script>');
     const term = (await call(srv.port, '/terminal')).body;
     expect(term).toContain('<script src="/terminal.js" defer></script>');
     expect(term).toContain('Public testing. Not financial advice.');
     for (const id of ['feed', 'pulse-bars', 'kpis', 'agent-addr', 'positions', 'activity', 'trades', 'decisions', 'burns', 'settlements']) {
       expect(term, id).toContain(`id="${id}"`);
+    }
+    const builders = (await call(srv.port, '/builders')).body;
+    expect(builders).toContain('<title>Elysium Builders List</title>');
+    expect(builders).toContain('<h1 id="h-builders">Elysium Builders List</h1>');
+    expect(builders).toContain('<script src="/builders.js" defer></script>');
+    expect(builders).toContain('<body class="term">');
+    expect(builders).toContain('Public testing. Not financial advice.');
+    expect(builders).toContain('No builder has passed all checks yet.');
+    for (const id of ['head-counts', 'list', 'list-search', 'list-empty', 'rules-onchain', 'rules-builder', 'recent', 'updated']) {
+      expect(builders, id).toContain(`id="${id}"`);
     }
   });
 

@@ -5,7 +5,7 @@
  * - JSON: /signals.json /state.json /trades.json /decisions.json /burns.json /settlements.json
  *   /builders.json (the Builders List) /activity.json (latest decisions in plain words)
  *   /pulse.json (new launches per hour)
- * - Pages: / (home), /terminal and /signals, plus a fixed list of static files loaded at start
+ * - Pages: / (home), /terminal, /builders (the Builders List) and /signals, plus a fixed list of static files loaded at start
  *   (no path from the URL ever reaches the filesystem).
  * - Per-IP token bucket (about 60 requests a minute), a short in-memory cache per
  *   endpoint (and one computation at a time per endpoint), security headers with a
@@ -89,10 +89,13 @@ const STATIC_ROUTES: Record<string, string> = {
   '/signals/': 'signals.html',
   '/terminal': 'terminal.html',
   '/terminal/': 'terminal.html',
+  '/builders': 'builders.html',
+  '/builders/': 'builders.html',
   '/app.css': 'app.css',
   '/common.js': 'common.js',
   '/home.js': 'home.js',
   '/terminal.js': 'terminal.js',
+  '/builders.js': 'builders.js',
   '/signals.js': 'signals.js',
   '/logo.png': 'logo.png',
   '/hero-eye.png': 'hero-eye.png',

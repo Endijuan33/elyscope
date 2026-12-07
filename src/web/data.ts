@@ -13,7 +13,7 @@ import { db, now } from '../db.js';
 import { capitalInWei, openPositions, paperBalanceWei, sellValueWei, takenOutWei, walletBalanceWei } from '../ledger.js';
 import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
 import { asVerdict, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
-import { isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
+import { cleanText, defang, isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
 import { hypeUsd } from '../price.js';
 import { loadRisk } from '../risk.js';
 import { isKilled, isPaused } from '../state.js';
@@ -348,9 +348,96 @@ export interface Counters {
   skipped: number;
   /** Entries on the Builders List. */
   buildersVerified: number;
+  /** Launches the site shows as signals (see isSiteSignal). */
+  signals: number;
 }
 
-export function buildersJson(limit = 100) {
+/** The builder check steps in the order they run (mirrors BUILDER_ORDER in src/builder/checks.ts, without popularity). */
+const BUILDER_STEPS = ['exists', 'matches', 'fork', 'age', 'commits', 'contributors', 'activity', 'readme', 'ci', 'license'] as const;
+
+/** The first builder check that failed, from the stored builder facts (builder_facts.checks), or null. */
+function firstFailedCheck(facts: unknown): string | null {
+  let v: unknown = null;
+  try {
+    v = typeof facts === 'string' ? JSON.parse(facts) : null;
+  } catch {
+    v = null;
+  }
+  const checks = v && typeof v === 'object' ? (v as { checks?: unknown }).checks : null;
+  if (!checks || typeof checks !== 'object') return null;
+  for (const name of BUILDER_STEPS) {
+    const c = (checks as Record<string, unknown>)[name];
+    if (c && typeof c === 'object' && (c as { pass?: unknown }).pass === false) {
+      const reason = publicText(defang(cleanText((c as { reason?: unknown }).reason, 160)), 160);
+      if (reason) return reason;
+    }
+  }
+  return null;
+}
+
+export interface NotListedRow {
+  token: string;
+  name: string | null;
+  symbol: string | null;
+  checkedAt: number | Unknown;
+  /** The builder verdict as stored ('ok' only when the GitHub link was not usable). */
+  verdict: string;
+  /** Why it is not on the list, in plain words. */
+  why: string;
+  builderScore: number | Unknown;
+  onchainScore: number | Unknown;
+  githubUrl: string | null;
+  montraUrl: string;
+  dexscreenerUrl: string | null;
+}
+
+/** Why a checked on-chain pass is not on the Builders List, in plain words for a visitor. */
+export function notListedReason(row: Pick<SignalRow, 'builder_verdict' | 'builder_reasons' | 'builder_facts' | 'github_url'>): string {
+  const v = asVerdict(row.builder_verdict);
+  if (v === 'none') return 'no GitHub link found';
+  if (v === 'unknown') return 'GitHub could not be read, so the builder is not verified';
+  if (v === 'red_flag') return publicText(parseReasons(row.builder_reasons, 1, 160)[0], 160) ?? 'builder red flag';
+  if (v === 'weak') return firstFailedCheck(row.builder_facts) ?? 'too little builder evidence on GitHub';
+  if (v === 'ok' && safeGithubUrl(row.github_url) === null) return 'no usable GitHub link';
+  return UNKNOWN;
+}
+
+/**
+ * The latest on-chain passes that reached the builder check but are not on the list, newest
+ * check first, so a visitor sees the list is alive while it is empty.
+ */
+function recentlyNotListed(limit: number): NotListedRow[] {
+  if (limit <= 0) return [];
+  const rows = (
+    db()
+      .prepare(
+        `select * from signals where onchain_status = 'pass' and builder_verdict is not null
+         order by coalesce(builder_checked_at, scanned_at) desc, token asc limit ?`,
+      )
+      .all(limit * 4) as SignalRow[]
+  )
+    .filter((r) => asVerdict(r.builder_verdict) !== null && !isVerifiedBuilder(r))
+    .slice(0, limit);
+  const pools = dexscreenerLinks(rows.map((r) => r.token));
+  return rows.map((row) => {
+    const v = signalView(row);
+    return {
+      token: v.token,
+      name: v.name,
+      symbol: v.symbol,
+      checkedAt: v.builder.checkedAt ?? UNKNOWN,
+      verdict: v.builder.verdict ?? UNKNOWN,
+      why: notListedReason(row),
+      builderScore: v.builder.score ?? UNKNOWN,
+      onchainScore: v.onchain.score ?? UNKNOWN,
+      githubUrl: v.builder.githubUrl,
+      montraUrl: montraTokenUrl(v.token),
+      dexscreenerUrl: pools.get(v.token) ?? null,
+    };
+  });
+}
+
+export function buildersJson(limit = 100, notListedLimit = 6) {
   const rows = (
     db()
       .prepare(
@@ -364,6 +451,7 @@ export function buildersJson(limit = 100) {
     scanned: c.scanned,
     skipped: c.refused + c.skipped + c.noGithub + c.redFlag,
     buildersVerified: rows.length,
+    signals: c.signals,
   };
   const pools = dexscreenerLinks(rows.slice(0, limit).map((r) => r.token));
   const builders = rows.slice(0, limit).map((row) => {
@@ -383,7 +471,7 @@ export function buildersJson(limit = 100) {
       dexscreenerUrl: pools.get(v.token) ?? null,
     };
   });
-  return { generatedAt: now(), count: builders.length, counters, builders };
+  return { generatedAt: now(), count: builders.length, counters, builders, notListed: recentlyNotListed(notListedLimit) };
 }
 
 // ---------------------------------------------------------------------------

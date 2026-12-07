@@ -512,3 +512,52 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
   .t-bar .brand img { width: 32px; }
   .t-bar .nav a { padding: 6px 8px; }
 }
+
+/* ------------------------------------------------------------------------
+   /builders: the Builders List in the terminal's panel layout. */
+.t-tab[aria-pressed="true"] { color: var(--accent); border-color: rgba(23, 164, 178, 0.6); background: rgba(23, 164, 178, 0.12); }
+.st-good { color: var(--good); }
+.st-warn { color: var(--warn); }
+.b-table .b-addr-in { display: inline-flex; align-items: center; gap: var(--s2); white-space: nowrap; }
+.b-table .b-gh-in { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.b-table .b-gh a { overflow-wrap: anywhere; }
+.b-table .b-gh-in a + a { font-size: 12px; }
+.b-table .b-on, .b-table .b-bld { font-weight: 700; white-space: nowrap; }
+.b-table .b-chk { white-space: nowrap; color: #c9d8e0; }
+.b-table .b-ev { font-size: 12px; color: #c9d8e0; min-width: 180px; max-width: 320px; overflow-wrap: anywhere; }
+.b-table .b-st { white-space: nowrap; font-size: 12px; }
+.b-empty { display: flex; align-items: flex-start; gap: var(--s4); padding: var(--s5) 14px; }
+.b-empty-eye { width: 28px; height: 28px; margin-top: 2px; }
+.b-empty-title { font-size: 17px; font-weight: 650; }
+.b-empty-text { color: var(--sub); font-size: var(--fs-small); margin-top: var(--s1); max-width: 560px; }
+.b-needs .p-mini:first-child { margin-top: 0; }
+.b-rules { margin: var(--s2) 0 0; padding: 0; list-style: none; font-size: var(--fs-small); }
+.b-rules li { position: relative; padding: 3px 0 3px 18px; color: #c9d8e0; }
+.b-rules li::before { content: ""; position: absolute; left: 2px; top: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.b-note { font-size: 12px; color: var(--sub); margin-top: var(--s2); line-height: 1.5; }
+.b-why-label { font-weight: 650; }
+
+/* phones: each builder becomes a stacked card */
+@media (max-width: 759px) {
+  .b-table tbody tr {
+    grid-template-areas: "proj proj st" "addr addr addr" "gh gh gh" "on bld chk" "ev ev ev" "links links links";
+    padding: 12px 14px;
+  }
+  .b-table .b-proj { grid-area: proj; }
+  .b-table .b-st { grid-area: st; text-align: right; }
+  .b-table .b-addr { grid-area: addr; }
+  .b-table .b-gh { grid-area: gh; }
+  .b-table .r.b-on { grid-area: on; text-align: left; }
+  .b-table .r.b-bld { grid-area: bld; text-align: left; }
+  .b-table .b-chk { grid-area: chk; }
+  .b-table .b-ev { grid-area: ev; max-width: none; min-width: 0; }
+  .b-table .r.b-links { grid-area: links; text-align: left; }
+  .b-table .b-gh-in { flex-direction: row; flex-wrap: wrap; gap: 0 var(--s3); }
+  .b-empty { padding: var(--s4) 14px; }
+}
+
+/* narrow phones: four nav links and the brand word do not fit side by side, the logo stays */
+@media (max-width: 439px) {
+  .brand .word { display: none; }
+  .nav a, .t-bar .nav a { padding: 6px 7px; font-size: 14px; }
+}
