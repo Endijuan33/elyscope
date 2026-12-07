@@ -757,7 +757,7 @@
     const box = E.clear($('trades'));
     const list = (data && data.trades) || [];
     $('trades-count').textContent = String(list.length);
-    if (!list.length) return empty(box, 'No trades yet. The agent buys fresh on-chain passes, small and within hard limits, after the call is posted.');
+    if (!list.length) return empty(box, 'No trades yet. The agent buys only fresh on-chain passes with a confirmed GitHub builder, $10 each within hard limits, after the call is posted.');
     for (const t of list) {
       const buy = t.side === 'buy';
       const title = [h('span', { class: 'side ' + (buy ? 'buy' : 'sell'), text: buy ? 'Buy' : 'Sell' }), ' ', E.tokenLabel(t.name, t.symbol, t.token)];

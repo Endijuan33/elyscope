@@ -77,8 +77,34 @@ function offenders(pattern: RegExp, allowed: readonly string[]): string[] {
 describe('static: only the send function can sign', () => {
   const SIGNING = /\b(createWalletClient|privateKeyToAccount|sendTransaction|writeContract|signTransaction)\b/;
 
-  it('the signing APIs appear nowhere in src/ or scripts/ outside src/sender.ts and scripts/gen-wallets.ts', () => {
-    expect(offenders(SIGNING, ['src/sender.ts', 'scripts/gen-wallets.ts'])).toEqual([]);
+  it('the signing APIs appear nowhere in src/ or scripts/ outside src/sender.ts and the two key scripts', () => {
+    // gen-wallets and rotate-agent only derive public addresses from the keys they write to .env.
+    expect(offenders(SIGNING, ['src/sender.ts', 'scripts/gen-wallets.ts', 'scripts/rotate-agent.ts'])).toEqual([]);
+    expect(readFileSync(join(ROOT, 'scripts/rotate-agent.ts'), 'utf8')).not.toMatch(/\b(createWalletClient|sendTransaction|writeContract|signTransaction|sendTx)\b/);
+  });
+
+  it("the rotation purposes 'liquidate' and 'sweep' are used only by the owner's scripts/liquidate-old.ts", () => {
+    expect(offenders(/purpose:\s*'(liquidate|sweep)'/, ['scripts/liquidate-old.ts'])).toEqual([]);
+    expect(offenders(/'(liquidate|sweep)'/, ['src/sender.ts', 'scripts/liquidate-old.ts'])).toEqual([]);
+    expect(readFileSync(join(ROOT, 'scripts/liquidate-old.ts'), 'utf8')).toMatch(/purpose: 'liquidate'/);
+    expect(readFileSync(join(ROOT, 'scripts/liquidate-old.ts'), 'utf8')).toMatch(/purpose: 'sweep'/);
+  });
+
+  it('the AGENT_OLD role appears only in env/config/sender and the rotation scripts; no service imports them', () => {
+    expect(
+      offenders(/\bAGENT_OLD\b/, ['src/env.ts', 'src/config.ts', 'src/sender.ts', 'scripts/rotate-agent.ts', 'scripts/liquidate-old.ts']),
+    ).toEqual([]);
+    expect(offenders(/(from\s+|import\()['"][^'"]*(liquidate-old|rotate-agent|reset-ledger)/, [])).toEqual([]);
+  });
+
+  it('only the liquidate-old package script holds the AGENT_OLD key; no systemd unit does', () => {
+    const scripts = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string> }).scripts;
+    const withOld = Object.entries(scripts).filter(([, cmd]) => /ELYSCOPE_KEY_ROLES=[^\s]*AGENT_OLD/.test(cmd));
+    expect(withOld).toEqual([['liquidate-old', 'ELYSCOPE_KEY_ROLES=AGENT_OLD tsx scripts/liquidate-old.ts']]);
+    expect(scripts['rotate-agent']).not.toMatch(/ELYSCOPE_KEY_ROLES/);
+    expect(scripts['reset-ledger']).not.toMatch(/ELYSCOPE_KEY_ROLES/);
+    const units = join(ROOT, 'deploy', 'systemd');
+    for (const f of readdirSync(units)) expect(readFileSync(join(units, f), 'utf8'), f).not.toMatch(/AGENT_OLD|liquidate-old/);
   });
 
   it('the scan really sees them where they are (it is not a no-op)', () => {

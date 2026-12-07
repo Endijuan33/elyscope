@@ -69,6 +69,7 @@ const schema = z.object({
   GITHUB_TOKEN: optional,
 
   AGENT_ADDRESS: optionalAddress,
+  AGENT_OLD_ADDRESS: optionalAddress,
   BUYBACK_ADDRESS: optionalAddress,
   DEPLOYER_ADDRESS: optionalAddress,
   TEST_BUYBACK_ADDRESS: optionalAddress,
@@ -105,6 +106,7 @@ const rpcUrls = [
 
 const wallets: Record<WalletRole, Address | undefined> = {
   AGENT: addr(e.AGENT_ADDRESS),
+  AGENT_OLD: addr(e.AGENT_OLD_ADDRESS),
   BUYBACK: addr(e.BUYBACK_ADDRESS),
   DEPLOYER: addr(e.DEPLOYER_ADDRESS),
   TEST_BUYBACK: addr(e.TEST_BUYBACK_ADDRESS),

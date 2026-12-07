@@ -4,8 +4,8 @@
  * burns, fee distribution and collection, settlement transfers, the token
  * launch, test transactions) calls sendTx(). Nothing else may create a wallet
  * client or touch a private key: a test asserts that `createWalletClient` and
- * `privateKeyToAccount` appear only here (and in scripts/gen-wallets.ts, which
- * only derives addresses).
+ * `privateKeyToAccount` appear only here (and in scripts/gen-wallets.ts and
+ * scripts/rotate-agent.ts, which only derive addresses).
  *
  * Checks, in order. The first failure refuses, and every attempt (refused,
  * simulated, sent) is written to the `sends` ledger:
@@ -27,11 +27,18 @@
  *      converted to HYPE with a logged price source.
  *   6. swaps: a fresh quoteExactIn, minAmountOut within the slippage cap,
  *      buyback clip size and price impact.
- *   7. gas reserve: balance after value and gas stays above the reserve.
+ *   7. gas reserve: balance after value and gas stays above the reserve. A
+ *      sweep instead: value plus gas never above the real balance.
  *   8. trade_sell with exits.neverSellAtLoss: the request carries the
  *      position's cost basis, and the decoded minAmountOut minus the sale's
  *      gas covers the entry value of the tokens sold, so the chain itself
  *      reverts a sale under entry.
+ *
+ * Owner-run wallet rotation (scripts/liquidate-old.ts, role AGENT_OLD only):
+ * 'liquidate' sells a token the old agent wallet holds through the pinned
+ * LaunchRouter to itself, under the slippage cap and deadline like every swap
+ * but NOT under neverSellAtLoss (the owner's explicit liquidation); 'sweep'
+ * moves its HYPE only to the configured AGENT_ADDRESS. KILL and DRY_RUN apply.
  *   9. simulation (eth_call) succeeds.
  *  10. it is sent only if DRY_RUN=false at startup AND DRY_RUN=false in .env
  *      right now AND KILL is still absent. Otherwise it is recorded as
@@ -93,7 +100,11 @@ export type Purpose =
   | 'launch'
   | 'self_test'
   | 'test_buy'
-  | 'test_sell';
+  | 'test_sell'
+  /** Owner-run only (scripts/liquidate-old.ts): sells a token AGENT_OLD holds, NOT under neverSellAtLoss. */
+  | 'liquidate'
+  /** Owner-run only (scripts/liquidate-old.ts): AGENT_OLD's HYPE to the configured AGENT_ADDRESS, never elsewhere. */
+  | 'sweep';
 
 export interface TxRequest {
   role: WalletRole;
@@ -138,7 +149,7 @@ export interface TxOutcome {
 const PURPOSE_ROLES: Record<Purpose, readonly WalletRole[]> = {
   trade_buy: ['AGENT'],
   trade_sell: ['AGENT'],
-  approve: ['AGENT', 'BUYBACK', 'TEST_TRADER'],
+  approve: ['AGENT', 'AGENT_OLD', 'BUYBACK', 'TEST_TRADER'],
   buyback_buy: ['BUYBACK'],
   burn: ['BUYBACK'],
   fee_distribute: ['AGENT', 'BUYBACK', 'TEST_AGENT', 'TEST_BUYBACK', 'TEST_TRADER'],
@@ -148,6 +159,8 @@ const PURPOSE_ROLES: Record<Purpose, readonly WalletRole[]> = {
   self_test: ['AGENT', 'BUYBACK', 'DEPLOYER'],
   test_buy: ['TEST_TRADER'],
   test_sell: ['TEST_TRADER'],
+  liquidate: ['AGENT_OLD'],
+  sweep: ['AGENT_OLD'],
 };
 
 const BLOCKED_WHEN_PAUSED: ReadonlySet<Purpose> = new Set<Purpose>([
@@ -157,10 +170,10 @@ const BLOCKED_WHEN_PAUSED: ReadonlySet<Purpose> = new Set<Purpose>([
   'launch',
   'test_buy',
 ]);
-const SWAPS: ReadonlySet<Purpose> = new Set<Purpose>(['trade_buy', 'trade_sell', 'buyback_buy', 'test_buy', 'test_sell']);
+const SWAPS: ReadonlySet<Purpose> = new Set<Purpose>(['trade_buy', 'trade_sell', 'buyback_buy', 'test_buy', 'test_sell', 'liquidate']);
 const BUYS: ReadonlySet<Purpose> = new Set<Purpose>(['trade_buy', 'buyback_buy', 'test_buy']);
 /** Purposes whose dry-run eth_call must succeed (native input only, a paper wallet can fund them by override). */
-const MUST_SIMULATE_IN_DRY_RUN: ReadonlySet<Purpose> = new Set<Purpose>(['launch', 'settle_transfer', 'self_test']);
+const MUST_SIMULATE_IN_DRY_RUN: ReadonlySet<Purpose> = new Set<Purpose>(['launch', 'settle_transfer', 'self_test', 'sweep']);
 const DEFAULT_GAS: Partial<Record<Purpose, bigint>> = { launch: 3_000_000n };
 
 type Verdict =
@@ -396,7 +409,8 @@ async function checkSwap(req: TxRequest, from: Address, value: bigint, data: Hex
   if ((req.purpose === 'trade_buy' || req.purpose === 'trade_sell') && eq(token, config.token)) {
     return no('the agent never trades the project token');
   }
-  if (req.purpose === 'trade_buy' || req.purpose === 'trade_sell') {
+  if (req.purpose === 'liquidate' && eq(token, config.token)) return no('liquidation never sells the project token');
+  if (req.purpose === 'trade_buy' || req.purpose === 'trade_sell' || req.purpose === 'liquidate') {
     if (!req.ref) return no('a trade needs ref = the token it swaps');
     if (!eq(req.ref, token)) return no('ref does not match the swapped token');
   }
@@ -687,6 +701,15 @@ async function checkPurpose(
     case 'launch':
       if (!eq(req.to, MONTRA.LaunchFactory)) return no('a launch only goes to the pinned LaunchFactory');
       return checkLaunch(value, data, risk);
+    case 'sweep': {
+      const agent = config.wallets.AGENT;
+      if (!agent) return no('AGENT_ADDRESS is not configured: nowhere to sweep to');
+      if (eq(agent, from)) return no('AGENT_ADDRESS equals AGENT_OLD_ADDRESS: rotate first');
+      if (!eq(req.to, agent)) return no('a sweep only goes to the configured AGENT_ADDRESS');
+      if (data !== '0x') return no('a sweep is a plain HYPE transfer');
+      if (value <= 0n) return no('a sweep moves a positive amount');
+      return { ok: true };
+    }
     case 'self_test':
       if (!eq(req.to, from)) return no('self_test must send to its own address');
       if (value !== 0n || data !== '0x') return no('self_test is a 0-value empty transaction');
@@ -779,7 +802,16 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
     // spends HYPE (buys, buybacks, transfers, launch) must leave the reserve untouched,
     // while a call that moves no value (sell, approve, burn, collect, distribute) only
     // needs to afford its own gas: a position can always be closed.
-    if (balance === null) {
+    if (req.purpose === 'sweep') {
+      // Owner-run sweep of a retired wallet: no reserve stays behind (nothing is left to
+      // exit), but never more than the balance minus this transfer's gas, in either mode.
+      if (balance === null) return refuse('wallet balance unknown: a sweep needs the real balance');
+      // The gas the transaction is signed with (1.2x the estimate, see below), so the node never refuses it for funds.
+      const signedGas = ((gasLimit * 12n) / 10n) * gasPrice;
+      if (value + signedGas > balance) {
+        return refuse(`sweep of ${formatEther(value)} HYPE plus gas ${formatEther(signedGas)} HYPE is above the balance ${formatEther(balance)} HYPE`);
+      }
+    } else if (balance === null) {
       if (!dryRun) return refuse('wallet balance unknown');
     } else if (value > 0n) {
       if (balance - value - gasCost < reserve) {

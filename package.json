@@ -27,7 +27,10 @@
     "verify-splitter": "tsx scripts/verify-splitter.ts",
     "preflight": "tsx scripts/preflight.ts",
     "self-test": "ELYSCOPE_KEY_ROLES=AGENT tsx scripts/self-test.ts",
-    "dryrun-report": "tsx scripts/dryrun-report.ts"
+    "dryrun-report": "tsx scripts/dryrun-report.ts",
+    "rotate-agent": "tsx scripts/rotate-agent.ts",
+    "liquidate-old": "ELYSCOPE_KEY_ROLES=AGENT_OLD tsx scripts/liquidate-old.ts",
+    "reset-ledger": "tsx scripts/reset-ledger.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",

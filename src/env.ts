@@ -36,6 +36,9 @@ export const ROOT = findRoot(dirname(fileURLToPath(import.meta.url)));
 
 export const WALLET_ROLES = [
   'AGENT',
+  // The agent wallet before a rotation (scripts/rotate-agent.ts). Only the owner's
+  // hand-run scripts/liquidate-old.ts holds its key (its sales and the sweep to AGENT).
+  'AGENT_OLD',
   'BUYBACK',
   'DEPLOYER',
   'TEST_BUYBACK',

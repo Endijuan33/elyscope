@@ -65,6 +65,9 @@ pnpm agent              # the trading agent (dry-run unless DRY_RUN=false)
 pnpm jobs               # fees, buyback and burn, weekly settlement, recap, alerts
 pnpm launch --dry-run   # launch table and simulation, never sends without --confirm
 pnpm preflight          # the go-live checklist
+pnpm rotate-agent       # on the server only: a fresh AGENT wallet, the old one becomes AGENT_OLD
+pnpm liquidate-old      # owner only: sells what AGENT_OLD holds, sweeps its HYPE to AGENT (a table without --confirm)
+pnpm reset-ledger       # fresh books after a rotation: archives the database first (a dry run without --apply)
 pnpm test && pnpm typecheck && pnpm lint
 ```
 
