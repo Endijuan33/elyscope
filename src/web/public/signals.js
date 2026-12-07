@@ -20,13 +20,13 @@
     return typeof b.score === 'number' ? word + ', ' + b.score : word;
   }
 
-  /** Compact market cap: $9.7k, $1.2M. Null when unknown. */
-  function mcap(v) {
-    if (E.isUnknown(v) || typeof v !== 'number' || !isFinite(v)) return null;
-    if (v >= 1e9) return '$' + (v / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
-    if (v >= 1e6) return '$' + (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-    if (v >= 1e3) return '$' + (v / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
-    return '$' + Math.round(v);
+  const mcap = E.mcap;
+  let live = null;
+
+  /** "2.4x" in its tone, or unknown. */
+  function multipleSpan(n) {
+    const m = E.multiple(n.multiple);
+    return h('span', { class: m ? m.cls : 'muted', title: E.multipleTitle(n, live), text: m ? m.text : E.UNKNOWN });
   }
 
   function liquidity(n) {
@@ -56,7 +56,9 @@
         E.fact('Holders', E.int(n.holders)),
         E.fact('Top 10 hold', E.pct(n.top10Pct)),
         E.fact('Creator holds', E.pct(n.creatorPct)),
-        E.fact('Market cap', mcap(n.marketCapUsd) || E.UNKNOWN),
+        E.fact('MCap at scan', mcap(n.marketCapUsd) || E.UNKNOWN),
+        E.fact('MCap now', mcap(n.marketCapNowUsd) || E.UNKNOWN),
+        h('div', { class: 'fact' }, h('dt', { text: 'x', title: 'From the lowest call, or from the scan if there was no call' }), h('dd', { class: 'num' }, multipleSpan(n))),
         E.fact('Liquidity', liquidity(n)),
       ),
       firstReason ? h('p', { class: 'card-note', text: E.plain(firstReason) }) : null,
@@ -67,6 +69,7 @@
         E.ext(sg.dexscreenerUrl, 'DexScreener'),
         E.ext(sg.montraUrl, 'Montra'),
         repo ? E.ext(b.githubUrl, 'GitHub ' + repo) : null,
+        E.ext(sg.xUrl, 'X profile'),
         sg.post && sg.post.telegramUrl ? E.ext(sg.post.telegramUrl, 'Telegram post') : null,
         sg.post && sg.post.xUrl ? E.ext(sg.post.xUrl, 'X post') : null,
       ),
@@ -74,6 +77,7 @@
   }
 
   function render(data) {
+    if (data && data.liveMarket && !E.isUnknown(data.liveMarket)) live = data.liveMarket;
     const box = E.clear($('list'));
     const list = (data && data.signals) || [];
     const line = E.clear($('count-line'));
@@ -113,8 +117,11 @@
       const st = scanStatus(sg);
       const first = ((sg.onchain && sg.onchain.reasons) || [])[0];
       const reason = first && !sg.isSignal ? E.plain(first).replace(/^(refused|skipped|skip):\s*/i, '') : null;
-      const cap = mcap(sg.numbers && sg.numbers.marketCapUsd);
-      const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub')].filter(Boolean);
+      const n = sg.numbers || {};
+      const cap = mcap(n.marketCapUsd);
+      const capNow = mcap(n.marketCapNowUsd);
+      const m = E.multiple(n.multiple);
+      const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub'), E.ext(sg.xUrl, 'X')].filter(Boolean);
       box.appendChild(
         h(
           'div',
@@ -123,7 +130,17 @@
             'div',
             { class: 'row-main' },
             h('div', { class: 'row-title', text: E.tokenLabel(sg.name, sg.symbol, sg.token) }),
-            h('div', { class: 'row-sub' }, h('span', { class: st.cls, text: st.text }), reason ? ': ' + reason : null, cap ? ', MCap ' + cap : null, ', ', E.time(sg.scannedAt)),
+            h(
+              'div',
+              { class: 'row-sub' },
+              h('span', { class: st.cls, text: st.text }),
+              reason ? ': ' + reason : null,
+              cap ? ', MCap at scan ' + cap : null,
+              capNow ? ', now ' + capNow : null,
+              capNow && m ? [' (', h('span', { class: m.cls, text: m.text }), ')'] : null,
+              ', ',
+              E.time(sg.scannedAt),
+            ),
           ),
           links.length ? h('div', { class: 'row-side side-links' }, links) : null,
         ),

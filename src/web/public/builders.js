@@ -55,6 +55,20 @@
     return h('td', { class: cls, 'data-label': label || null }, ...children);
   }
 
+  /** Market cap now with the multiple since the scan, or unknown. */
+  function capNowCell(b) {
+    const now = E.mcap(b.marketCapNowUsd);
+    if (!now) return h('span', { class: 'muted', title: 'No fresh market cap right now', text: E.UNKNOWN });
+    const m = E.multiple(b.multiple);
+    const at = E.mcap(b.marketCapUsd);
+    return h(
+      'div',
+      { class: 'b-cap-in' },
+      h('span', { title: at ? 'At scan ' + at : 'Market cap at scan unknown', text: now }),
+      h('span', { class: 'b-mult ' + (m ? m.cls : 'muted'), title: E.multipleTitle(b, data && data.liveMarket), text: m ? m.text : 'x unknown' }),
+    );
+  }
+
   function builderRow(b) {
     const repo = repoName(b.githubUrl);
     const st = STATUS[b.status] || { label: b.status || E.UNKNOWN, cls: 'st-muted', title: null };
@@ -71,6 +85,7 @@
       ),
       td('r b-on num ' + scoreTone(b.onchainScore), 'On-chain', scoreText(b.onchainScore)),
       td('r b-bld num ' + scoreTone(b.builderScore), 'Builder', scoreText(b.builderScore)),
+      td('r b-now num', 'MCap now', capNowCell(b)),
       td('b-chk', 'Checked', E.time(b.checkedAt)),
       td('b-ev', 'Main evidence', E.isUnknown(b.evidence) ? h('span', { class: 'muted', text: E.UNKNOWN }) : E.plain(b.evidence)),
       td('b-st', null, h('span', { class: 'st ' + st.cls, title: st.title, text: st.label })),
@@ -108,7 +123,7 @@
     if (!all.length) return;
     const shown = sorted(all.filter((b) => matches(b, query)));
     if (!shown.length) {
-      body.appendChild(h('tr', { class: 'none' }, h('td', { colspan: '9', text: 'No builder matches "' + query + '".' })));
+      body.appendChild(h('tr', { class: 'none' }, h('td', { colspan: '10', text: 'No builder matches "' + query + '".' })));
       return;
     }
     for (const b of shown) body.appendChild(builderRow(b));

@@ -56,14 +56,7 @@
     box.appendChild(h('p', { class: 'p-empty', text }));
   }
 
-  /** Compact market cap: $9.7k, $1.2M. Null when unknown. */
-  function mcap(v) {
-    if (E.isUnknown(v) || typeof v !== 'number' || !isFinite(v)) return null;
-    if (v >= 1e9) return '$' + (v / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
-    if (v >= 1e6) return '$' + (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
-    if (v >= 1e3) return '$' + (v / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
-    return '$' + Math.round(v);
-  }
+  const mcap = E.mcap;
 
   /** Short age: 4m, 3h, 2d. */
   function age(sec) {
@@ -196,27 +189,40 @@
     return h('span', { class: 'tone-' + E.builderTone(b), text: E.builderText(b).replace(/^Builder /, '') });
   }
 
+  /** The project's X profile as a short "X" link. */
+  function xLink(url) {
+    const a = E.ext(url, 'X');
+    if (a) a.setAttribute('title', 'The project on X');
+    return a;
+  }
+
   function feedRow(sg) {
     const st = scanStatus(sg);
     const onchain = sg.onchain || {};
     const score = typeof onchain.score === 'number' ? onchain.score : null;
     const launched = E.isUnknown(sg.launchedAt) ? null : Number(sg.launchedAt);
     const fresh = launched !== null && Date.now() / 1000 - launched < HOUR;
-    const cap = mcap(sg.numbers && sg.numbers.marketCapUsd);
+    const n = sg.numbers || {};
+    const cap = mcap(n.marketCapUsd);
+    const capNow = mcap(n.marketCapNowUsd);
+    const mult = E.multiple(n.multiple);
+    const live = feeds.all && feeds.all.liveMarket;
     const name = h('div', { class: 'tk' }, h('span', { class: 'tk-sym', text: ticker(sg) }), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'tk-name', text: sg.name }) : null);
     name.setAttribute('title', sg.token);
-    const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub')].filter(Boolean);
+    const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub'), xLink(sg.xUrl)].filter(Boolean);
     const why = sg.why && sg.why !== E.UNKNOWN ? sg.why : null;
     return h(
       'tr',
       { class: fresh ? 'fresh' : null },
       h('td', { class: 'c-tok' }, name),
       h('td', { class: 'c-age num', 'data-label': 'Age', title: launched ? 'Launched ' + E.when(launched) : 'Launch time unknown' }, launched ? age(launched) : E.UNKNOWN),
-      h('td', { class: 'c-cap num r', 'data-label': 'Market cap' }, cap || E.UNKNOWN),
+      h('td', { class: 'c-cap num r', 'data-label': 'MCap at scan', title: 'Market cap when Elyscope scanned it' }, cap || E.UNKNOWN),
+      h('td', { class: 'c-now num r', 'data-label': 'MCap now', title: capNow ? 'Market cap now, read ' + E.ago(n.mcapNowAt) : 'No fresh market cap right now' }, capNow || E.UNKNOWN),
+      h('td', { class: 'c-mult num r ' + (mult ? mult.cls : 'tone-muted'), 'data-label': 'Multiple', title: E.multipleTitle(n, live) }, mult ? mult.text : E.UNKNOWN),
       h('td', { class: 'c-score num r ' + scoreTone(score), 'data-label': 'Score', title: 'On-chain score, 0 to 100' }, score === null ? E.UNKNOWN : String(score)),
       h('td', { class: 'c-bld', 'data-label': 'Builder' }, builderCell(sg)),
       h('td', { class: 'c-st' }, h('span', { class: 'st ' + st.cls, text: st.text }), why ? h('span', { class: 'c-why', text: why }) : null),
-      h('td', { class: 'c-links r' }, links.length ? links : h('span', { class: 'tone-muted', text: 'no links yet' })),
+      h('td', { class: 'c-links r' }, links.length ? h('div', { class: 'c-links-in' }, links) : h('span', { class: 'tone-muted', text: 'no links yet' })),
     );
   }
 
@@ -256,7 +262,7 @@
     if (tab === 'all' || tab === 'refused' || tab === 'skip') note.textContent = 'Latest ' + ((all && all.count) || 0) + (typeof total === 'number' ? ' of ' + E.int(total) + ' scanned launches' : ' scanned launches') + (query ? ', matching your search' : '') + '.';
     else note.textContent = (tab === 'signal' ? 'Launches with every check passed and a GitHub repo.' : 'Every launch that passed the on-chain checks.') + (query ? ' Matching your search.' : '');
     if (!list.length) {
-      body.appendChild(h('tr', { class: 'none' }, h('td', { colspan: '7', text: query ? 'Nothing matches your search.' : EMPTY[tab] })));
+      body.appendChild(h('tr', { class: 'none' }, h('td', { colspan: '9', text: query ? 'Nothing matches your search.' : EMPTY[tab] })));
       return;
     }
     const shownRows = expanded || query ? list : list.slice(0, FIRST_ROWS);
@@ -267,7 +273,7 @@
         expanded = true;
         renderFeed();
       });
-      body.appendChild(h('tr', { class: 'more' }, h('td', { colspan: '7' }, more)));
+      body.appendChild(h('tr', { class: 'more' }, h('td', { colspan: '9' }, more)));
     }
   }
 
@@ -292,6 +298,15 @@
     return h('span', { class: 'tone-' + E.builderTone(b), text: E.builderText(b) });
   }
 
+  /** "Cost 0.16 HYPE" plus the market multiple from the lowest call when it is known. */
+  function positionSub(p, st) {
+    const cost = 'Cost ' + E.hype(p.costHype);
+    const m = E.multiple(p.multiple);
+    if (!m) return cost;
+    const x = h('span', { class: m.cls, title: E.multipleTitle(p, st.liveMarket), text: m.text });
+    return [cost, ', ', x];
+  }
+
   function renderWallet(st) {
     const a = st.agent || {};
     E.clear($('agent-addr')).appendChild(E.short(a.address, null, 8, 6));
@@ -314,7 +329,7 @@
           E.tokenLabel(p.name, p.symbol, p.token),
           dots('Opened ' + E.ago(p.openedAt), builderSpan(p.builder)),
           E.isUnknown(p.valueHype) ? 'value unknown' : E.hype(p.valueHype),
-          'Cost ' + E.hype(p.costHype),
+          positionSub(p, st),
           [E.ext(p.dexscreenerUrl, 'DexScreener'), E.ext(p.montraUrl, 'Montra')],
         ),
       );

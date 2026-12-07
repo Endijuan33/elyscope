@@ -12,11 +12,12 @@ import { config, type Address } from '../config.js';
 import { db, now } from '../db.js';
 import { capitalInWei, openPositions, paperBalanceWei, sellValueWei, takenOutWei, walletBalanceWei } from '../ledger.js';
 import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
-import { asVerdict, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
+import { asVerdict, extractNumbers, parseJson, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
 import { cleanText, defang, isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
 import { hypeUsd } from '../price.js';
 import { loadRisk } from '../risk.js';
 import { isKilled, isPaused } from '../state.js';
+import { liveMarket, marketMultiple, safeXUrl } from './live-market.js';
 import { publicText } from './sanitize.js';
 
 export type Unknown = typeof UNKNOWN;
@@ -148,6 +149,153 @@ function launchTimes(tokens: string[]): Map<string, number> {
   return out;
 }
 
+/**
+ * The project's X profile per token from the Montra card the scanner stored
+ * (launches.api_json links.twitter), only a valid x.com or twitter.com profile link.
+ */
+function storedXLinks(tokens: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const unique = [...new Set(tokens.map((t) => t.toLowerCase()))];
+  if (!unique.length) return out;
+  const rows = db()
+    .prepare(
+      `select token, case when json_valid(api_json) then json_extract(api_json, '$.links.twitter') end x
+       from launches where token in (select value from json_each(?))`,
+    )
+    .all(JSON.stringify(unique)) as Array<{ token: string; x: unknown }>;
+  for (const r of rows) {
+    const url = safeXUrl(r.x);
+    if (url) out.set(r.token.toLowerCase(), url);
+  }
+  return out;
+}
+
+/** The project's X profile: the live Montra card first, else the stored one. */
+function xUrlOf(token: string, stored: Map<string, string>): string | null {
+  return liveMarket()?.xUrl(token) ?? stored.get(token.toLowerCase()) ?? null;
+}
+
+/**
+ * The tokens the launch feed shows (the latest 100 scans, newest first), for the
+ * live market cache: each with whether the stored Montra card already has the
+ * project links (a detail card, read with its metadata), so they are read once at most.
+ */
+export function liveFeedTokens(limit = 100) {
+  const rows = db()
+    .prepare(
+      `select s.token token,
+              case when json_valid(l.api_json)
+                then json_type(l.api_json, '$.raw.metadataUri') is not null or json_extract(l.api_json, '$.links.twitter') is not null
+                else 0 end known
+       from (select token, scanned_at from signals order by scanned_at desc, token asc limit ?) s
+       left join launches l on l.token = s.token
+       order by s.scanned_at desc, s.token asc`,
+    )
+    .all(limit) as Array<{ token: string; known: number | null }>;
+  return rows.map((r) => ({ token: r.token.toLowerCase(), linksKnown: r.known === 1 }));
+}
+
+/**
+ * The lowest market cap in USD at the agent's calls, per token, in the mode the site shows.
+ * A call carries no market cap, so it is worked out from the buy that followed the call
+ * (the call always goes out first): the fill price, HYPE in over tokens out at the
+ * stored HYPE/USD rate, times the token's supply less burned from the stored Montra
+ * card (`marketCap` is "price times supply less burned" in the Montra API). A buy
+ * without a fill, a USD rate or a stored supply gives no value: never guessed.
+ */
+export function callMarketCaps(tokens: string[], mode: Mode = currentMode()): Map<string, number> {
+  const out = new Map<string, number>();
+  const unique = [...new Set(tokens.map((t) => t.toLowerCase()))];
+  if (!unique.length) return out;
+  const dryRun = mode === 'dry_run' ? 1 : 0;
+  const rows = db()
+    .prepare(
+      `select lower(t.token) token, t.amount_in, t.amount_out, t.usd_per_hype, s.raw_json,
+              case when json_valid(l.api_json) then json_extract(l.api_json, '$.supply') end api_supply,
+              case when json_valid(l.api_json) then json_extract(l.api_json, '$.burned') end api_burned
+       from trades t
+       left join signals s on s.token = lower(t.token)
+       left join launches l on l.token = lower(t.token)
+       where t.side = 'buy' and t.status in ('confirmed', 'simulated') and t.dry_run = ?
+         and lower(t.token) in (select value from json_each(?))
+         and exists (select 1 from posts p where p.kind = 'call' and lower(p.ref) = lower(t.token) and (? = 1 or p.dry_run = 0))`,
+    )
+    .all(dryRun, JSON.stringify(unique), dryRun) as Array<{
+    token: string;
+    amount_in: string;
+    amount_out: string | null;
+    usd_per_hype: number | null;
+    raw_json: string | null;
+    api_supply: unknown;
+    api_burned: unknown;
+  }>;
+  for (const r of rows) {
+    const hypeIn = big(r.amount_in);
+    const tokensOut = big(r.amount_out);
+    const usd = num(r.usd_per_hype);
+    if (hypeIn === null || tokensOut === null || hypeIn <= 0n || tokensOut <= 0n || usd === null || usd <= 0) continue;
+    const card = (parseJson(r.raw_json) as { card?: { supply?: unknown; burned?: unknown } } | null)?.card ?? null;
+    // Supply and burned from one source: the scan's card, else the stored API card.
+    const fromCard = big(card?.supply) !== null;
+    const supply = fromCard ? big(card?.supply) : big(r.api_supply);
+    const burned = (fromCard ? big(card?.burned) : big(r.api_burned)) ?? 0n;
+    if (supply === null || supply <= burned) continue;
+    const priceUsd = (Number(formatUnits(hypeIn, 18)) / Number(formatUnits(tokensOut, 18))) * usd;
+    const mcap = priceUsd * Number(formatUnits(supply - burned, 18));
+    if (!Number.isFinite(mcap) || mcap <= 0) continue;
+    const cur = out.get(r.token);
+    out.set(r.token, cur === undefined ? mcap : Math.min(cur, mcap));
+  }
+  return out;
+}
+
+export interface MarketNow {
+  /** Market cap in USD now, from the live cache, or "unknown" when no fresh value is known. */
+  marketCapNowUsd: number | Unknown;
+  /** The lowest market cap at the agent's calls for this token, or "unknown" (no call, or not derivable). */
+  callMarketCapUsd: number | Unknown;
+  /** What the multiple is measured from: the lowest call, else the scan; "unknown" when neither is known. */
+  multipleBase: 'call' | 'scan' | Unknown;
+  /** Market cap now over the base (lowest call, else the scan), or "unknown". */
+  multiple: number | Unknown;
+  /** Unix seconds when the market cap now was read, or "unknown". */
+  mcapNowAt: number | Unknown;
+  /** The highest market cap the cache saw since the web process started, over the same base, or "unknown". */
+  peakMultiple: number | Unknown;
+}
+
+/**
+ * The current market cap and the multiple from the lowest call (from the scan when the
+ * agent never called the token), from the live cache only: never blocks, never guesses.
+ */
+export function marketNow(token: string, atScanUsd: unknown, callUsd: number | null = null): MarketNow {
+  const live = liveMarket();
+  const q = live?.quote(token) ?? null;
+  const peak = live?.peak(token) ?? null;
+  const scan = num(atScanUsd);
+  const base = callUsd !== null && callUsd > 0 ? callUsd : scan !== null && scan > 0 ? scan : null;
+  return {
+    marketCapNowUsd: q ? q.marketCapUsd : UNKNOWN,
+    callMarketCapUsd: callUsd !== null && callUsd > 0 ? callUsd : UNKNOWN,
+    multipleBase: base === null ? UNKNOWN : base === callUsd ? 'call' : 'scan',
+    multiple: (q ? marketMultiple(q.marketCapUsd, base) : null) ?? UNKNOWN,
+    mcapNowAt: q ? q.at : UNKNOWN,
+    peakMultiple: marketMultiple(peak, base) ?? UNKNOWN,
+  };
+}
+
+/** About the live market cache, for the pages: when it started and last refreshed. "unknown" in a process without one. */
+function liveMarketInfo() {
+  const live = liveMarket();
+  if (!live) return UNKNOWN;
+  return {
+    since: live.startedAt,
+    refreshedAt: live.refreshedAt ?? UNKNOWN,
+    refreshSec: Math.round(live.intervalMs / 1000),
+    staleAfterSec: live.staleAfterSec,
+  };
+}
+
 export interface BuilderJson {
   verdict: string | null;
   label: string;
@@ -270,10 +418,13 @@ export function signalsJson(q: SignalsQuery) {
     rows.map((r) => r.token),
   );
   const launched = launchTimes(rows.map((r) => r.token));
+  const xLinks = storedXLinks(rows.map((r) => r.token));
+  const calls = callMarketCaps(rows.map((r) => r.token));
   const signals = rows.map((row) => {
     const v = signalView(row);
     const n = v.numbers;
     const isSignal = isSiteSignal(row);
+    const m = marketNow(v.token, n.marketCapUsd, calls.get(v.token) ?? null);
     return {
       token: v.token,
       name: v.name,
@@ -291,6 +442,12 @@ export function signalsJson(q: SignalsQuery) {
         liquidityUsd: n.liquidityUsd ?? UNKNOWN,
         liquidityHype: n.liquidityHype ?? UNKNOWN,
         marketCapUsd: n.marketCapUsd ?? UNKNOWN,
+        marketCapNowUsd: m.marketCapNowUsd,
+        callMarketCapUsd: m.callMarketCapUsd,
+        multipleBase: m.multipleBase,
+        multiple: m.multiple,
+        mcapNowAt: m.mcapNowAt,
+        peakMultiple: m.peakMultiple,
       },
       builder: {
         checked: v.builder.checked,
@@ -303,10 +460,12 @@ export function signalsJson(q: SignalsQuery) {
       },
       montraUrl: montraTokenUrl(v.token),
       dexscreenerUrl: dexscreenerPoolUrl(v.poolId),
+      /** The project's X profile (from its Montra card), not an Elyscope post. */
+      xUrl: xUrlOf(v.token, xLinks),
       post: posts.get(v.token) ?? null,
     };
   });
-  return { generatedAt: now(), status: q.status, count: signals.length, counts: signalCounts(), signals };
+  return { generatedAt: now(), status: q.status, count: signals.length, counts: signalCounts(), liveMarket: liveMarketInfo(), signals };
 }
 
 /** A cheap fingerprint of the signals table, to know when data/signals.json must be rewritten. */
@@ -454,14 +613,24 @@ export function buildersJson(limit = 100, notListedLimit = 6) {
     signals: c.signals,
   };
   const pools = dexscreenerLinks(rows.slice(0, limit).map((r) => r.token));
+  const xLinks = storedXLinks(rows.slice(0, limit).map((r) => r.token));
+  const calls = callMarketCaps(rows.slice(0, limit).map((r) => r.token));
   const builders = rows.slice(0, limit).map((row) => {
     const v = signalView(row);
+    const m = marketNow(v.token, v.numbers.marketCapUsd, calls.get(v.token) ?? null);
     return {
       token: v.token,
       name: v.name,
       symbol: v.symbol,
       githubUrl: v.builder.githubUrl,
-      xUrl: xProfileUrl(row.builder_facts),
+      xUrl: xProfileUrl(row.builder_facts) ?? xUrlOf(v.token, xLinks),
+      marketCapUsd: v.numbers.marketCapUsd ?? UNKNOWN,
+      marketCapNowUsd: m.marketCapNowUsd,
+      callMarketCapUsd: m.callMarketCapUsd,
+      multipleBase: m.multipleBase,
+      multiple: m.multiple,
+      mcapNowAt: m.mcapNowAt,
+      peakMultiple: m.peakMultiple,
       onchainScore: v.onchain.score ?? UNKNOWN,
       builderScore: v.builder.score ?? UNKNOWN,
       checkedAt: v.builder.checkedAt ?? UNKNOWN,
@@ -471,7 +640,14 @@ export function buildersJson(limit = 100, notListedLimit = 6) {
       dexscreenerUrl: pools.get(v.token) ?? null,
     };
   });
-  return { generatedAt: now(), count: builders.length, counters, builders, notListed: recentlyNotListed(notListedLimit) };
+  return {
+    generatedAt: now(),
+    count: builders.length,
+    counters,
+    liveMarket: liveMarketInfo(),
+    builders,
+    notListed: recentlyNotListed(notListedLimit),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -978,6 +1154,7 @@ interface PositionRow {
   builder_reasons: string | null;
   github_url: string | null;
   onchain_score: number | null;
+  raw_json: string | null;
 }
 
 export async function stateJson() {
@@ -1004,7 +1181,7 @@ export async function stateJson() {
     ? (d
         .prepare(
           `select p.id, p.token, p.opened_at, p.cost_wei, p.tokens_bought, p.tokens_left, p.proceeds_wei, p.builder_verdict,
-                  s.name, s.symbol, s.builder_verdict s_verdict, s.builder_score, s.builder_reasons, s.github_url, s.onchain_score
+                  s.name, s.symbol, s.builder_verdict s_verdict, s.builder_score, s.builder_reasons, s.github_url, s.onchain_score, s.raw_json
            from positions p left join signals s on s.token = lower(p.token)
            where p.id in (select value from json_each(?)) order by p.opened_at asc`,
         )
@@ -1014,8 +1191,10 @@ export async function stateJson() {
     posRows.map((p) => withTimeout(sellValueWei(p.token as Address, big(p.tokens_left) ?? 0n))),
   );
   const pools = dexscreenerLinks(posRows.map((p) => p.token));
+  const posCalls = callMarketCaps(posRows.map((p) => p.token), mode);
   const positions = posRows.map((p, i) => {
     const value = values[i] ?? null;
+    const m = marketNow(p.token, extractNumbers(null, p.raw_json).marketCapUsd, posCalls.get(p.token.toLowerCase()) ?? null);
     return {
       id: p.id,
       token: p.token.toLowerCase(),
@@ -1029,6 +1208,11 @@ export async function stateJson() {
       valueSource: value === null ? UNKNOWN : 'LaunchRouter.quoteExactIn (sell side)',
       onchainScore: numOr(p.onchain_score),
       builder: builderJson(p.builder_verdict ?? p.s_verdict, p.builder_score, p.builder_reasons, p.github_url),
+      marketCapNowUsd: m.marketCapNowUsd,
+      callMarketCapUsd: m.callMarketCapUsd,
+      multipleBase: m.multipleBase,
+      multiple: m.multiple,
+      peakMultiple: m.peakMultiple,
       montraUrl: montraTokenUrl(p.token),
       dexscreenerUrl: pools.get(p.token.toLowerCase()) ?? null,
     };
@@ -1110,6 +1294,7 @@ export async function stateJson() {
     },
     price: price ? { hypeUsd: price.usd, source: price.source, at: Math.floor(price.at / 1000) } : { hypeUsd: UNKNOWN, source: UNKNOWN, at: UNKNOWN },
     positions: { count: positions.length, open: positions },
+    liveMarket: liveMarketInfo(),
     capital: {
       inHype: formatUnits(capitalIn, 18),
       events: capitalEvents,

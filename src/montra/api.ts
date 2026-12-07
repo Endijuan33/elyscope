@@ -381,11 +381,14 @@ function tokenPath(token: Address): string | null {
 // ---------------------------------------------------------------------------
 // Readers (never throw)
 
-/** A page of token cards, newest first by default (`sort=new`, 100 cards). */
-export async function listTokens(opts: { sort?: 'new' | 'trending' | 'progress' | 'graduated'; limit?: number } = {}): Promise<ApiToken[] | null> {
+/** A page of token cards, newest first by default (`sort=new`, 100 cards, the API's most). `page` counts from 1. */
+export async function listTokens(
+  opts: { sort?: 'new' | 'trending' | 'progress' | 'graduated'; limit?: number; page?: number } = {},
+): Promise<ApiToken[] | null> {
   const sort = opts.sort ?? 'new';
   const limit = Math.min(Math.max(Math.floor(opts.limit ?? 100), 1), 100);
-  const json = await getJson(`/api/tokens?sort=${sort}&limit=${limit}`);
+  const page = Math.min(Math.max(Math.floor(opts.page ?? 1), 1), 1_000);
+  const json = await getJson(`/api/tokens?sort=${sort}&limit=${limit}${page > 1 ? `&page=${page}` : ''}`);
   if (!isObj(json) || !Array.isArray(json.tokens)) return null;
   return json.tokens.map((t) => mapToken(t)).filter((t): t is ApiToken => t !== null);
 }

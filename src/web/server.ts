@@ -5,6 +5,9 @@
  * - JSON: /signals.json /state.json /trades.json /decisions.json /burns.json /settlements.json
  *   /builders.json (the Builders List) /activity.json (latest decisions in plain words)
  *   /pulse.json (new launches per hour)
+ * - Live market caps (the launch feed's "MCap now" and multiple) come from an
+ *   in-memory cache refreshed in the background by startWebServer (src/web/live-market.ts):
+ *   a request never waits on the Montra API.
  * - Pages: / (home), /terminal, /builders (the Builders List) and /signals, plus a fixed list of static files loaded at start
  *   (no path from the URL ever reaches the filesystem).
  * - Per-IP token bucket (about 60 requests a minute), a short in-memory cache per
@@ -22,12 +25,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from '../config.js';
 import { errMsg, logger } from '../log.js';
+import { getToken, listTokens } from '../montra/api.js';
 import {
   activityJson,
   buildersJson,
   burnsJson,
   currentMode,
   decisionsJson,
+  liveFeedTokens,
   pulseJson,
   settlementsJson,
   signalsJson,
@@ -36,6 +41,7 @@ import {
   type ModeFilter,
   type PageQuery,
 } from './data.js';
+import { LiveMarket, setLiveMarket } from './live-market.js';
 
 const log = logger('web');
 
@@ -437,8 +443,11 @@ export function createWebServer(opts: WebOptions = {}): WebServer {
   return { server, limiter };
 }
 
-/** Starts the server on WEB_HOST:WEB_PORT (or the given port). */
-export async function startWebServer(opts: WebOptions & { host?: string; port?: number } = {}): Promise<WebServer> {
+/**
+ * Starts the server on WEB_HOST:WEB_PORT (or the given port), and the live
+ * market cache (unless `liveMarket` is false), stopped when the server closes.
+ */
+export async function startWebServer(opts: WebOptions & { host?: string; port?: number; liveMarket?: boolean } = {}): Promise<WebServer> {
   const web = createWebServer(opts);
   const host = opts.host ?? config.web.host;
   const port = opts.port ?? config.web.port;
@@ -450,5 +459,14 @@ export async function startWebServer(opts: WebOptions & { host?: string; port?: 
     });
   });
   log.info('web server listening', { host, port, mode: currentMode() });
+  if (opts.liveMarket !== false) {
+    const live = new LiveMarket({ api: { listTokens, getToken }, feed: () => liveFeedTokens(100) });
+    setLiveMarket(live);
+    live.start();
+    web.server.once('close', () => {
+      live.stop();
+      setLiveMarket(null);
+    });
+  }
   return web;
 }

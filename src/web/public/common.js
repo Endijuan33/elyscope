@@ -1,5 +1,5 @@
 /*
- * Elyscope page helpers, shared by the terminal and the signals page.
+ * Elyscope page helpers, shared by the terminal, builders and signals pages.
  * No framework, no inline code (the CSP forbids it). Data from the server is
  * only ever set as text, never as HTML. Links are https or same-site only.
  */
@@ -119,6 +119,46 @@
     if (isUnknown(v)) return UNKNOWN;
     const n = Number(v);
     return Number.isFinite(n) ? String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : UNKNOWN;
+  }
+
+  /** Compact market cap: $9.7k, $1.2M. Null when unknown. */
+  function mcap(v) {
+    if (isUnknown(v) || typeof v !== 'number' || !isFinite(v) || v < 0) return null;
+    if (v >= 1e9) return '$' + (v / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';
+    if (v >= 1e6) return '$' + (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (v >= 1e3) return '$' + (v / 1e3).toFixed(1).replace(/\.0$/, '') + 'k';
+    return '$' + Math.round(v);
+  }
+
+  /**
+   * A multiple like "2.4x" with its tone: green above 1, red below 1, muted
+   * within 5% of 1. Null when unknown.
+   */
+  function multiple(m) {
+    if (isUnknown(m) || typeof m !== 'number' || !isFinite(m) || m <= 0) return null;
+    let text;
+    if (m >= 100) text = String(Math.round(m)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    else if (m >= 1) text = m.toFixed(1);
+    else if (m >= 0.01) text = m.toFixed(2);
+    else text = 'under 0.01';
+    const cls = m >= 1.05 ? 'tone-good' : m <= 0.95 ? 'tone-bad' : 'tone-muted';
+    return { text: text + 'x', cls };
+  }
+
+  /**
+   * The tooltip of a multiple: what it is measured from (the lowest call, else
+   * the scan when there was no call), and the highest seen since the cache started.
+   */
+  function multipleTitle(n, live) {
+    const x = n || {};
+    let what;
+    if (x.multipleBase === 'call') what = 'Market cap now over the lowest market cap at an Elyscope call' + (mcap(x.callMarketCapUsd) ? ' (' + mcap(x.callMarketCapUsd) + ').' : '.');
+    else if (x.multipleBase === 'scan') what = 'No call for this token: market cap now over the market cap when Elyscope scanned it' + (mcap(x.marketCapUsd) ? ' (' + mcap(x.marketCapUsd) + ').' : '.');
+    else what = 'From the lowest call, or from the scan if there was no call. Not known for this token.';
+    const parts = [what];
+    const peak = multiple(x.peakMultiple);
+    if (peak) parts.push('Highest seen' + (live && !isUnknown(live) && !isUnknown(live.since) ? ' since ' + when(live.since) : '') + ': ' + peak.text + '.');
+    return parts.join(' ');
   }
 
   function shortHex(x, head, tail) {
@@ -337,6 +377,9 @@
     usd,
     pct,
     int,
+    mcap,
+    multiple,
+    multipleTitle,
     shortHex,
     ago,
     when,

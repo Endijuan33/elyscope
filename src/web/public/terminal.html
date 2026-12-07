@@ -81,7 +81,9 @@
               <tr>
                 <th scope="col">Token</th>
                 <th scope="col">Age</th>
-                <th scope="col" class="r">Market cap</th>
+                <th scope="col" class="r" title="Market cap when Elyscope scanned it">MCap at scan</th>
+                <th scope="col" class="r" title="Market cap now, refreshed about every minute">MCap now</th>
+                <th scope="col" class="r" title="Market cap now over the lowest call market cap, or over the market cap at scan if there was no call">x</th>
                 <th scope="col" class="r">Score</th>
                 <th scope="col">Builder</th>
                 <th scope="col">Status</th>
@@ -196,7 +198,7 @@
 
     <section class="panel t-about" aria-labelledby="h-about">
       <h2 class="p-label" id="h-about">How this page works</h2>
-      <p>The launch feed shows the latest 100 launches the scanner looked at. A launch becomes a signal only after it passes the on-chain checks and has a real GitHub repo behind it. The agent may buy only signals, small and within hard limits. Numbers that are not known show as unknown, never as zero.</p>
+      <p>The launch feed shows the latest 100 launches the scanner looked at. A launch becomes a signal only after it passes the on-chain checks and has a real GitHub repo behind it. The agent may buy only signals, small and within hard limits. MCap now is read from Montra about every minute, and x is MCap now divided by the lowest market cap at an Elyscope call for that token, or by the market cap at scan when there was no call. Numbers that are not known show as unknown, never as zero.</p>
     </section>
   </main>
 
