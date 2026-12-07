@@ -31,7 +31,7 @@ The loop: more volume brings more fees, more burns and a bigger agent. That mean
 
 1. **On-chain check.** Every Montra launch is read from the chain: its pool, hook and fees, and whether it can actually be sold. Anything that fails is refused with a reason.
 2. **Builder check.** Elysium is the house of the builders: Elyscope looks for a real GitHub repository and builder behind the token. It only reads code, it never runs it.
-3. **Signal.** A launch that passes gets a score from 0 to 100 and is posted to Telegram, X and the site.
+3. **Signal.** A launch that passes gets a score from 0 to 100 and is posted to Telegram, X and the site, with its DexScreener link.
 4. **Trade.** The agent may buy only a posted signal, after the call is public, and only within its limits.
 
 ## Agent limits

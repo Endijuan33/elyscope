@@ -20,6 +20,16 @@ export const T = {
   nasty: '0xabababababababababababababababababababab',
 } as const;
 
+/**
+ * Montra pool ids the sample scans read on chain (raw_json.pool.poolId). noGithub
+ * stands for an older row with none stored, nasty stores a malformed one.
+ */
+export const POOL = {
+  good: '0xeb4e2c321ba3cd3900228ace5ac995276a107f7671abbe31f68c5ee696243979',
+  redFlag: '0xf2fcc9d637c7029971912e78cfa261ebc1ffb1be217ad3d84283549dde23cbb4',
+  unknown: '0x31d2413860858af00264ba640d25d76b582339e1ae0517bb2e273e09d8580ded',
+} as const;
+
 const checks = (holders: number, top10: number, creator: number) =>
   JSON.stringify({
     holders: { pass: holders >= 20, value: holders, reason: `${holders} holders` },
@@ -28,10 +38,11 @@ const checks = (holders: number, top10: number, creator: number) =>
     bundles: { pass: true, value: 3.1, reason: 'bundled buys 3.1%' },
   });
 
-const raw = (holders: number, top10: number, creator: number, liqUsd: number | null) =>
+const raw = (holders: number, top10: number, creator: number, liqUsd: number | null, poolId: string | null = null) =>
   JSON.stringify({
     holders: { count: holders, top10Pct: top10, creatorPct: creator, inPoolPct: 41.2 },
     liquidity: { liquidityUsd: liqUsd, quoteReserve: '19700000000000000000' },
+    ...(poolId === null ? {} : { pool: { poolId } }),
   });
 
 export function sampleRows(at = now()): Record<keyof typeof T, SignalRow> {
@@ -59,7 +70,7 @@ export function sampleRows(at = now()): Record<keyof typeof T, SignalRow> {
         'quote asset is HYPE, fee tier 3%',
       ]),
       checks_json: checks(34, 31.2, 2.1),
-      raw_json: raw(34, 31.2, 2.1, 1234.56),
+      raw_json: raw(34, 31.2, 2.1, 1234.56, POOL.good),
       github_url: 'https://github.com/zelysium-labs/zelysium-protocol',
       builder_score: 72,
       builder_verdict: 'ok',
@@ -92,7 +103,7 @@ export function sampleRows(at = now()): Record<keyof typeof T, SignalRow> {
       // An em dash in stored text must never reach a post.
       onchain_reasons: JSON.stringify([`22 holders ${EM_DASH} just above the minimum`, 'top 10 hold 44%', 'creator holds 6%']),
       checks_json: checks(22, 44, 6),
-      raw_json: raw(22, 44, 6, 310.2),
+      raw_json: raw(22, 44, 6, 310.2, POOL.redFlag),
       github_url: 'https://github.com/neet-dev/neet',
       builder_score: 12,
       builder_verdict: 'red_flag',
@@ -108,7 +119,7 @@ export function sampleRows(at = now()): Record<keyof typeof T, SignalRow> {
       onchain_score: 68,
       onchain_reasons: JSON.stringify(['41 holders', 'top 10 hold 29%', 'creator holds 1.5%']),
       checks_json: checks(41, 29, 1.5),
-      raw_json: JSON.stringify({ note: 'numbers stored elsewhere' }),
+      raw_json: JSON.stringify({ note: 'numbers stored elsewhere', pool: { poolId: POOL.unknown } }),
       github_url: 'https://github.com/kcat/kcat',
       builder_score: null,
       builder_verdict: 'unknown',
@@ -156,7 +167,7 @@ export function sampleRows(at = now()): Record<keyof typeof T, SignalRow> {
       onchain_score: 90,
       onchain_reasons: JSON.stringify(['<script>alert(1)</script> 50 holders']),
       checks_json: checks(50, 20, 1),
-      raw_json: raw(50, 20, 1, 999),
+      raw_json: raw(50, 20, 1, 999, `${POOL.good}"><b>pool</b>`),
       github_url: 'javascript:alert(1)',
       builder_score: 80,
       builder_verdict: 'ok',

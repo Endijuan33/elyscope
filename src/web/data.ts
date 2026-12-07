@@ -11,7 +11,8 @@ import { addressUrl, montraTokenUrl, txUrl } from '../chain.js';
 import { config, type Address } from '../config.js';
 import { db, now } from '../db.js';
 import { capitalInWei, openPositions, paperBalanceWei, sellValueWei, takenOutWei, walletBalanceWei } from '../ledger.js';
-import { asVerdict, parseReasons, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
+import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
+import { asVerdict, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
 import { isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
 import { hypeUsd } from '../price.js';
 import { loadRisk } from '../risk.js';
@@ -117,6 +118,21 @@ function postLinks(kind: 'signal' | 'call', refs: string[]): Map<string, PostLin
   return out;
 }
 
+/** DexScreener links per token, from the pool id each token's stored scan read on chain. No pool id, no link. */
+function dexscreenerLinks(tokens: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const unique = [...new Set(tokens.map((t) => t.toLowerCase()))];
+  if (!unique.length) return out;
+  const rows = db()
+    .prepare('select token, raw_json from signals where token in (select value from json_each(?))')
+    .all(JSON.stringify(unique)) as Array<{ token: string; raw_json: string }>;
+  for (const r of rows) {
+    const url = dexscreenerPoolUrl(scanPoolId(r.raw_json));
+    if (url) out.set(r.token.toLowerCase(), url);
+  }
+  return out;
+}
+
 export interface BuilderJson {
   verdict: string | null;
   label: string;
@@ -200,6 +216,7 @@ export function signalsJson(q: SignalsQuery) {
         checkedAt: v.builder.checkedAt ?? UNKNOWN,
       },
       montraUrl: montraTokenUrl(v.token),
+      dexscreenerUrl: dexscreenerPoolUrl(v.poolId),
       post: posts.get(v.token) ?? null,
     };
   });
@@ -277,6 +294,7 @@ export function tradesJson(q: PageQuery) {
     'call',
     rows.map((r) => r.token),
   );
+  const pools = dexscreenerLinks(rows.map((r) => r.token));
   const trades = rows.map((r) => {
     const token = r.token.toLowerCase();
     const isBuy = r.side === 'buy';
@@ -304,6 +322,7 @@ export function tradesJson(q: PageQuery) {
       builder: builderJson(r.p_verdict ?? r.s_verdict, r.builder_score, r.builder_reasons, r.github_url),
       reason: publicText(r.reason, 160),
       montraUrl: montraTokenUrl(token),
+      dexscreenerUrl: pools.get(token) ?? null,
     };
   });
   return { generatedAt: now(), mode: q.mode, count: trades.length, trades };
@@ -603,6 +622,7 @@ export async function stateJson() {
   const values = await Promise.all(
     posRows.map((p) => withTimeout(sellValueWei(p.token as Address, big(p.tokens_left) ?? 0n))),
   );
+  const pools = dexscreenerLinks(posRows.map((p) => p.token));
   const positions = posRows.map((p, i) => {
     const value = values[i] ?? null;
     return {
@@ -619,6 +639,7 @@ export async function stateJson() {
       onchainScore: numOr(p.onchain_score),
       builder: builderJson(p.builder_verdict ?? p.s_verdict, p.builder_score, p.builder_reasons, p.github_url),
       montraUrl: montraTokenUrl(p.token),
+      dexscreenerUrl: pools.get(p.token.toLowerCase()) ?? null,
     };
   });
 

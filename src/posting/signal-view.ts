@@ -5,7 +5,12 @@
  * Key numbers (holders, top-10 %, creator %, liquidity) are looked up in
  * checks_json first (check name -> { pass, value, reason }), then in
  * raw_json. Anything not found is null and prints as "unknown".
+ *
+ * The pool id is the one the scan read on chain (raw_json.pool.poolId, the
+ * Uniswap v4 id of the LaunchLens pool key). Every pass has it, because a pass
+ * needs the pool read. A scan that never read the pool has none: no link.
  */
+import { safePoolId } from '../montra/dexscreener.js';
 import { cleanText, defang, num, safeGithubUrl, safeName, unitsToDecimal } from './text.js';
 
 export type BuilderVerdict = 'ok' | 'weak' | 'none' | 'unknown' | 'red_flag';
@@ -49,6 +54,8 @@ export interface SignalView {
   scannedAt: number;
   onchain: { status: 'pass' | 'refused' | 'skip' | 'unknown'; score: number | null; reasons: string[] };
   numbers: SignalNumbers;
+  /** The token's Montra pool id (bytes32, lowercase) as the scan read it, or null. */
+  poolId: string | null;
   builder: {
     /** False while the builder check has not stored a verdict yet. */
     checked: boolean;
@@ -160,12 +167,20 @@ export function extractNumbers(checksJson: unknown, rawJson: unknown): SignalNum
   return { holders, top10Pct, creatorPct, liquidityUsd, liquidityHype };
 }
 
+/** The pool id a stored scan read on chain (raw_json.pool.poolId), or null when there is none. */
+export function scanPoolId(rawJson: unknown): string | null {
+  const raw = typeof rawJson === 'string' ? parseJson(rawJson) : rawJson;
+  const pool = isObj(raw) ? raw.pool : null;
+  return isObj(pool) ? safePoolId(pool.poolId) : null;
+}
+
 function onchainStatus(s: unknown): SignalView['onchain']['status'] {
   return s === 'pass' || s === 'refused' || s === 'skip' ? s : 'unknown';
 }
 
 export function signalView(row: SignalRow): SignalView {
   const verdict = asVerdict(row.builder_verdict);
+  const raw = parseJson(row.raw_json);
   return {
     token: String(row.token).toLowerCase(),
     name: safeName(row.name, 60),
@@ -176,7 +191,8 @@ export function signalView(row: SignalRow): SignalView {
       score: num(row.onchain_score),
       reasons: parseReasons(row.onchain_reasons, 8),
     },
-    numbers: extractNumbers(row.checks_json, row.raw_json),
+    numbers: extractNumbers(row.checks_json, raw),
+    poolId: scanPoolId(raw),
     builder: {
       checked: verdict !== null,
       verdict,

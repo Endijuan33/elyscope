@@ -12,7 +12,7 @@ import {
   htmlToPlain,
   type Formatted,
 } from '../../src/posting/format.js';
-import { extractNumbers, signalView } from '../../src/posting/signal-view.js';
+import { extractNumbers, scanPoolId, signalView } from '../../src/posting/signal-view.js';
 import {
   cleanText,
   fmtDecimal,
@@ -26,10 +26,11 @@ import {
   xLength,
 } from '../../src/posting/text.js';
 import type { CallPayload } from '../../src/posting/types.js';
-import { DASHES, EM_DASH, EN_DASH, sampleRows, T } from './fixtures.js';
+import { DASHES, EM_DASH, EN_DASH, POOL, sampleRows, T } from './fixtures.js';
 
 const ctx = { siteUrl: 'https://elyscope.fun' };
 const rows = sampleRows(1_796_589_747);
+const DEX_GOOD = `https://dexscreener.com/elysium/${POOL.good}`;
 
 function expectClean(f: Formatted): void {
   for (const text of [f.telegram, f.x ?? '', f.xReply ?? '']) {
@@ -40,6 +41,8 @@ function expectClean(f: Formatted): void {
     expect(xLength(f.x)).toBeLessThanOrEqual(280);
     expect(hasLink(f.x)).toBe(false);
   }
+  // The reply carries the links; X counts each one as 23 characters.
+  if (f.xReply !== null) expect(xLength(f.xReply)).toBeLessThanOrEqual(280);
 }
 
 describe('text helpers', () => {
@@ -86,6 +89,9 @@ describe('text helpers', () => {
   it('counts X length with the weighted rule', () => {
     expect(xLength('abc')).toBe(3);
     expect(xLength(String.fromCodePoint(0x1f600))).toBe(2);
+    // A link counts 23 whatever its length (X wraps it in t.co).
+    expect(xLength(`DexScreener: ${DEX_GOOD}`)).toBe(13 + 23);
+    expect(xLength('a http://x.io b')).toBe(4 + 23);
   });
 
   it('fitX drops optional lines first and never exceeds 280', () => {
@@ -115,6 +121,17 @@ describe('signal numbers', () => {
   });
 });
 
+describe('signal pool id', () => {
+  it('is the pool id the scan read on chain, lowercased; anything else stays null', () => {
+    expect(signalView(rows.good).poolId).toBe(POOL.good);
+    expect(scanPoolId(JSON.stringify({ pool: { poolId: `0x${POOL.good.slice(2).toUpperCase()}` } }))).toBe(POOL.good);
+    expect(signalView(rows.noGithub).poolId).toBeNull(); // an older row with none stored
+    expect(signalView(rows.nasty).poolId).toBeNull(); // a malformed one
+    const none = ['{}', 'not json', '{"pool":null}', '{"pool":{"poolId":12}}', JSON.stringify({ poolId: POOL.good }), JSON.stringify({ pool: { poolId: T.good } })];
+    for (const raw of none) expect(scanPoolId(raw), raw).toBeNull();
+  });
+});
+
 describe('formatSignal', () => {
   it('a builder ok signal: every field the spec asks for', () => {
     const f = formatSignal(signalView(rows.good), ctx);
@@ -132,14 +149,48 @@ describe('formatSignal', () => {
     expect(t).toContain('holders 34, top 10 31.2%, creator 2.1%, liquidity $1,234.56');
     expect(t).toContain('href="https://github.com/zelysium-labs/zelysium-protocol"');
     expect(t).toContain(`href="https://montramarkets.xyz/token/${T.good}"`);
+    expect(t).toContain(`href="${DEX_GOOD}"`);
     expect(t).toContain(FOOTER);
     expect(f.x).toContain('Signal: Zelysium ($ZELYSIUM)');
     expect(f.x).toContain(`CA: ${T.good}`);
     expect(f.x).toContain('Builder ok, score 72/100');
     expect(f.x).toContain(FOOTER);
     expect(f.xReply).toContain(`https://montramarkets.xyz/token/${T.good}`);
+    expect(f.xReply).toContain(DEX_GOOD);
     expect(f.xReply).toContain('https://github.com/zelysium-labs/zelysium-protocol');
     expectClean(f);
+  });
+
+  it('DexScreener: on Telegram right under the Montra link, on X in the reply, never in the main post', () => {
+    const f = formatSignal(signalView(rows.good), ctx);
+    expect(f.telegram).toContain(
+      `<a href="https://montramarkets.xyz/token/${T.good}">View on Montra</a>\n<a href="${DEX_GOOD}">View on DexScreener</a>\n\n<i>${FOOTER}</i>`,
+    );
+    expect(f.x!.toLowerCase()).not.toContain('dexscreener');
+    expect(f.xReply!.split('\n')).toEqual([
+      `Montra: https://montramarkets.xyz/token/${T.good}`,
+      `DexScreener: ${DEX_GOOD}`,
+      'GitHub: https://github.com/zelysium-labs/zelysium-protocol',
+      'All signals: https://elyscope.fun/signals',
+    ]);
+    expectClean(f);
+  });
+
+  it('no stored pool id, or a malformed one: no DexScreener link anywhere, the rest unchanged', () => {
+    for (const row of [rows.noGithub, rows.nasty, { ...rows.good, raw_json: '{}' }, { ...rows.good, raw_json: 'not json' }]) {
+      const f = formatSignal(signalView(row), ctx);
+      for (const text of [f.telegram, f.x ?? '', f.xReply ?? '']) expect(text.toLowerCase(), row.token).not.toContain('dexscreener');
+      expect(f.telegram).toContain(`<a href="https://montramarkets.xyz/token/${row.token}">View on Montra</a>\n\n<i>${FOOTER}</i>`);
+      expect(f.xReply).toContain(`Montra: https://montramarkets.xyz/token/${row.token}`);
+      expectClean(f);
+    }
+  });
+
+  it('the X reply stays inside 280 with every link at its longest: X counts each link as 23', () => {
+    const longRepo = `https://github.com/${'a'.repeat(39)}/${'b'.repeat(100)}`;
+    const f = formatSignal(signalView({ ...rows.good, github_url: longRepo }), { siteUrl: `https://${'s'.repeat(200)}.example` });
+    expect(f.xReply!.split('\n').map((l) => l.split(': ')[0])).toEqual(['Montra', 'DexScreener', 'GitHub', 'All signals']);
+    expect(xLength(f.xReply!)).toBe(8 + 13 + 8 + 13 + 4 * 23 + 3); // labels, four links, three line breaks
   });
 
   it('no GitHub: says "no builder evidence" clearly and still posts', () => {
@@ -189,6 +240,7 @@ describe('formatSignal', () => {
     const plain = htmlToPlain(formatSignal(signalView(rows.good), ctx).telegram);
     expect(plain).not.toMatch(/<\/?(b|i|code|a)\b/);
     expect(plain).toContain(`View on Montra (https://montramarkets.xyz/token/${T.good})`);
+    expect(plain).toContain(`View on DexScreener (${DEX_GOOD})`);
   });
 });
 

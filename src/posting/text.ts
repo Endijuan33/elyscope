@@ -237,14 +237,22 @@ export function fmtInt(v: unknown): string {
   return n === null ? UNKNOWN : fmtDecimal(Math.round(n).toString(), 0);
 }
 
+/** X counts every link as this many characters, whatever its real length (t.co). */
+export const X_URL_LENGTH = 23;
+const X_URL = /https?:\/\/\S+/gi;
+
 /**
  * Weighted length the way X counts it (twitter-text v3): most Latin, Greek,
- * Cyrillic and general punctuation count 1, everything else 2. Links are not
- * allowed in our main posts, so they need no special case.
+ * Cyrillic and general punctuation count 1, everything else 2, and an http(s)
+ * link counts X_URL_LENGTH. Our main posts carry no links; only the X reply does.
  */
 export function xLength(text: string): number {
   let n = 0;
-  for (const ch of text.normalize('NFC')) {
+  const rest = text.normalize('NFC').replace(X_URL, () => {
+    n += X_URL_LENGTH;
+    return '';
+  });
+  for (const ch of rest) {
     const cp = ch.codePointAt(0)!;
     const light =
       cp <= 0x10ff ||

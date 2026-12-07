@@ -177,7 +177,7 @@
             h('span', null, h('b', { text: 'Tokens left' }), h('span', { class: 'num', text: E.fmtDec(p.tokensLeft, 2) })),
           ),
           E.builderLine(p.builder),
-          h('div', { class: 'links' }, E.ext(p.montraUrl, 'Montra')),
+          h('div', { class: 'links' }, E.ext(p.montraUrl, 'Montra'), E.ext(p.dexscreenerUrl, 'DexScreener')),
         ),
       );
     }
@@ -298,7 +298,7 @@
           ),
           t.reason ? h('div', { class: 'builder-line' }, h('span', { class: 'why', text: t.reason })) : null,
           E.builderLine(t.builder),
-          h('div', { class: 'links' }, t.txUrl ? E.ext(t.txUrl, 'Transaction ' + E.shortHex(t.txHash, 8, 6)) : h('span', { class: 'sub', text: t.mode === 'dry_run' ? 'Simulated, no transaction' : 'No transaction hash' }), callLinks(t.call), E.ext(t.montraUrl, 'Montra')),
+          h('div', { class: 'links' }, t.txUrl ? E.ext(t.txUrl, 'Transaction ' + E.shortHex(t.txHash, 8, 6)) : h('span', { class: 'sub', text: t.mode === 'dry_run' ? 'Simulated, no transaction' : 'No transaction hash' }), callLinks(t.call), E.ext(t.montraUrl, 'Montra'), E.ext(t.dexscreenerUrl, 'DexScreener')),
         ),
       );
     }
@@ -352,7 +352,7 @@
           { class: 'item' },
           h('div', { class: 'item-top' }, h('div', { class: 'item-title' }, h('span', { class: 'name', text: E.tokenLabel(sg.name, sg.symbol, sg.token) }), E.onchainChip(sg.onchain.status, sg.onchain.score)), E.time(sg.scannedAt)),
           E.builderLine(sg.builder),
-          h('div', { class: 'links' }, E.ext(sg.montraUrl, 'Montra'), sg.post && sg.post.telegramUrl ? E.ext(sg.post.telegramUrl, 'Telegram post') : null),
+          h('div', { class: 'links' }, E.ext(sg.montraUrl, 'Montra'), E.ext(sg.dexscreenerUrl, 'DexScreener'), sg.post && sg.post.telegramUrl ? E.ext(sg.post.telegramUrl, 'Telegram post') : null),
         ),
       );
     }

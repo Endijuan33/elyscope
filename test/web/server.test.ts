@@ -50,7 +50,7 @@ vi.mock('../../src/chain.js', async (importOriginal) => {
 import { db, now, useTestDb } from '../../src/db.js';
 import { setHypeUsdForTest } from '../../src/price.js';
 import { createWebServer, type WebOptions } from '../../src/web/server.js';
-import { insertAll, T } from '../posting/fixtures.js';
+import { insertAll, POOL, T } from '../posting/fixtures.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SECRETS = [...Object.values(fake.values), fake.values.AGENT_PRIVATE_KEY.slice(2), fake.ownerId];
@@ -194,7 +194,13 @@ describe('JSON endpoints', () => {
     // paper: capital 2.4 - buys 0.16 + sells 0.24 (the confirmed live buy is not paper)
     expect(s.agent.paperBalance.hype).toBe('2.48');
     expect(s.positions.count).toBe(1);
-    expect(s.positions.open[0]).toMatchObject({ token: T.unknown, costHype: '0.1', valueHype: 'unknown' });
+    expect(s.positions.open[0]).toMatchObject({
+      token: T.unknown,
+      costHype: '0.1',
+      valueHype: 'unknown',
+      montraUrl: `https://montramarkets.xyz/token/${T.unknown}`,
+      dexscreenerUrl: `https://dexscreener.com/elysium/${POOL.unknown}`,
+    });
     expect(s.agent.walletValue.hype).toBe('unknown'); // one position cannot be valued
     expect(s.capital).toMatchObject({ inHype: '2.4', feesInHype: '0.8', feeDeposits: 1, events: 2, startingUsd: 100 });
     expect(s.profit).toMatchObject({ realizedHype: '0.04', closed: 2, wins: 1 });
@@ -226,6 +232,18 @@ describe('JSON endpoints', () => {
     expect(all.signals.map((x: { token: string }) => x.token)).toContain(T.refused);
   });
 
+  it('/signals.json: the DexScreener link of the Montra pool, only where the scan stored a pool id', async () => {
+    const j = JSON.parse((await call(srv.port, '/signals.json?status=all')).body);
+    const by = (t: string) => j.signals.find((x: { token: string }) => x.token === t);
+    expect(by(T.good)).toMatchObject({
+      montraUrl: `https://montramarkets.xyz/token/${T.good}`,
+      dexscreenerUrl: `https://dexscreener.com/elysium/${POOL.good}`,
+    });
+    expect(by(T.redFlag).dexscreenerUrl).toBe(`https://dexscreener.com/elysium/${POOL.redFlag}`);
+    // No pool id stored (an older row, a light scan) or a malformed one: no link, never a guessed one.
+    for (const t of [T.noGithub, T.refused, T.nasty]) expect(by(t).dexscreenerUrl, t).toBeNull();
+  });
+
   it('/trades.json: every trade with time, side, size, price, tx link, call link and builder verdict', async () => {
     const dry = JSON.parse((await call(srv.port, '/trades.json')).body);
     expect(dry.trades).toHaveLength(2);
@@ -236,6 +254,9 @@ describe('JSON endpoints', () => {
     const all = JSON.parse((await call(srv.port, '/trades.json?mode=all')).body);
     const live = all.trades.find((x: { mode: string }) => x.mode === 'live');
     expect(live).toMatchObject({ txHash: TX(7), txUrl: `https://elysium.kinetiq.xyz/explorer/tx/${TX(7)}`, status: 'confirmed' });
+    for (const t of all.trades) {
+      expect(t).toMatchObject({ token: T.good, montraUrl: `https://montramarkets.xyz/token/${T.good}`, dexscreenerUrl: `https://dexscreener.com/elysium/${POOL.good}` });
+    }
   });
 
   it('/decisions.json: reasons with scores and verdicts, server details scrubbed', async () => {
@@ -410,6 +431,7 @@ describe('the web code never reaches secrets, the sender or the posting clients'
       join(ROOT, 'src', 'services', 'web.ts'),
       join(ROOT, 'src', 'posting', 'signal-view.ts'),
       join(ROOT, 'src', 'posting', 'text.ts'),
+      join(ROOT, 'src', 'montra', 'dexscreener.ts'),
     ];
     const code = (s: string): string => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     for (const f of own) {

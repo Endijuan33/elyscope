@@ -39,7 +39,7 @@ import { config } from '../../src/config.js';
 import { db } from '../../src/db.js';
 import { publish, resetPostingStateForTest } from '../../src/posting/index.js';
 import type { CallPayload } from '../../src/posting/types.js';
-import { insertAll, T } from './fixtures.js';
+import { insertAll, POOL, T } from './fixtures.js';
 
 interface Call {
   url: string;
@@ -111,14 +111,17 @@ describe('publish, sending', () => {
     expect(tg!.url).toBe(`https://api.telegram.org/bot${fake.tg}/sendMessage`);
     expect(tg!.body).toMatchObject({ chat_id: '@elyscope_test', parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
     expect(String(tg!.body.text)).toContain('Not financial advice. Automated checks, not a guarantee.');
+    expect(String(tg!.body.text)).toContain(`<a href="https://dexscreener.com/elysium/${POOL.good}">View on DexScreener</a>`);
 
     expect(xMain!.body.reply).toBeUndefined();
     expect(String(xMain!.body.text)).not.toMatch(/https?:\/\//);
+    expect(String(xMain!.body.text).toLowerCase()).not.toContain('dexscreener');
     expect(xMain!.headers.authorization).toMatch(/^OAuth /);
     expect(xMain!.headers.authorization).toContain(`oauth_consumer_key="${fake.xKey}"`);
     expect(xMain!.headers.authorization).toContain('oauth_signature_method="HMAC-SHA1"');
     expect(xReply!.body.reply).toEqual({ in_reply_to_tweet_id: (nextTweetId - 1n).toString() });
     expect(String(xReply!.body.text)).toContain(`https://montramarkets.xyz/token/${T.good}`);
+    expect(String(xReply!.body.text)).toContain(`DexScreener: https://dexscreener.com/elysium/${POOL.good}`);
 
     // Secrets: the bot token only in the Telegram URL path; the X secrets never on the wire.
     for (const c of calls) {

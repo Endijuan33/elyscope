@@ -30,6 +30,7 @@ import { fetchPublicText } from '../../src/builder/safeFetch.js';
 import { runBuilderCheck } from '../../src/builder/index.js';
 import { resetGithubStateForTest, setGithubTokenForTest } from '../../src/builder/github.js';
 import { db, useTestDb } from '../../src/db.js';
+import { signalView } from '../../src/posting/signal-view.js';
 import { setHypeUsdForTest } from '../../src/price.js';
 import { formatScanLine } from '../../src/scan/format.js';
 import { scanToken } from '../../src/scan/scanner.js';
@@ -101,6 +102,10 @@ describe('scanToken on real tokens', () => {
     expect(raw.pool).toMatchObject({ hookKnown: true, totalFeePips: 10_000 });
     expect(raw.price).toMatchObject({ usd: 62.6, source: 'test' });
     expect(runs(f.token)).toBe(1);
+    // The pool id the scan read on chain is the one the posts and the site link on DexScreener
+    // (the same id the Montra API reports for the token).
+    expect(f.pool.poolId).toBe(f.card.poolId);
+    expect(signalView(s).poolId).toBe(f.pool.poolId);
 
     // builder: no link in the API fields, no website, X bio not readable -> none, no score
     expect(o.builder).toMatchObject({ verdict: 'none', score: null });

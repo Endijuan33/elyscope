@@ -8,6 +8,7 @@
  * no price talk.
  */
 import { montraTokenUrl, txUrl } from '../chain.js';
+import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
 import { verdictLabel, type BuilderVerdict, type SignalView } from './signal-view.js';
 import {
   cleanLines,
@@ -191,6 +192,7 @@ export function formatSignal(v: SignalView, ctx: FormatContext): Formatted {
   const label = tokenLabel(v.name, v.symbol, v.token);
   const score = v.onchain.score === null ? UNKNOWN : `${v.onchain.score}/100`;
   const onchainReasons = v.onchain.reasons.slice(0, 5);
+  const dexscreener = dexscreenerPoolUrl(v.poolId);
 
   const tg: string[] = [
     `<b>Signal: ${e(label)}</b>`,
@@ -204,6 +206,7 @@ export function formatSignal(v: SignalView, ctx: FormatContext): Formatted {
     numbersLine(v, true),
     '',
     a(montraTokenUrl(v.token), 'View on Montra'),
+    ...(dexscreener ? [a(dexscreener, 'View on DexScreener')] : []),
     '',
     `<i>${FOOTER}</i>`,
   ];
@@ -228,6 +231,7 @@ export function formatSignal(v: SignalView, ctx: FormatContext): Formatted {
   ]);
 
   const reply = [`Montra: ${montraTokenUrl(v.token)}`];
+  if (dexscreener) reply.push(`DexScreener: ${dexscreener}`);
   if (b.githubUrl) reply.push(`GitHub: ${b.githubUrl}`);
   reply.push(`All signals: ${ctx.siteUrl}/signals`);
 

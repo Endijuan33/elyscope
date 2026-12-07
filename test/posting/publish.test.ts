@@ -21,7 +21,7 @@ import type { CallPayload } from '../../src/posting/types.js';
 import { loadRisk, setRiskOverrideForTest } from '../../src/risk.js';
 import { setPaused } from '../../src/state.js';
 import { resetSignalsFileStateForTest, syncSignalsFile } from '../../src/web/signals-file.js';
-import { DASHES, insertAll, insertSignal, sampleRows, T } from './fixtures.js';
+import { DASHES, insertAll, insertSignal, POOL, sampleRows, T } from './fixtures.js';
 
 const fetchMock = vi.fn(async () => {
   throw new Error('network is off in tests');
@@ -94,6 +94,7 @@ describe('signals in POST_DRY_RUN', () => {
 
     expect(printed).toContain('[POST_DRY_RUN] telegram signal');
     expect(printed).toContain('Signal: Zelysium ($ZELYSIUM)');
+    expect(printed).toContain(`View on DexScreener (https://dexscreener.com/elysium/${POOL.good})`);
     expect(printed).toContain('Builder: no builder evidence');
     expect(printed).toContain('Builder red flag, score 12/100');
     expect(printed).not.toContain('Bundled Coin');
@@ -242,7 +243,11 @@ describe('data/signals.json', () => {
     insertAll();
     expect(syncSignalsFile(paths.signals)).toBe(true);
     const j = JSON.parse(readFileSync(paths.signals, 'utf8')) as {
-      signals: Array<{ token: string; builder: { verdict: string; score: unknown; reasons: string[]; githubUrl: string | null } }>;
+      signals: Array<{
+        token: string;
+        builder: { verdict: string; score: unknown; reasons: string[]; githubUrl: string | null };
+        dexscreenerUrl: string | null;
+      }>;
     };
     const tokens = j.signals.map((s) => s.token);
     expect(tokens).toContain(T.good);
@@ -250,8 +255,10 @@ describe('data/signals.json', () => {
     const good = j.signals.find((s) => s.token === T.good)!;
     expect(good.builder).toMatchObject({ verdict: 'ok', score: 72, githubUrl: 'https://github.com/zelysium-labs/zelysium-protocol' });
     expect(good.builder.reasons[0]).toBe('4 contributors, commits over 3 months');
+    expect(good.dexscreenerUrl).toBe(`https://dexscreener.com/elysium/${POOL.good}`);
     const none = j.signals.find((s) => s.token === T.noGithub)!;
     expect(none.builder).toMatchObject({ verdict: 'none', githubUrl: null });
+    expect(none.dexscreenerUrl).toBeNull();
     expect(syncSignalsFile(paths.signals)).toBe(false);
     await publish('signal', T.good, { token: T.good });
     expect(syncSignalsFile(paths.signals)).toBe(true);

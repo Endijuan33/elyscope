@@ -44,6 +44,7 @@
         'div',
         { class: 'links' },
         E.ext(sg.montraUrl, 'View on Montra'),
+        E.ext(sg.dexscreenerUrl, 'View on DexScreener'),
         sg.post && sg.post.telegramUrl ? E.ext(sg.post.telegramUrl, 'Telegram post') : null,
         sg.post && sg.post.xUrl ? E.ext(sg.post.xUrl, 'X post') : null,
       ),
