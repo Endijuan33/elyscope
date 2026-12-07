@@ -12,7 +12,7 @@ import { config, type Address } from '../config.js';
 import { db, now } from '../db.js';
 import { capitalInWei, openPositions, paperBalanceWei, sellValueWei, takenOutWei, walletBalanceWei } from '../ledger.js';
 import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
-import { asVerdict, extractNumbers, parseJson, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
+import { asVerdict, extractNumbers, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
 import { cleanText, defang, isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
 import { hypeUsd } from '../price.js';
 import { loadRisk } from '../risk.js';
@@ -224,41 +224,22 @@ export function callMarketCaps(tokens: string[], mode: Mode = currentMode()): Ma
   const unique = [...new Set(tokens.map((t) => t.toLowerCase()))];
   if (!unique.length) return out;
   const dryRun = mode === 'dry_run' ? 1 : 0;
+  // The market cap everyone saw when the call went out: the spot entry market cap
+  // the agent stored with the call (pool price x circulating supply). Calls made
+  // before that was stored have no value here, so the caller falls back to the
+  // scan's market cap. Never the agent's own fill price: that includes the pool
+  // fee and price impact and is the trade's result, not the call.
   const rows = db()
     .prepare(
-      `select lower(t.token) token, t.amount_in, t.amount_out, t.usd_per_hype, s.raw_json,
-              case when json_valid(l.api_json) then json_extract(l.api_json, '$.supply') end api_supply,
-              case when json_valid(l.api_json) then json_extract(l.api_json, '$.burned') end api_burned
-       from trades t
-       left join signals s on s.token = lower(t.token)
-       left join launches l on l.token = lower(t.token)
-       where t.side = 'buy' and t.status in ('confirmed', 'simulated') and t.dry_run = ?
-         and lower(t.token) in (select value from json_each(?))
-         and exists (select 1 from posts p where p.kind = 'call' and lower(p.ref) = lower(t.token) and (? = 1 or p.dry_run = 0))`,
+      `select lower(d.token) token, json_extract(d.data_json, '$.entryMcapUsd') mcap
+       from decisions d
+       where d.stage = 'post' and d.action = 'buy' and d.dry_run = ? and json_valid(d.data_json)
+         and lower(d.token) in (select value from json_each(?))`,
     )
-    .all(dryRun, JSON.stringify(unique), dryRun) as Array<{
-    token: string;
-    amount_in: string;
-    amount_out: string | null;
-    usd_per_hype: number | null;
-    raw_json: string | null;
-    api_supply: unknown;
-    api_burned: unknown;
-  }>;
+    .all(dryRun, JSON.stringify(unique)) as Array<{ token: string; mcap: unknown }>;
   for (const r of rows) {
-    const hypeIn = big(r.amount_in);
-    const tokensOut = big(r.amount_out);
-    const usd = num(r.usd_per_hype);
-    if (hypeIn === null || tokensOut === null || hypeIn <= 0n || tokensOut <= 0n || usd === null || usd <= 0) continue;
-    const card = (parseJson(r.raw_json) as { card?: { supply?: unknown; burned?: unknown } } | null)?.card ?? null;
-    // Supply and burned from one source: the scan's card, else the stored API card.
-    const fromCard = big(card?.supply) !== null;
-    const supply = fromCard ? big(card?.supply) : big(r.api_supply);
-    const burned = (fromCard ? big(card?.burned) : big(r.api_burned)) ?? 0n;
-    if (supply === null || supply <= burned) continue;
-    const priceUsd = (Number(formatUnits(hypeIn, 18)) / Number(formatUnits(tokensOut, 18))) * usd;
-    const mcap = priceUsd * Number(formatUnits(supply - burned, 18));
-    if (!Number.isFinite(mcap) || mcap <= 0) continue;
+    const mcap = num(r.mcap);
+    if (mcap === null || !Number.isFinite(mcap) || mcap <= 0) continue;
     const cur = out.get(r.token);
     out.set(r.token, cur === undefined ? mcap : Math.min(cur, mcap));
   }

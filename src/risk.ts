@@ -54,6 +54,8 @@ export const riskSchema = z.object({
     liquidityBreakPct: z.number().positive().nullable(),
     /** null = off. */
     timeStopHours: z.number().positive().nullable(),
+    /** Hard guard: no sale below the entry price per token, whatever rule fires (owner rule). */
+    neverSellAtLoss: z.boolean().default(true),
     /** Share of the position that is never sold (moonbag), in % of the tokens left. 0 = may sell everything. */
     moonbagPct: z.number().min(0).max(100).default(0),
   }),

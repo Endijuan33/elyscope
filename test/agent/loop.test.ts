@@ -331,6 +331,21 @@ describe('exits', () => {
     expect(decisions(A).at(-1)).toMatchObject({ stage: 'exit', action: 'sell' });
   });
 
+  it('neverSellAtLoss: the stop loss fires, but nothing is sold under the entry price', async () => {
+    S.setRisk({ exits: { neverSellAtLoss: true } });
+    await buyA();
+    S.market.setPriceMultiple(A, 0.6);
+    await tick();
+    expect(positions()[0]!.status).toBe('open');
+    expect(publishCalls('exit')).toHaveLength(0);
+    expect(decisions(A).some((d) => d.stage === 'exit' && d.action === 'sell')).toBe(false);
+    // Above entry the same position can still be sold (here by the time stop).
+    S.market.setPriceMultiple(A, 1.2);
+    S.advanceClock(48 * 3600);
+    await tick();
+    expect(positions()[0]).toMatchObject({ status: 'closed', exit_reason: 'time stop 48h' });
+  });
+
   it('liquidity break: a fall of more than 30% in the sell quote between two loops sells everything', async () => {
     await buyA();
     S.market.setPriceMultiple(A, 1.5);

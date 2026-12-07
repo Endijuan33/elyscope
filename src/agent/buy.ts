@@ -288,7 +288,7 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext): Promise<
   };
   const call = await ensureCallPost(token, payload, ctx);
   if (!call.ok) return stop('post', 'refused', call.reason, { stable: call.stable, sizeWei, sizeUsd });
-  steps.push({ stage: 'post', action: 'buy', reason: call.reason, sizeWei, sizeUsd, data: { postId: call.postId } });
+  steps.push({ stage: 'post', action: 'buy', reason: call.reason, sizeWei, sizeUsd, data: { postId: call.postId, entryMcapUsd } });
 
   let quoted: bigint;
   try {

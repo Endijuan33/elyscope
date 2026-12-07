@@ -79,6 +79,10 @@ const lastGoodKey = (positionId: number): string => `agent:lastquote:${positionI
 /** A full exit that could only sell part keeps going in later loops until the position is closed. */
 const exitingKey = (positionId: number): string => `agent:exiting:${positionId}`;
 
+function clearExiting(positionId: number): void {
+  db().prepare('delete from kv where k = ?').run(exitingKey(positionId));
+}
+
 function readExiting(positionId: number): { kind: ExitDecision['kind']; label: string; reason: string } | null {
   try {
     const v = kvGet(exitingKey(positionId));
@@ -208,7 +212,7 @@ async function manageOne(row: PositionRow, ctx: TickContext): Promise<ExitOutcom
     ctx.risk.exits,
   );
   const unfinished = readExiting(p.id);
-  const d: ExitDecision = unfinished
+  const raw: ExitDecision = unfinished
     ? {
         ...decided,
         action: 'sell',
@@ -221,6 +225,25 @@ async function manageOne(row: PositionRow, ctx: TickContext): Promise<ExitOutcom
         keepMoonbag: false,
       }
     : decided;
+
+  // Owner rule (2026-12-07): never ever sell at a loss. Whatever rule fired (an exit
+  // started earlier included), a sale needs a known sell price at or above the
+  // entry price per token. Unknown is not good enough: hold.
+  const d: ExitDecision =
+    raw.action === 'sell' && ctx.risk.exits.neverSellAtLoss && (raw.multiple === null || raw.multiple < 1)
+      ? {
+          ...raw,
+          action: 'hold',
+          kind: null,
+          label: null,
+          sellTokens: 0n,
+          full: false,
+          tpHit: [],
+          keepMoonbag: false,
+          reason: `never sell at a loss: ${raw.label ?? raw.kind ?? 'exit'} would sell at ${raw.multiple === null ? 'an unknown price' : `${raw.multiple.toFixed(3)}x of entry`}, holding`,
+        }
+      : raw;
+  if (raw.action === 'sell' && d.action === 'hold' && unfinished) clearExiting(p.id);
 
   if (d.peakValueWei !== null && d.peakValueWei.toString() !== p.peak_value_wei) setPeakValue(p.id, d.peakValueWei);
   if (d.action === 'hold') {

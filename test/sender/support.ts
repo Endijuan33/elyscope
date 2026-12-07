@@ -74,6 +74,7 @@ export const SPEC_RISK: Risk = {
     liquidityBreakPct: 30,
     timeStopHours: 48,
     moonbagPct: 0,
+    neverSellAtLoss: false,
   },
   posting: { maxPostsPerHour: 6, minScore: 60 },
   capital: { startingUsd: 100 },

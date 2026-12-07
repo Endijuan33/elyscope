@@ -19,7 +19,8 @@
     "takeProfit": [{ "atMultiple": 3, "sellCostMultiple": 1.1 }],
     "liquidityBreakPct": null,
     "timeStopHours": null,
-    "moonbagPct": 10
+    "moonbagPct": 10,
+    "neverSellAtLoss": true
   },
   "posting": { "maxPostsPerHour": 6, "minScore": 60 },
   "capital": { "startingUsd": 100 },

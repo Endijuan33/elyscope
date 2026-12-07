@@ -462,35 +462,32 @@ describe('/signals.json and /builders.json with the live cache', () => {
     ).run(token, at - 90, opts.dryRun ?? 1, wei(hype), wei(tokens), opts.usd === undefined ? 40 : opts.usd, opts.status ?? 'simulated');
   }
 
-  it('callMarketCaps: the lowest market cap at the agent calls, from the buy fill and the stored supply', () => {
-    // 0.1 HYPE for 1,000,000 tokens at $40: $0.000004 a token, times 1e9 tokens = $4,000.
-    buy(T.good, '0.1', '1000000');
-    // A later buy at twice the price: $8,000. The lowest call wins.
-    buy(T.good, '0.1', '500000');
-    // Not counted: a failed buy, a buy in the other mode, a buy without a USD rate.
-    buy(T.good, '0.1', '10000000', { status: 'failed' });
-    buy(T.good, '0.1', '10000000', { dryRun: 0 });
-    buy(T.good, '0.1', '10000000', { usd: null });
-    const caps = callMarketCaps([T.good, T.noGithub, T.redFlag], 'dry_run');
-    expect(caps.get(T.good)).toBeCloseTo(4_000, 6);
-
-    // No call post: no call market cap, even with a buy.
-    buy(T.noGithub, '0.1', '1000000', { call: false });
-    // No supply stored anywhere (the launch row is broken JSON): not derivable, never guessed.
+  it('callMarketCaps: the lowest spot market cap stored with the agent calls, never the fill price', () => {
+    const call = (token: string, mcap: unknown, dryRun = 1): void => {
+      db()
+        .prepare(
+          `insert into decisions (at, token, action, stage, reason, data_json, dry_run) values (?, ?, 'buy', 'post', 'call posted before the buy', ?, ?)`,
+        )
+        .run(at, token, JSON.stringify({ postId: 1, entryMcapUsd: mcap }), dryRun);
+    };
+    call(T.good, 4_000);
+    call(T.good, 8_000); // a later call at a higher market cap: the lowest call wins
+    call(T.good, 1_000, 0); // the other mode: not counted
+    call(T.noGithub, null); // a call from before the entry market cap was stored: no value
+    // A buy fill alone (no stored entry market cap) never becomes a call market cap.
     buy(T.redFlag, '0.1', '1000000');
-    const again = callMarketCaps([T.good, T.noGithub, T.redFlag], 'dry_run');
-    expect(again.has(T.noGithub)).toBe(false);
-    expect(again.has(T.redFlag)).toBe(false);
-
-    // The supply can come from the stored API card when the scan did not keep it; burned is taken off.
-    db()
-      .prepare(`update launches set api_json = ? where token = ?`)
-      .run(JSON.stringify({ supply: SUPPLY, burned: '500000000000000000000000000', links: {} }), T.redFlag);
-    expect(callMarketCaps([T.redFlag], 'dry_run').get(T.redFlag)).toBeCloseTo(2_000, 6);
+    const caps = callMarketCaps([T.good, T.noGithub, T.redFlag], 'dry_run');
+    expect(caps.get(T.good)).toBe(4_000);
+    expect(caps.has(T.noGithub)).toBe(false);
+    expect(caps.has(T.redFlag)).toBe(false);
   });
 
   it('the multiple is from the lowest call when there was one, else from the scan; the open position shows it too', async () => {
-    buy(T.good, '0.1', '1000000'); // call market cap $4,000
+    db()
+      .prepare(
+        `insert into decisions (at, token, action, stage, reason, data_json, dry_run) values (?, ?, 'buy', 'post', 'call posted before the buy', ?, 1)`,
+      )
+      .run(at, T.good, JSON.stringify({ postId: 1, entryMcapUsd: 4_000 })); // call market cap $4,000
     db()
       .prepare(
         `insert into positions (token, opened_at, closed_at, status, dry_run, cost_wei, tokens_bought, tokens_left, proceeds_wei, builder_verdict)
