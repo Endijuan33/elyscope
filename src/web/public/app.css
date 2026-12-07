@@ -711,9 +711,7 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 }
 
 /* the lighter half: scanner and agent details */
-.t-more-head { margin: var(--s6) 0 var(--s3); padding-top: var(--s4); border-top: 1px solid var(--hair); }
 .panel.lite { background: rgba(11, 29, 57, 0.55); border-color: var(--hair); box-shadow: none; }
-.t-more-head + .t-pulse { margin-top: 0; }
 .feed-counts { padding: 8px 14px 0; }
 .feed-counts .hc dd { font-size: 14px; }
 @media (max-width: 759px) {
@@ -725,9 +723,44 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .sum-big.small { font-size: 22px; font-family: var(--font); }
 
 /* ------------------------------------------------------------------------
-   /terminal on a phone: a tab bar under the header shows one part at a time
-   (Holdings, Signals, Feed, Decisions). Desktop keeps every panel. */
-.m-tabs-in, .m-signals { display: none; }
+   /terminal in tabs: a tab bar and a small status line under the header on
+   every screen size, one part of the terminal at a time. */
+.term .t-bar .m-tabs-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; padding-bottom: 8px; }
+.m-tabs { display: flex; gap: 3px; padding: 3px; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.m-tabs::-webkit-scrollbar { display: none; }
+.m-tab { appearance: none; flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; color: var(--sub); font: 650 13.5px var(--font); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.m-tab:hover { color: var(--text); }
+.m-tab[aria-selected="true"] { background: rgba(23, 164, 178, 0.16); color: var(--text); box-shadow: inset 0 0 0 1px rgba(23, 164, 178, 0.55); }
+.m-tab:focus-visible { outline: 2px solid var(--eye); outline-offset: -2px; }
+.m-count { font-size: 11px; color: var(--accent); }
+.m-count:empty { display: none; }
+.t-kpi { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin: 0; font-size: 12.5px; color: var(--sub); min-width: 0; }
+.t-kpi b { color: var(--text); font-weight: 700; }
+.t-kpi .badges { gap: 10px; }
+.t-kpi .badge { font-family: var(--font); }
+.t-kpi-i { white-space: nowrap; }
+.t-kpi-usd { margin-left: 6px; }
+.t-kpi-k { font-family: var(--font); }
+
+/* the page head above every tab: title left, the watcher line right */
+.term .t-head { align-items: flex-end; }
+.term .t-head .hero-status { margin-top: 0; }
+.term main [id] { scroll-margin-top: 130px; }
+
+/* one tab at a time */
+.tab-panel[hidden], .term [data-m][hidden] { display: none !important; }
+.tab-panel { min-width: 0; }
+
+/* Holdings: closed trades and every buy and sell side by side under the cards */
+.t-hold-more { margin-top: var(--s5); }
+.t-hold-more .t-closed { margin-top: 0; }
+@media (min-width: 900px) {
+  .t-hold-more .cl { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main res" "why why" "date date"; align-items: start; }
+  .t-hold-more .cl-why { font-size: 12px; }
+  .t-hold-more .cl-date { text-align: left; }
+}
+
+/* Signals: one card per signal */
 .sg-list { display: block; }
 .sg { padding: 10px 14px; border-bottom: 1px solid rgba(27, 51, 84, 0.4); border-left: 2px solid transparent; }
 .sg:last-child { border-bottom: 0; }
@@ -753,41 +786,75 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .sg-empty .mati { width: 18px; height: 18px; margin-top: 3px; }
 .sg-empty-title { font-weight: 650; }
 .sg-empty-text { font-size: var(--fs-small); color: var(--sub); margin-top: 2px; }
+@media (min-width: 760px) {
+  .m-signals .sg-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; padding: 14px; }
+  .m-signals .sg { display: flex; flex-direction: column; min-width: 0; padding: 12px 14px; background: rgba(5, 10, 20, 0.28); border: 1px solid var(--line); border-left-width: 3px; border-radius: 14px; }
+  .m-signals .sg:last-child { border-bottom: 1px solid var(--line); }
+  .m-signals .sg.fresh { border-left-color: var(--accent); }
+  .m-signals .sg-links { margin-top: auto; padding-top: 8px; }
+  .m-signals .sg-why { margin-bottom: 2px; }
+  .sg-list > .p-empty, .sg-list > .sg-empty { grid-column: 1 / -1; padding: 0; }
+  .sg-pass-head { padding: 14px 14px 0; }
+}
+
+/* Feed: the pulse on top, the whole table under it */
+#tab-feed > .t-feed { margin-top: var(--s4); }
+
+/* Decisions: latest decisions and top wallets left, the journal right */
+#tab-decisions > .t-grid { margin-top: 0; }
+@media (min-width: 760px) { .t-journal .t-scroll { max-height: 820px; } }
+
+/* Builders */
+#builders-counts { padding-bottom: 6px; }
+@media (min-width: 760px) {
+  .t-bgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--s5); padding: 0 14px; }
+  .t-bgrid .li { padding-left: 0; padding-right: 0; }
+  .t-bgrid > .p-empty { grid-column: 1 / -1; padding-left: 0; }
+}
+@media (min-width: 1180px) { .t-bgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Wallet & rules: the wallet and its rules first, then capital, settlements, burns and contracts */
+.t-wgrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); align-items: start; }
+@media (min-width: 760px) {
+  .t-wgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .t-wgrid > .m-wallet { grid-column: 1 / -1; }
+}
+@media (min-width: 1180px) {
+  .t-wgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .t-wgrid > .m-wallet { grid-column: span 2; }
+}
+.t-wgrid .t-limits { font-size: 13px; }
 
 @media (max-width: 759px) {
-  /* the header: brand, page links and the tab bar stay on top */
+  /* the header: brand and page links, then the tab strip (scrolls sideways when it does not fit) and the status line */
   .t-bar-in { min-height: 52px; }
-  .m-tabs-in { display: block; padding-bottom: 8px; }
-  .m-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; padding: 3px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-  .m-tab { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 36px; padding: 0 4px; border: 0; border-radius: 9px; background: transparent; color: var(--sub); font: 650 13px var(--font); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-  .m-tab[aria-selected="true"] { background: rgba(23, 164, 178, 0.16); color: var(--text); box-shadow: inset 0 0 0 1px rgba(23, 164, 178, 0.55); }
-  .m-tab:focus-visible { outline: 2px solid var(--eye); outline-offset: 1px; }
-  .m-count { font-size: 11px; color: var(--accent); }
-  .m-count:empty { display: none; }
+  .term .t-bar .m-tabs-in { gap: 6px; padding-bottom: 7px; }
+  .m-tabs { width: 100%; }
+  .m-tab { min-height: 36px; padding: 0 11px; font-size: 13px; gap: 5px; }
+  .t-kpi { width: 100%; flex-wrap: nowrap; overflow: hidden; gap: 14px; font-size: 11.5px; }
+  .t-kpi .badge { font-size: 11.5px; }
+  .t-kpi-usd { display: none; }
+  .term main [id] { scroll-margin-top: 140px; }
 
-  /* one tab at a time: a part shows only in the tab its data-m names */
-  .mt-holdings [data-m]:not([data-m~="holdings"]),
-  .mt-signals [data-m]:not([data-m~="signals"]),
-  .mt-feed [data-m]:not([data-m~="feed"]),
-  .mt-decisions [data-m]:not([data-m~="decisions"]) { display: none; }
-  .m-signals { display: block; }
   .t-grid, .t-side { display: flex; flex-direction: column; gap: 0; margin-top: 0; }
   .t-grid > *, .t-side > * { margin-top: 12px; }
+  .t-grid > .t-side { margin-top: 0; }
   .term .t-pulse { margin-top: 12px; }
   /* Feed tab: the launch list first, the hourly pulse under it */
-  .term main { display: flex; flex-direction: column; }
-  .term main > * { min-width: 0; }
-  .term main > .t-pulse { order: 1; }
-  .term main > .t-about { order: 2; }
-  .t-side .m-act { order: -1; }
+  #tab-feed { display: flex; flex-direction: column; }
+  #tab-feed > .t-pulse { order: 1; }
+  #tab-feed > .t-feed { margin-top: 12px; }
   .t-about { margin-top: 12px; }
+  .t-wgrid { gap: 12px; margin-top: 12px; }
+  .t-hold-more { margin-top: 0; }
 
   /* the page head: one short block above every tab */
-  .term .t-head { padding: 12px 0 2px; }
+  .term .t-head { padding: 12px 0 2px; gap: 4px; }
   .term .t-head h1 { font-size: 22px; }
   .term .t-lead { display: none; }
-  .term .t-head .hero-status { margin-top: 4px; gap: 2px 12px; font-size: 12px; }
+  .term .t-head .hero-status { gap: 2px 12px; font-size: 12px; }
   .m-signals { margin-top: 10px; }
+  .t-builders { margin-top: 10px; }
 
   /* Holdings: the summary in one card, the holding cards tighter */
   .t-sum { margin-top: 10px; gap: 0; background: linear-gradient(160deg, #10284a 0%, var(--panel) 70%); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }

@@ -1,13 +1,13 @@
 /*
- * The /terminal page, built around what the agent holds: a summary bar (wallet,
- * what is in the open trades, what it is worth now, the results), one card per
- * token held (bought at, now, invested, worth now, result, progress to the
- * take-profit), the closed trades, and below them, lighter, the scanner and
- * agent details: launch pulse, launch feed, rules, decisions, builders, every
- * trade, journal, burns and settlements. On a phone a tab bar under the header
- * shows one part at a time: Holdings, Signals (compact signal cards), Feed and
- * Decisions. Unknown stays "unknown". Refreshes every 12 seconds (the fast
- * parts each time, the rest every third time).
+ * The /terminal page, in tabs on every screen size. A small line in the sticky
+ * header always shows the status, the wallet and the open positions. The tabs:
+ * Holdings (the summary, one card per token held, closed trades, every buy and
+ * sell), Signals (signal cards), Feed (launch pulse and the launch feed),
+ * Decisions (latest decisions, top wallets and the journal), Builders (the
+ * Builders List) and Wallet & rules (wallet, rules, capital, settlements, burns,
+ * contracts). The tab is kept in the hash (#feed) and remembered per visitor.
+ * Unknown stays "unknown". Refreshes every 12 seconds: the state each time, the
+ * active tab's lists too (the slower ones every third time).
  */
 'use strict';
 
@@ -463,7 +463,7 @@
     const cap = mcap(n.marketCapUsd);
     const capNow = mcap(n.marketCapNowUsd);
     const mult = E.multiple(n.multiple);
-    const live = feeds.all && feeds.all.liveMarket;
+    const live = liveMarket();
     const name = h('div', { class: 'tk' }, h('span', { class: 'tk-sym', text: ticker(sg) }), chainTag(sg), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'tk-name', text: sg.name }) : null);
     name.setAttribute('title', isHl(sg) ? sg.token + ' (' + HL_TITLE + ')' : sg.token);
     const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub'), xLink(sg.xUrl)].filter(Boolean);
@@ -481,6 +481,12 @@
       h('td', { class: 'c-st' }, h('span', { class: 'st ' + st.cls, text: st.text }), why ? h('span', { class: 'c-why', text: why }) : null),
       h('td', { class: 'c-links r' }, links.length ? h('div', { class: 'c-links-in' }, links) : h('span', { class: 'tone-muted', text: 'no links yet' })),
     );
+  }
+
+  /** The live market note of whichever launch list is loaded. */
+  function liveMarket() {
+    const f = feeds.all || feeds.signal || feeds.pass;
+    return f ? f.liveMarket : null;
   }
 
   function currentList() {
@@ -564,7 +570,7 @@
     const score = typeof onchain.score === 'number' ? onchain.score : null;
     const launched = E.isUnknown(sg.launchedAt) ? null : Number(sg.launchedAt);
     const mult = E.multiple(n.multiple);
-    const live = feeds.all && feeds.all.liveMarket;
+    const live = liveMarket();
     const heldList = (state && state.positions && state.positions.held) || [];
     const held = heldList.some((p) => p.token && sg.token && p.token.toLowerCase() === sg.token.toLowerCase());
     const name = h('div', { class: 'sg-name', title: sg.token }, h('span', { class: 'sg-sym', text: ticker(sg) }), chainTag(sg), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'sg-full', text: sg.name }) : null);
@@ -626,26 +632,42 @@
     renderTabCounts();
   }
 
+  let buildersCount = null;
+
   function renderTabCounts() {
     const held = state && state.positions && state.positions.held;
     $('m-count-holdings').textContent = held && held.length ? String(held.length) : '';
-    const c = feeds.all && countsFor(feeds.all);
+    const f = feeds.all || feeds.signal || feeds.pass;
+    const c = f && countsFor(f);
     $('m-count-signals').textContent = c && typeof c.signals === 'number' && c.signals > 0 ? E.int(c.signals) : '';
+    $('m-count-builders').textContent = typeof buildersCount === 'number' && buildersCount > 0 ? String(buildersCount) : '';
+    revealTab();
   }
 
-  // ---- phone: one section at a time, picked from the tab bar under the header
+  // ---- the line in the header: status, wallet and open positions, on every tab
 
-  const M_TABS = ['holdings', 'signals', 'feed', 'decisions'];
+  function renderKpiLine(st) {
+    const sm = st.summary || {};
+    $('kpi-wallet').textContent = known(sm.walletHype) ? E.hype(sm.walletHype, 3) : E.UNKNOWN;
+    $('kpi-wallet-usd').textContent = known(sm.walletUsd) ? ' ' + dollars(sm.walletUsd) + (sm.walletSimulated ? ', simulated' : '') : '';
+    const open = typeof sm.openCount === 'number' ? sm.openCount : null;
+    $('kpi-open').textContent = open === null ? E.UNKNOWN : String(open);
+    $('kpi-open-label').textContent = (open === 1 ? 'open position' : 'open positions') + (sm.parkedCount ? ', ' + sm.parkedCount + ' parked' : '');
+  }
+
+  // ---- the tabs under the header: one part of the terminal at a time, on every screen size
+
+  const TABS = ['holdings', 'signals', 'feed', 'decisions', 'builders', 'wallet'];
+  /** Other names a link may use for a tab. */
+  const TAB_ALIAS = { rules: 'wallet', 'wallet-rules': 'wallet', contracts: 'wallet', settlements: 'wallet', burns: 'wallet', journal: 'decisions', pulse: 'feed', launches: 'feed' };
   const M_KEY = 'elyscope.terminal.tab';
   const phone = window.matchMedia ? window.matchMedia('(max-width: 759px)') : null;
   let mtab = 'holdings';
 
-  const isPhone = () => Boolean(phone && phone.matches);
-
   function savedTab() {
     try {
       const v = window.localStorage.getItem(M_KEY);
-      return M_TABS.includes(v) ? v : null;
+      return TABS.includes(v) ? v : null;
     } catch (e) {
       return null;
     }
@@ -659,36 +681,67 @@
     }
   }
 
-  function hashTab() {
-    const v = (location.hash || '').replace(/^#/, '').toLowerCase();
-    return M_TABS.includes(v) ? v : null;
+  function hashName() {
+    try {
+      return decodeURIComponent((location.hash || '').replace(/^#/, ''));
+    } catch (e) {
+      return '';
+    }
   }
 
-  /** Needs the signal and pass lists (loaded only when the Signals tab is open on a phone). */
-  const wantsSignals = () => isPhone() && mtab === 'signals';
+  /** The tab a hash names: a tab, an alias, or the tab holding the element with that id (#trades, #capital). */
+  function hashTab() {
+    const v = hashName();
+    if (!v) return null;
+    const low = v.toLowerCase();
+    if (TABS.includes(low)) return low;
+    if (TAB_ALIAS[low]) return TAB_ALIAS[low];
+    const el = document.getElementById(v);
+    const panel = el && el.closest ? el.closest('[data-tab-panel]') : null;
+    return panel ? panel.getAttribute('data-tab-panel') : null;
+  }
+
+  /** A hash that is a tab name keeps the page at the top; a hash naming an element inside a tab scrolls to it. */
+  const hashIsTab = () => {
+    const low = hashName().toLowerCase();
+    return TABS.includes(low) || Boolean(TAB_ALIAS[low]);
+  };
+
+  const mButtons = Array.from(document.querySelectorAll('.m-tab'));
+
+  /** Keeps the active tab in view in the tab strip, which scrolls sideways on a phone (also after the counts change its width). */
+  function revealTab() {
+    const bar = $('m-tabs');
+    const b = bar && bar.querySelector('.m-tab[aria-selected="true"]');
+    if (!b || bar.scrollWidth <= bar.clientWidth) return;
+    const outer = bar.getBoundingClientRect();
+    const r = b.getBoundingClientRect();
+    if (r.left < outer.left + 4) bar.scrollLeft -= outer.left - r.left + 16;
+    else if (r.right > outer.right - 4) bar.scrollLeft += r.right - outer.right + 16;
+  }
 
   function setMTab(next, opts) {
     const o = opts || {};
-    mtab = M_TABS.includes(next) ? next : 'holdings';
-    for (const t of M_TABS) document.body.classList.toggle('mt-' + t, t === mtab);
-    for (const b of document.querySelectorAll('.m-tab')) {
+    const prev = mtab;
+    mtab = TABS.includes(next) ? next : 'holdings';
+    for (const t of TABS) document.body.classList.toggle('mt-' + t, t === mtab);
+    for (const b of mButtons) {
       const on = b.getAttribute('data-mtab') === mtab;
       b.setAttribute('aria-selected', on ? 'true' : 'false');
       b.tabIndex = on ? 0 : -1;
     }
+    revealTab();
+    for (const p of document.querySelectorAll('[data-tab-panel]')) p.hidden = p.getAttribute('data-tab-panel') !== mtab;
+    for (const el of document.querySelectorAll('[data-m]')) el.hidden = !(el.getAttribute('data-m') || '').split(/\s+/).includes(mtab);
     if (o.save) saveTab(mtab);
     if (o.hash && location.hash !== '#' + mtab && window.history && history.replaceState) history.replaceState(null, '', '#' + mtab);
-    if (o.top && isPhone()) window.scrollTo(0, 0);
-    if (mtab === 'holdings' && state && isPhone()) renderChart(state);
-    if (wantsSignals()) {
-      if (!feeds.signal) loadFeed('signal').catch(() => E.setUpdated(false, 1));
-      if (!feeds.pass) loadFeed('pass').catch(() => E.setUpdated(false, 1));
-    }
+    if (o.top && prev !== mtab) window.scrollTo(0, 0);
+    if (mtab === 'holdings' && state) renderChart(state);
+    if (o.load) loadTab(mtab);
   }
 
-  const mButtons = Array.from(document.querySelectorAll('.m-tab'));
   for (const b of mButtons) {
-    b.addEventListener('click', () => setMTab(b.getAttribute('data-mtab'), { save: true, hash: true, top: true }));
+    b.addEventListener('click', () => setMTab(b.getAttribute('data-mtab'), { save: true, hash: true, top: true, load: true }));
     b.addEventListener('keydown', (ev) => {
       const i = mButtons.indexOf(b);
       let j = null;
@@ -704,26 +757,29 @@
   }
   window.addEventListener('hashchange', () => {
     const t = hashTab();
-    if (!t || t === mtab) return;
-    setMTab(t, { save: true, top: true });
-    // The browser scrolls to a matching id (#feed, #decisions) around this event: back to the top.
-    if (isPhone()) {
+    if (!t) return;
+    if (t !== mtab) setMTab(t, { save: true, top: hashIsTab(), load: true });
+    if (hashIsTab()) {
+      // #feed and #decisions are also element ids: the browser scrolls to them around this event, back to the top.
       pinTop = true;
       armUnpin();
       setTimeout(keepTop, 0);
+    } else {
+      const el = document.getElementById(hashName());
+      if (el && el.scrollIntoView) setTimeout(() => el.scrollIntoView({ block: 'start' }), 0);
     }
   });
   if (phone && phone.addEventListener) {
     phone.addEventListener('change', () => {
-      if (wantsSignals()) setMTab(mtab);
       if (state) renderChart(state);
     });
   }
   // A hash wins over the remembered tab; the first tab otherwise.
-  setMTab(hashTab() || savedTab() || 'holdings', { save: Boolean(hashTab()) });
-  // #feed and #decisions are also element ids: a deep link stays at the top on a phone, not scrolled to the
+  const firstTab = hashTab();
+  setMTab(firstTab || savedTab() || 'holdings', { save: Boolean(firstTab) });
+  // #feed and #decisions are also element ids: a deep link to a tab stays at the top, not scrolled to the
   // list, until the visitor scrolls by hand.
-  let pinTop = Boolean(hashTab() && isPhone());
+  let pinTop = Boolean(firstTab && hashIsTab());
   const unpin = () => {
     pinTop = false;
   };
@@ -735,6 +791,8 @@
   }
   armUnpin();
   window.addEventListener('load', () => setTimeout(keepTop, 0));
+  // A link to an element inside a tab (#trades): scrolled to once the first numbers are in and the tab has its height.
+  let scrollTarget = firstTab && !hashIsTab() ? hashName() : null;
 
   function setTab(next) {
     tab = next;
@@ -793,16 +851,27 @@
     }
   }
 
+  const BUILDER_ROWS = 12;
+
   function renderBuilders(data) {
     const box = E.clear($('builders'));
     const list = (data && data.builders) || [];
-    $('builders-count').textContent = String(list.length);
-    if (!list.length) return empty(box, 'No builder has passed all checks yet.');
-    for (const b of list.slice(0, 6)) {
-      const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
-      box.appendChild(item(E.tokenLabel(b.name, b.symbol, b.token), repo, 'Builder ' + b.builderScore, 'On-chain ' + b.onchainScore, [E.ext(b.githubUrl, 'GitHub'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')]));
+    buildersCount = list.length;
+    renderTabCounts();
+    $('builders-count').textContent = list.length > BUILDER_ROWS ? 'latest ' + BUILDER_ROWS + ' of ' + list.length : String(list.length);
+    const counts = E.clear($('builders-counts'));
+    const c = data && data.counters;
+    if (c) {
+      if (typeof c.scanned === 'number') counts.appendChild(headCount(E.int(c.scanned), 'launches scanned'));
+      if (typeof c.passed === 'number') counts.appendChild(headCount(E.int(c.passed), 'passed on chain'));
+      if (typeof c.buildersVerified === 'number') counts.appendChild(headCount(E.int(c.buildersVerified), c.buildersVerified === 1 ? 'builder verified' : 'builders verified', 'tone-accent'));
     }
-    if (list.length > 6) box.appendChild(h('p', { class: 'p-more' }, h('a', { href: '/builders', text: 'All ' + list.length + ' on the Builders List' })));
+    if (!list.length) return empty(box, 'No builder has passed all checks yet.');
+    for (const b of list.slice(0, BUILDER_ROWS)) {
+      const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
+      const evidence = b.evidence && b.evidence !== E.UNKNOWN ? E.plain(b.evidence) : null;
+      box.appendChild(item(E.tokenLabel(b.name, b.symbol, b.token), dots(repo, evidence), 'Builder ' + b.builderScore, 'On-chain ' + b.onchainScore, [E.ext(b.githubUrl, 'GitHub'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')]));
+    }
   }
 
   // ---- trades and the profit chart
@@ -997,37 +1066,79 @@
     renderChart(st);
     renderCapital(st);
     renderAddresses(st);
+    renderKpiLine(st);
     renderSignals();
     renderTabCounts();
   }
 
-  // ---- refresh loop
+  // ---- refresh loop: the state always, the lists of the open tab
+
+  /** The slower lists, each loaded only while its tab is open (and about every 36 seconds there). */
+  const SOURCES = {
+    trades: ['/trades.json?limit=30', renderTrades],
+    activity: ['/activity.json?limit=10', renderActivity],
+    wallets: ['/wallets.json', renderTopWallets],
+    decisions: ['/decisions.json?limit=25', renderDecisions],
+    builders: ['/builders.json', renderBuilders],
+    burns: ['/burns.json?limit=20', renderBurns],
+    settlements: ['/settlements.json?limit=12', renderSettlements],
+  };
+  const TAB_SOURCES = { holdings: ['trades'], signals: [], feed: [], decisions: ['activity', 'wallets', 'decisions'], builders: ['builders'], wallet: ['burns', 'settlements'] };
+  const SLOW_MS = 36000;
+  const loadedAt = {};
+
+  function load(path, render) {
+    return E.getJson(path).then(render, (err) => {
+      if (err && err.rateLimited) backoff = 2;
+      throw err;
+    });
+  }
+
+  function loadSource(key) {
+    const src = SOURCES[key];
+    return load(src[0], src[1]).then(() => {
+      loadedAt[key] = Date.now();
+    });
+  }
+
+  /** The launch lists the open tab shows: the full feed and the pulse on Feed, signals and passes on Signals. */
+  function feedJobs(t) {
+    const jobs = [];
+    if (t === 'feed') {
+      jobs.push(loadFeed('all'), load('/pulse.json', renderPulse));
+      if (tab === 'signal' || tab === 'pass') jobs.push(loadFeed(tab));
+    }
+    if (t === 'signals') jobs.push(loadFeed('signal'), loadFeed('pass'));
+    return jobs;
+  }
+
+  /** On a tab switch: what that tab shows and has not loaded lately. */
+  function loadTab(t) {
+    const jobs = (TAB_SOURCES[t] || []).filter((k) => !loadedAt[k] || Date.now() - loadedAt[k] > SLOW_MS).map(loadSource);
+    jobs.push(...feedJobs(t));
+    if (!jobs.length) return;
+    Promise.allSettled(jobs).then((results) => {
+      const failed = results.filter((r) => r.status === 'rejected').length;
+      if (failed) E.setUpdated(false, failed);
+    });
+  }
 
   async function refresh(full) {
-    const load = (path, render) =>
-      E.getJson(path).then(render, (err) => {
-        if (err && err.rateLimited) backoff = 2;
-        throw err;
-      });
-    const jobs = [load('/state.json', renderState), loadFeed('all'), load('/pulse.json', renderPulse)];
-    if (tab === 'signal' || tab === 'pass') jobs.push(loadFeed(tab));
-    if (wantsSignals()) for (const f of ['signal', 'pass']) if (f !== tab) jobs.push(loadFeed(f));
-    if (full) {
-      jobs.push(
-        load('/trades.json?limit=30', renderTrades),
-        load('/activity.json?limit=10', renderActivity),
-        load('/builders.json', renderBuilders),
-        load('/wallets.json', renderTopWallets),
-        load('/decisions.json?limit=25', renderDecisions),
-        load('/burns.json?limit=20', renderBurns),
-        load('/settlements.json?limit=12', renderSettlements),
-      );
-    }
+    const jobs = [load('/state.json', renderState), ...feedJobs(mtab)];
+    // The Signals and Builders counts in the tab bar stay fresh from two small lists.
+    if (full && mtab !== 'signals') jobs.push(loadFeed('signal'));
+    if (full && mtab !== 'builders') jobs.push(loadSource('builders'));
+    if (full) for (const k of TAB_SOURCES[mtab] || []) jobs.push(loadSource(k));
     const results = await Promise.allSettled(jobs);
     const failed = results.filter((r) => r.status === 'rejected');
     if (failed.some((r) => r.reason && r.reason.rateLimited)) backoff = 2;
     E.setUpdated(failed.length === 0, failed.length);
     keepTop();
+    if (scrollTarget) {
+      const el = document.getElementById(scrollTarget);
+      scrollTarget = null;
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
+    }
   }
 
   for (const b of document.querySelectorAll('.t-tab[data-tab]')) b.addEventListener('click', () => setTab(b.getAttribute('data-tab')));
