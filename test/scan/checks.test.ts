@@ -4,6 +4,7 @@ import {
   checkAntiSnipe,
   checkBundles,
   checkCreator,
+  checkEntry,
   checkFeeTier,
   checkHolders,
   checkHook,
@@ -13,7 +14,10 @@ import {
   checkTax,
   checkTop10,
   fmtPct,
+  fmtX,
+  launchMultiple,
   type BundleInput,
+  type EntryInput,
   type BundleValue,
   type RoundTripInput,
 } from '../../src/scan/checks.js';
@@ -154,8 +158,22 @@ describe('bundles: share of supply bought in the launch block + 3 (real /trades)
     expect(c.reason).toBe('bundles 9.4% (2 wallets)');
   });
 
-  it('is unknown when the trades do not reach the launch block (HYPERS, 200 of 793)', () => {
+  it('HYPERS fails on the creator first buy alone: 10.5% at the 10% line', () => {
+    expect(SCAN_RULES.maxBundlePct).toBe(10);
     const c = checkBundles(bundleInput('HYPERS', { pageLimit: 200 }));
+    expect(c).toMatchObject({ pass: false, reason: 'bundles 10% (creator first buy)' });
+    expect(c.value!.sharePct).toBeCloseTo(10.48, 1);
+  });
+
+  it('PHNX fails at 11% bundled by 4 wallets: it passed under the old 20% line', () => {
+    const c = checkBundles(bundleInput('PHNX'));
+    expect(c).toMatchObject({ pass: false, reason: 'bundles 11% (4 wallets)' });
+    expect(c.value!.wallets).toHaveLength(4);
+    expect(checkBundles(bundleInput('PHNX', { maxPct: 20 })).pass).toBe(true);
+  });
+
+  it('is unknown when the trades do not reach the launch block (HYPERS without its first buy, 200 of 793)', () => {
+    const c = checkBundles(bundleInput('HYPERS', { pageLimit: 200, firstBuyOut: null }));
     expect(c.pass).toBeNull();
     expect(c.reason).toMatch(/do not reach the launch block/);
   });
@@ -264,6 +282,73 @@ describe('sell test and liquidity: a round trip at $10 (real quotes)', () => {
       pass: null,
       reason: 'not tested while the anti-snipe window is open',
     });
+  });
+});
+
+describe('entry: market cap against the launch price (real pools)', () => {
+  const entryOf = (name: FixtureName, over: Partial<EntryInput> = {}): EntryInput => {
+    const f = loadTokenFixture(name);
+    const seed = (f.card.raw as { pool: { seed: { tickLower: number; tickUpper: number } } }).pool.seed;
+    return {
+      sqrtPriceX96: f.pool.sqrtPriceX96,
+      quoteIsCurrency0: f.pool.quoteIsCurrency0,
+      seedTickLower: seed.tickLower,
+      seedTickUpper: seed.tickUpper,
+      apiPrice: Number((f.card.raw as { price: string }).price),
+      ...over,
+    };
+  };
+
+  it('reads the multiple from the live pool price and the seed range the pool opened at', () => {
+    expect(launchMultiple(entryOf('FALLY'))).toBeCloseTo(1.12, 1);
+    expect(launchMultiple(entryOf('NIO'))).toBeCloseTo(2.83, 1);
+    expect(launchMultiple(entryOf('HYPERS'))).toBeCloseTo(5.14, 1);
+  });
+
+  it('falls back to the API price when the pool was not read, and agrees with it', () => {
+    for (const n of ['FALLY', 'NIO', 'HYPERS'] as const) {
+      const live = launchMultiple(entryOf(n))!;
+      const api = launchMultiple(entryOf(n, { sqrtPriceX96: null }))!;
+      expect(Math.abs(api / live - 1)).toBeLessThan(0.05);
+    }
+  });
+
+  it('a token that is currency0 opens at tickLower', () => {
+    // price 1.0001^tick: at the opening tick the multiple is 1, 6932 ticks higher it is 2
+    const at = (tick: number): bigint => BigInt(Math.round(Math.sqrt(1.0001 ** tick) * 2 ** 48)) * 2n ** 48n;
+    const e: EntryInput = { sqrtPriceX96: at(-100_000), quoteIsCurrency0: false, seedTickLower: -100_000, seedTickUpper: 887_200, apiPrice: null };
+    expect(launchMultiple(e)).toBeCloseTo(1, 3);
+    expect(launchMultiple({ ...e, sqrtPriceX96: at(-100_000 + 6932) })).toBeCloseTo(2, 2);
+  });
+
+  it('is unknown without the seed range, the side of the quote or any price', () => {
+    expect(launchMultiple(entryOf('NIO', { seedTickUpper: null }))).toBeNull();
+    expect(launchMultiple(entryOf('NIO', { quoteIsCurrency0: null }))).toBeNull();
+    expect(launchMultiple(entryOf('NIO', { sqrtPriceX96: null, apiPrice: null }))).toBeNull();
+    expect(checkEntry(null)).toMatchObject({ pass: null, reason: 'market cap vs launch unknown' });
+  });
+
+  it('passes at or under 3x the launch, a bare pass near the line', () => {
+    expect(SCAN_RULES.maxEntryMultiple).toBe(3);
+    expect(checkEntry(launchMultiple(entryOf('FALLY')))).toMatchObject({ pass: true, reason: 'market cap 1.1x the launch' });
+    const nio = checkEntry(launchMultiple(entryOf('NIO')));
+    expect(nio).toMatchObject({ pass: true, reason: 'market cap 2.8x the launch' });
+    expect(checkEntry(1).quality).toBe(1);
+    expect(nio.quality!).toBeLessThan(0.6);
+    expect(checkEntry(3)).toMatchObject({ pass: true, quality: 0.5 });
+  });
+
+  it('above 3x is pending (too late for now), never a hard refusal', () => {
+    const c = checkEntry(launchMultiple(entryOf('HYPERS')));
+    expect(c).toMatchObject({ pass: false, pending: true, reason: 'market cap 5.1x the launch (above 3x)' });
+    expect(checkEntry(3.01).pass).toBe(false);
+    expect(checkEntry(11.23).reason).toBe('market cap 11x the launch (above 3x)');
+  });
+
+  it('formats multiples for humans', () => {
+    expect(fmtX(2.04)).toBe('2x');
+    expect(fmtX(2.46)).toBe('2.5x');
+    expect(fmtX(11.2)).toBe('11x');
   });
 });
 

@@ -10,8 +10,12 @@ export const SCAN_RULES = {
   maxTop10Pct: 50,
   /** creator < 10% of circulating supply. */
   maxCreatorPct: 10,
-  /** Fail at >= 20% of supply bought in the launch block and the next 3 blocks. */
-  maxBundlePct: 20,
+  /**
+   * Fail at >= 10% of supply bought in the launch block and the next 3 blocks.
+   * Was 20% until 7 Dec 2026: over 10 days of Montra launches (212 passes),
+   * passes with 10-20% bundled fell 50% within an hour about twice as often.
+   */
+  maxBundlePct: 10,
   bundleWindowBlocks: 3,
   /** Seconds after launch before an empty or short launch window is trusted as fully indexed. */
   bundleSettleSec: 120,
@@ -24,6 +28,15 @@ export const SCAN_RULES = {
   tradesMargin: 50,
   tradesMaxLimitLight: 1000,
   tradesMaxLimitFull: 5000,
+  /**
+   * Entry: the price at the pass at most 3x the launch (opening) price, so the
+   * market cap is at most 3x what it was at launch. A Montra pool cannot trade
+   * below its opening price, so a pass far above it has far more room to fall:
+   * over 10 days, passes above 3x fell 50% within an hour in 31% of cases,
+   * passes at or under 3x in 8%. Pending: a token above it is rescanned while
+   * young and passes once it is back under the line.
+   */
+  maxEntryMultiple: 3,
   /** Fee tiers of 5% (50,000 pips) and above are refused. */
   maxFeePips: 50_000,
   /** A round trip losing at least this many points beyond the fees fails the sell test. */
@@ -55,14 +68,15 @@ export const CHECK_WEIGHTS = {
   hook: 0,
   quote: 0,
   feeTier: 5,
-  holders: 15,
+  holders: 10,
   top10: 15,
   creator: 10,
   bundles: 20,
   sellTest: 10,
   tax: 5,
-  liquidity: 15,
+  liquidity: 10,
   antiSnipe: 5,
+  entry: 10,
 } as const;
 
 export const CURSOR_KEY = 'scan:last_block';

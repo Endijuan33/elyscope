@@ -17,6 +17,7 @@ function allPass(): Checks {
     tax: ok('no tax (standard Montra token clone)'),
     liquidity: ok('round trip -2.1% at 0.16 HYPE (fees 2%)', 0.9),
     antiSnipe: ok('no anti-snipe premium'),
+    entry: ok('market cap 2.1x the launch', 0.95),
   };
 }
 
@@ -24,9 +25,17 @@ describe('aggregate', () => {
   it('passes only when every check passed, with the key numbers as reasons', () => {
     const v = aggregate(allPass(), { windowOpen: true });
     expect(v.status).toBe('pass');
-    expect(v.reasons).toEqual(['34 holders', 'top10 31%', 'creator 2%', 'bundles 5% (2 wallets)', 'round trip -2.1% at 0.16 HYPE (fees 2%)', 'fee 1%']);
+    expect(v.reasons).toEqual([
+      '34 holders',
+      'top10 31%',
+      'creator 2%',
+      'bundles 5% (2 wallets)',
+      'market cap 2.1x the launch',
+      'round trip -2.1% at 0.16 HYPE (fees 2%)',
+      'fee 1%',
+    ]);
     expect(summaryLine(v.status, v.reasons)).toBe(
-      'passed: 34 holders, top10 31%, creator 2%, bundles 5% (2 wallets), round trip -2.1% at 0.16 HYPE (fees 2%), fee 1%',
+      'passed: 34 holders, top10 31%, creator 2%, bundles 5% (2 wallets), market cap 2.1x the launch, round trip -2.1% at 0.16 HYPE (fees 2%), fee 1%',
     );
     expect(v.score).toBeGreaterThan(70);
     expect(v.score).toBeLessThanOrEqual(100);
@@ -50,6 +59,18 @@ describe('aggregate', () => {
     expect(aggregate(c, { windowOpen: false })).toMatchObject({ status: 'refused', reasons: ['7 holders (< 20) 1h after launch'] });
   });
 
+  it('a market cap far above the launch skips while young, is refused after the window, and never scores', () => {
+    const c = allPass();
+    const full = computeScore(c);
+    c.entry = { pass: false, pending: true, value: 4.2, reason: 'market cap 4.2x the launch (above 3x)' };
+    expect(aggregate(c, { windowOpen: true })).toMatchObject({ status: 'skip', reasons: ['market cap 4.2x the launch (above 3x)'] });
+    expect(aggregate(c, { windowOpen: false })).toMatchObject({
+      status: 'refused',
+      reasons: ['market cap 4.2x the launch (above 3x) 1h after launch'],
+    });
+    expect(computeScore(c)).toBe(full - Math.round(10 * 0.95));
+  });
+
   it('an unknown input never counts as a pass, not even after the window', () => {
     const c = allPass();
     c.sellTest = { pass: null, value: null, reason: 'sell quote unavailable' };
@@ -59,7 +80,7 @@ describe('aggregate', () => {
 
   it('hides checks that were deliberately not run from the reasons', () => {
     const c = allPass();
-    for (const n of ['hook', 'top10', 'creator', 'sellTest', 'tax', 'liquidity', 'antiSnipe'] as const) c[n] = notRun('not checked until 20 holders');
+    for (const n of ['hook', 'top10', 'creator', 'sellTest', 'tax', 'liquidity', 'antiSnipe', 'entry'] as const) c[n] = notRun('not checked until 20 holders');
     c.holders = { pass: false, pending: true, value: 3, reason: '3 holders (< 20)' };
     expect(aggregate(c, { windowOpen: true })).toMatchObject({ status: 'skip', reasons: ['3 holders (< 20)'] });
   });

@@ -116,6 +116,33 @@ export function rawLaunchFacts(card: api.ApiToken | null): {
   };
 }
 
+/**
+ * Entry facts from the token detail's raw JSON: the pool's opening range
+ * (pool.seed), which side the quote is on, and the API price (quote per whole
+ * token), the fallback when the pool was not read. Null when missing.
+ */
+export function rawEntryFacts(card: api.ApiToken | null): {
+  seedTickLower: number | null;
+  seedTickUpper: number | null;
+  quoteIsCurrency0: boolean | null;
+  apiPrice: number | null;
+} {
+  const raw = card?.raw;
+  const tick = (p: string[]): number | null => {
+    const v = rawPath(raw, p);
+    return typeof v === 'number' && Number.isSafeInteger(v) ? v : null;
+  };
+  const q0 = rawPath(raw, ['pool', 'quoteIsCurrency0']);
+  const price = rawPath(raw, ['price']);
+  const n = typeof price === 'string' && /^\d+(\.\d+)?$/.test(price) ? Number(price) : typeof price === 'number' ? price : null;
+  return {
+    seedTickLower: tick(['pool', 'seed', 'tickLower']),
+    seedTickUpper: tick(['pool', 'seed', 'tickUpper']),
+    quoteIsCurrency0: typeof q0 === 'boolean' ? q0 : null,
+    apiPrice: n !== null && Number.isFinite(n) && n > 0 ? n : null,
+  };
+}
+
 const big = (v: string | null | undefined): bigint | null => {
   if (v === null || v === undefined || !/^\d+$/.test(v)) return null;
   return BigInt(v);
@@ -201,6 +228,7 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
   }
 
   const rawFacts = rawLaunchFacts(card);
+  const entryFacts = rawEntryFacts(card);
   if (launch && launch.block_number === null && rawFacts.launchBlock !== null) {
     launch = (await confirmOnChain(token, rawFacts.launchBlock)) ?? launch;
   }
@@ -313,6 +341,13 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
     maxSellImpactPct: risk?.maxSellImpactPct ?? 0,
     clone,
     antiSnipe: { active: info ? info.antiSnipeActive : null, earlyBuyFeeUntil: info?.earlyBuyFeeUntil ?? null },
+    entry: {
+      sqrtPriceX96: info ? info.sqrtPriceX96 : null,
+      quoteIsCurrency0: info ? info.quoteIsCurrency0 : entryFacts.quoteIsCurrency0,
+      seedTickLower: entryFacts.seedTickLower,
+      seedTickUpper: entryFacts.seedTickUpper,
+      apiPrice: entryFacts.apiPrice,
+    },
   });
   let verdict = aggregate(checks, { windowOpen });
   // A launch the API has not indexed yet: one plain reason instead of four unknowns.
@@ -374,6 +409,7 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
         }
       : null,
     price: price ? { usd: price.usd, source: price.source } : null,
+    entry: { multiple: val(checks.entry), ...entryFacts, sqrtPriceX96: info ? info.sqrtPriceX96.toString() : null },
     roundTrip: val(checks.liquidity) ?? val(checks.sellTest),
     quotes: { hypeIn, buy, sell },
     clone,

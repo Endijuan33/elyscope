@@ -31,6 +31,7 @@ export const CHECK_ORDER: readonly CheckName[] = [
   'tax',
   'liquidity',
   'antiSnipe',
+  'entry',
 ];
 
 export interface CheckResult<V = unknown> {
@@ -379,6 +380,66 @@ export function checkAntiSnipe(i: { active: boolean | null; earlyBuyFeeUntil: nu
 }
 
 // ---------------------------------------------------------------------------
+// Entry: how far above its launch price the token already trades
+//
+// A Montra pool opens with the whole supply in one range that starts at the
+// opening price, so the price can never go below it: the opening market cap is
+// the floor. A pass already far above that floor has that much room to fall.
+
+export interface EntryInput {
+  /** The pool's live price (PoolInfo.sqrtPriceX96), null when not read. */
+  sqrtPriceX96: bigint | null;
+  /** The quote (HYPE) is currency0 of the pool key. Null when unknown. */
+  quoteIsCurrency0: boolean | null;
+  /** The opening range of the pool (API detail pool.seed). */
+  seedTickLower: number | null;
+  seedTickUpper: number | null;
+  /** Fallback when the pool was not read: the API price, quote per whole token. */
+  apiPrice: number | null;
+}
+
+const LN_TICK = Math.log(1.0001);
+
+/**
+ * Token price now divided by the opening price, or null when unknown. Both
+ * assets have 18 decimals, so the raw pool price is the human one. The
+ * opening price is the seed range's edge the pool starts at: tickUpper when
+ * the token is currency1 (its price in the quote is 1.0001^-tick), tickLower
+ * when it is currency0 (1.0001^tick).
+ */
+export function launchMultiple(i: EntryInput): number | null {
+  if (i.quoteIsCurrency0 === null) return null;
+  const edge = i.quoteIsCurrency0 ? i.seedTickUpper : i.seedTickLower;
+  if (edge === null || !Number.isInteger(edge)) return null;
+  const lnOpen = i.quoteIsCurrency0 ? -edge * LN_TICK : edge * LN_TICK;
+  let lnNow: number | null = null;
+  if (i.sqrtPriceX96 !== null && i.sqrtPriceX96 > 0n) {
+    // pool price = currency1 per currency0 = (sqrtPriceX96 / 2^96)^2
+    const lnPool = 2 * (Math.log(Number(i.sqrtPriceX96)) - 96 * Math.LN2);
+    lnNow = i.quoteIsCurrency0 ? -lnPool : lnPool;
+  } else if (i.apiPrice !== null && Number.isFinite(i.apiPrice) && i.apiPrice > 0) {
+    lnNow = Math.log(i.apiPrice);
+  }
+  if (lnNow === null) return null;
+  const m = Math.exp(lnNow - lnOpen);
+  return Number.isFinite(m) && m > 0 ? Number(m.toFixed(4)) : null;
+}
+
+/** 2.04 -> "2x", 2.46 -> "2.5x", 11.2 -> "11x". */
+export function fmtX(m: number): string {
+  return `${m >= 10 ? trim(m, 0) : trim(m, 1)}x`;
+}
+
+export function checkEntry(multiple: number | null, max: number = SCAN_RULES.maxEntryMultiple): CheckResult<number | null> {
+  if (multiple === null) return unknown('market cap vs launch unknown');
+  const what = `market cap ${fmtX(multiple)} the launch`;
+  if (multiple <= max) {
+    return { pass: true, quality: 0.5 + 0.5 * clamp((max - multiple) / Math.max(max - 1, 1e-9), 0, 1), value: multiple, reason: what };
+  }
+  return { pass: false, pending: true, value: multiple, reason: `${what} (above ${max}x)` };
+}
+
+// ---------------------------------------------------------------------------
 // All checks for one scan
 
 export interface EvaluateInput {
@@ -397,6 +458,7 @@ export interface EvaluateInput {
   maxSellImpactPct: number;
   clone: CloneResult | null;
   antiSnipe: { active: boolean | null; earlyBuyFeeUntil: number | null };
+  entry: EntryInput;
 }
 
 export function evaluate(i: EvaluateInput): Checks {
@@ -409,7 +471,7 @@ export function evaluate(i: EvaluateInput): Checks {
   };
   if (i.mode === 'light') {
     const wait = notRun(`not checked until ${SCAN_RULES.minHolders} holders`);
-    return { ...base, hook: wait, top10: wait, creator: wait, sellTest: wait, tax: wait, liquidity: wait, antiSnipe: wait };
+    return { ...base, hook: wait, top10: wait, creator: wait, sellTest: wait, tax: wait, liquidity: wait, antiSnipe: wait, entry: wait };
   }
   return {
     ...base,
@@ -420,5 +482,6 @@ export function evaluate(i: EvaluateInput): Checks {
     tax: checkTax(i.clone),
     liquidity: checkLiquidity(i.roundTrip, i.maxSellImpactPct),
     antiSnipe: checkAntiSnipe({ ...i.antiSnipe, nowSec: i.nowSec }),
+    entry: checkEntry(launchMultiple(i.entry)),
   };
 }

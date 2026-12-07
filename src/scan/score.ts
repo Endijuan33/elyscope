@@ -5,8 +5,9 @@
  * Status, first match wins:
  *   refused  a hard failure (bundles, concentration, fee tier, quote, hook,
  *            tax, a sell that reverts or loses far more than the fees)
- *   refused  a pending failure (few holders, thin liquidity, not sellable yet)
- *            that is still there when the rescan window has closed
+ *   refused  a pending failure (few holders, thin liquidity, not sellable yet,
+ *            market cap already above 3x the launch) that is still there
+ *            when the rescan window has closed
  *   skip     a pending failure or an unknown input: rescanned while young
  *   pass     every check passed
  * Unknown never counts as a pass. The score only counts verified passes:
@@ -24,7 +25,7 @@ export interface ScanVerdict {
 }
 
 /** The key numbers a pass shows, in this order. */
-const PASS_REASONS: readonly CheckName[] = ['holders', 'top10', 'creator', 'bundles', 'liquidity', 'feeTier'];
+const PASS_REASONS: readonly CheckName[] = ['holders', 'top10', 'creator', 'bundles', 'entry', 'liquidity', 'feeTier'];
 
 export function computeScore(checks: Checks): number {
   let total = 0;

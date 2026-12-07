@@ -29,7 +29,7 @@ The loop: more volume brings more fees, more burns and a bigger agent. That mean
 
 ## How a signal is made
 
-1. **On-chain check.** Every Montra launch is read from the chain: its pool, hook and fees, and whether it can actually be sold. Anything that fails is refused with a reason.
+1. **On-chain check.** Every Montra launch is read from the chain: its pool, hook and fees, and whether it can actually be sold. Since 7 Dec 2026 the filter is stricter: under 10% of the supply bought in the launch block and the 3 blocks after it (was 20%), and a market cap at most 3x the launch price when it passes (a token above that is rescanned while it is young). Anything that fails is refused with a reason.
 2. **Builder check.** Elysium is the house of the builders: Elyscope looks for a real GitHub repository and builder behind the token. It only reads code, it never runs it.
 3. **Signal.** A launch that passes gets a score from 0 to 100 and is posted to Telegram, X and the site, with its DexScreener link.
 4. **Trade.** The agent buys only fresh on-chain passes (at most 5 minutes old, on-chain score at least 70) with a confirmed GitHub builder (verdict ok): $10 each. Never a pass without GitHub (`buyWithoutGithub` off), never a weak builder (`weakBuilderSizePct` 0), never a builder red flag. Owner rule since 7 Dec 2026. The call is posted before the buy, and every buy stays within the limits below.

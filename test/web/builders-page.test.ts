@@ -25,6 +25,7 @@ describe('/builders: what a builder needs', () => {
     expect(onchain).toContain(`creator holds under ${SCAN_RULES.maxCreatorPct}% of the supply`);
     expect(onchain).toContain(`Under ${SCAN_RULES.maxBundlePct}% of the supply bought in the launch block and the ${SCAN_RULES.bundleWindowBlocks} blocks after it`);
     expect(onchain).toContain(`A pool fee under ${SCAN_RULES.maxFeePips / 10_000}%`);
+    expect(onchain).toContain(`A market cap at most ${SCAN_RULES.maxEntryMultiple}x the launch price when it passes`);
     expect(onchain).toMatch(/Paired with HYPE/);
     expect(onchain).toMatch(/no token tax/);
     expect(onchain).toMatch(/buy and sell test/);

@@ -33,7 +33,7 @@ import { db, useTestDb } from '../../src/db.js';
 import { signalView } from '../../src/posting/signal-view.js';
 import { setHypeUsdForTest } from '../../src/price.js';
 import { formatScanLine } from '../../src/scan/format.js';
-import { scanToken } from '../../src/scan/scanner.js';
+import { rawEntryFacts, scanToken } from '../../src/scan/scanner.js';
 import { getSignal, upsertApiLaunch, upsertChainLaunch, type SignalRow } from '../../src/scan/store.js';
 import { githubFetchMock } from '../fixtures/github/load.js';
 import { loadTokenFixture, type FixtureName, type TokenFixture } from '../fixtures/scan/load.js';
@@ -90,17 +90,23 @@ describe('scanToken on real tokens', () => {
     const o = await scanToken(f.token, { nowSec: f.launchedAt + 1800 });
     expect(o.status).toBe('pass');
     expect(o.mode).toBe('full');
-    expect(o.summary).toMatch(/^passed: 39 holders, top10 19%, creator 1\.6%, bundles 9\.4% \(2 wallets\), round trip -2(\.\d)?% at 0\.16 HYPE \(fees 2%\), fee 1%$/);
-    expect(o.score).toBeGreaterThanOrEqual(80);
+    expect(o.summary).toMatch(
+      /^passed: 39 holders, top10 19%, creator 1\.6%, bundles 9\.4% \(2 wallets\), market cap 2\.8x the launch, round trip -2(\.\d)?% at 0\.16 HYPE \(fees 2%\), fee 1%$/,
+    );
+    // 2.8x the launch is a bare entry pass: it scores little of its weight
+    expect(o.score).toBeGreaterThanOrEqual(75);
 
     const s = getSignal(f.token) as SignalRow;
     expect(s).toMatchObject({ onchain_status: 'pass', onchain_score: o.score, symbol: 'NIO' });
-    expect(Object.keys(json<object>(s.checks_json))).toHaveLength(11);
+    expect(Object.keys(json<object>(s.checks_json))).toHaveLength(12);
     const raw = json<Record<string, Record<string, unknown>>>(s.raw_json);
     expect(raw.holders).toMatchObject({ count: 39 });
     expect(raw.bundles).toMatchObject({ decided: true, basis: 'trades' });
     expect(raw.pool).toMatchObject({ hookKnown: true, totalFeePips: 10_000 });
     expect(raw.price).toMatchObject({ usd: 62.6, source: 'test' });
+    // entry: the live pool price against the opening price of the seed range (tick 169800)
+    expect(raw.entry).toMatchObject({ seedTickUpper: 169800, quoteIsCurrency0: true });
+    expect(raw.entry!.multiple as number).toBeCloseTo(2.83, 1);
     expect(runs(f.token)).toBe(1);
     // The pool id the scan read on chain is the one the posts and the site link on DexScreener
     // (the same id the Montra API reports for the token).
@@ -116,16 +122,19 @@ describe('scanToken on real tokens', () => {
     expect(formatScanLine(o)).toMatch(/^PASS \d+ \$NIO 0xbcea\.\.05cd: passed: 39 holders, .* \| no builder evidence$/);
   });
 
-  it('PHNX and FALLY pass; the builder reads the website, then the X bio', async () => {
+  it('PHNX is refused at 11% bundled (the 10% line) and never reaches GitHub; FALLY passes, the builder reads the website, then the X bio', async () => {
     const phnx = load('PHNX');
-    const o = await scanToken(phnx.token, { nowSec: phnx.launchedAt + 1800 });
-    expect(o.status).toBe('pass');
-    expect(vi.mocked(fetchPublicText).mock.calls.map((c) => c[0])).toEqual(['https://phoenix-cover.trade/', 'https://x.com/phoenixcover_']);
-    const facts = json<{ discovery: { log: string[] } }>(getSignal(phnx.token)!.builder_facts);
-    expect(facts.discovery.log).toEqual(['api: no github link', 'website not readable: HTTP 403', 'x bio not readable']);
+    const p = await scanToken(phnx.token, { nowSec: phnx.launchedAt + 1800 });
+    expect(p).toMatchObject({ status: 'refused', reasons: ['bundles 11% (4 wallets)'], builder: null });
+    expect(fetchPublicText).not.toHaveBeenCalled();
 
     const fally = load('FALLY');
-    expect((await scanToken(fally.token, { nowSec: fally.launchedAt + 1800 })).status).toBe('pass');
+    const o = await scanToken(fally.token, { nowSec: fally.launchedAt + 1800 });
+    expect(o.status).toBe('pass');
+    expect(o.reasons).toContain('market cap 1.1x the launch');
+    expect(vi.mocked(fetchPublicText).mock.calls.map((c) => c[0])).toEqual(['https://fallyscore.netlify.app/', 'https://x.com/FallyOnElysium']);
+    const facts = json<{ discovery: { log: string[] } }>(getSignal(fally.token)!.builder_facts);
+    expect(facts.discovery.log).toEqual(['api: no github link', 'website not readable: HTTP 403', 'x bio not readable']);
   });
 
   it('CAT is refused: creator first buy of 54% in the launch tx, and the sell reverts', async () => {
@@ -160,12 +169,22 @@ describe('scanToken on real tokens', () => {
     expect(o.reasons).toEqual(['quote MONTRA, not HYPE', 'fee tier 5% (5% and above refused)']);
   });
 
-  it('HYPERS: one page of 793 trades leaves the bundles unknown (skip), a decided window from an earlier scan passes', async () => {
+  it('HYPERS: the creator first buy of 10.5% refuses it on its own (the 10% line)', async () => {
     const f = load('HYPERS');
+    vi.mocked(api.getTrades).mockImplementation(async () => f.trades.slice(0, 200));
+    const o = await scanToken(f.token, { nowSec: f.launchedAt + 600 });
+    expect(o).toMatchObject({ status: 'refused', reasons: ['bundles 10% (creator first buy)'] });
+  });
+
+  it('HYPERS without its first buy: one page of 793 trades leaves the bundles unknown (skip); a decided window is reused; 5.1x the launch skips', async () => {
+    const f = load('HYPERS', (x) => {
+      x.launchEvent.firstBuyOut = 0n;
+      x.card.raw = { ...(x.card.raw as object), firstBuy: { in: '0', out: '0' } };
+    });
     vi.mocked(api.getTrades).mockImplementation(async () => f.trades.slice(0, 200));
     const first = await scanToken(f.token, { nowSec: f.launchedAt + 600 });
     expect(first.status).toBe('skip');
-    expect(first.reasons).toEqual(['bundles unknown: the last 200 trades do not reach the launch block']);
+    expect(first.reasons).toEqual(['market cap 5.1x the launch (above 3x)', 'bundles unknown: the last 200 trades do not reach the launch block']);
     expect(vi.mocked(api.getTrades).mock.calls[0]![1]).toEqual({ limit: 843 });
 
     // an earlier scan had decided the launch window: it is reused, no trades call
@@ -174,9 +193,15 @@ describe('scanToken on real tokens', () => {
     db().prepare('update signals set raw_json = ?, scanned_at = scanned_at - 600 where token = ?').run(JSON.stringify(raw), f.token);
     vi.mocked(api.getTrades).mockClear();
     const second = await scanToken(f.token, { nowSec: f.launchedAt + 900 });
-    expect(second.status).toBe('pass');
     expect(api.getTrades).not.toHaveBeenCalled();
-    expect(second.reasons).toContain('bundles 5.2% (1 wallet)');
+    // every other check passes, but the price is already 5.1x the launch: skip, rescanned while young
+    expect(second).toMatchObject({ status: 'skip', reasons: ['market cap 5.1x the launch (above 3x)'] });
+    expect(json<{ bundles: { sharePct: number } }>(getSignal(f.token)!.raw_json).bundles.sharePct).toBe(5.24);
+
+    // still above 3x once the hour is over: refused
+    db().prepare('update signals set scanned_at = scanned_at - 600 where token = ?').run(f.token);
+    const third = await scanToken(f.token, { nowSec: f.launchedAt + 3700 });
+    expect(third).toMatchObject({ status: 'refused', reasons: ['market cap 5.1x the launch (above 3x) 1h after launch'] });
   });
 
   it('NEWBORN: skip while young, rescanned, refused once the hour is over; then final', async () => {
@@ -245,6 +270,20 @@ describe('scanToken on real tokens', () => {
     const o = await scanToken(f.token, { nowSec: f.launchedAt + 600 });
     expect(o.status).toBe('skip');
     expect(o.reasons).toContain('trade size unknown (no HYPE/USD price)');
+  });
+});
+
+describe('rawEntryFacts', () => {
+  it('reads the seed range, the quote side and the API price from the token detail, null when missing', () => {
+    const f = loadTokenFixture('NIO');
+    expect(rawEntryFacts(f.card)).toEqual({ seedTickLower: -887200, seedTickUpper: 169800, quoteIsCurrency0: true, apiPrice: 0.000000119549339927967998707664670443 });
+    expect(rawEntryFacts(null)).toEqual({ seedTickLower: null, seedTickUpper: null, quoteIsCurrency0: null, apiPrice: null });
+    expect(rawEntryFacts({ ...f.card, raw: { price: 'abc', pool: { seed: { tickUpper: 1.5 } } } })).toEqual({
+      seedTickLower: null,
+      seedTickUpper: null,
+      quoteIsCurrency0: null,
+      apiPrice: null,
+    });
   });
 });
 
