@@ -1,10 +1,12 @@
 /*
- * The /terminal page: one dense screen in the layout of the old Glint
- * terminal. A launch pulse, the agent's key numbers, the launch feed as a
- * table (stacked rows on a phone), and side panels for the agent wallet,
- * decisions, builders, trades, burns and settlements. Unknown stays
- * "unknown". Refreshes every 12 seconds (the fast parts each time, the rest
- * every third time).
+ * The /terminal page, built around what the agent holds: a summary bar (wallet,
+ * what is in the open trades, what it is worth now, the results), one card per
+ * token held (bought at, now, invested, worth now, result, progress to the
+ * take-profit), the closed trades, and below them, lighter, the scanner and
+ * agent details: launch pulse, launch feed (collapsed on a phone), rules,
+ * decisions, builders, every trade, journal, burns and settlements. Unknown
+ * stays "unknown". Refreshes every 12 seconds (the fast parts each time, the
+ * rest every third time).
  */
 'use strict';
 
@@ -159,36 +161,228 @@
     bars.appendChild(h('div', { class: 't-bars-axis' }, h('span', { text: '24 hours ago' }), h('span', { text: '12 hours ago' }), h('span', { text: 'now' })));
   }
 
-  // ---- key numbers
+  // ---- the summary bar
 
-  function kpi(label, value, note, cls) {
-    return h('div', { class: 'kpi' }, h('dt', { text: label }), h('dd', { class: 'kpi-value num' + (cls ? ' ' + cls : ''), text: value }), h('dd', { class: 'kpi-note', text: note || '' }));
+  const known = (v) => !E.isUnknown(v);
+
+  /** "$1,234.50" for a USD amount, always two decimals; "unknown" when not known. */
+  function dollars(v) {
+    const n = Number(v);
+    if (!known(v) || !Number.isFinite(n)) return E.UNKNOWN;
+    return (n < 0 ? '-' : '') + '$' + Math.abs(n).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   }
 
-  function renderKpis(st) {
-    const box = E.clear($('kpis'));
-    const a = st.agent || {};
-    const bal = a.balance || {};
-    box.appendChild(kpi('Wallet balance', E.hype(bal.hype, 3), E.isUnknown(bal.usd) ? 'USD value unknown' : E.usd(bal.usd)));
-    if (st.status && st.status.dryRun && a.paperBalance) {
-      const pb = a.paperBalance;
-      box.appendChild(kpi('Test balance', E.hype(pb.hype, 3), 'Simulated, ' + (E.isUnknown(pb.usd) ? 'USD value unknown' : E.usd(pb.usd))));
+  /** "+$4.10" / "-$4.10" with its tone; "unknown" when not known. */
+  function signedUsd(v) {
+    if (!known(v) || !Number.isFinite(Number(v))) return { text: E.UNKNOWN, cls: 'tone-muted' };
+    const n = Number(v);
+    if (Math.abs(n) < 0.005) return { text: '$0.00', cls: 'tone-muted' };
+    return { text: (n > 0 ? '+' : '') + dollars(n), cls: n > 0 ? 'pos' : 'neg' };
+  }
+
+  /** "+21.4%" / "-6%"; null when not known. */
+  function signedPct(v) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+    const r = Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10;
+    return { text: (r > 0 ? '+' : '') + String(r) + '%', cls: r > 0.05 ? 'pos' : r < -0.05 ? 'neg' : 'tone-muted' };
+  }
+
+  function tile(label, value, note, cls) {
+    return h('div', { class: 'sum-tile' }, h('dt', { text: label }), h('dd', { class: 'sum-value num' + (cls ? ' ' + cls : '') }, value), note ? h('dd', { class: 'sum-note' }, note) : null);
+  }
+
+  function renderSummary(st) {
+    const sm = st.summary || {};
+    const main = E.clear($('sum-main'));
+    const held = (sm.openCount || 0) + (sm.parkedCount || 0);
+    main.appendChild(h('p', { class: 'sum-label', text: 'Open trades right now' }));
+    if (!held) {
+      main.appendChild(h('p', { class: 'sum-big small tone-muted', text: 'Nothing open' }));
+      main.appendChild(h('p', { class: 'sum-line', text: 'The agent buys fresh on-chain passes, small and within hard limits.' }));
     } else {
-      const wv = a.walletValue || {};
-      box.appendChild(kpi('Wallet value', E.hype(wv.hype, 3), 'With open positions, ' + (E.isUnknown(wv.usd) ? 'USD unknown' : E.usd(wv.usd))));
+      const r = signedUsd(sm.unrealizedPnlUsd);
+      const pct = signedPct(sm.unrealizedPnlPct);
+      main.appendChild(h('p', { class: 'sum-big num ' + r.cls }, r.text, pct ? h('span', { class: 'sum-pct ' + pct.cls, text: pct.text }) : null));
+      const about = sm.valueEstimated ? 'about ' : '';
+      main.appendChild(
+        h(
+          'p',
+          { class: 'sum-line num' },
+          h('span', { text: 'Invested ' + (known(sm.investedUsd) ? dollars(sm.investedUsd) : E.hype(sm.investedHype, 3)) }),
+          h('span', { class: 'arrow', 'aria-hidden': 'true', text: ' \u2192 ' }),
+          h('span', { text: 'worth ' + (known(sm.valueUsd) ? about + dollars(sm.valueUsd) : known(sm.valueHype) ? about + E.hype(sm.valueHype, 3) : 'unknown') }),
+        ),
+      );
+      const counts = [E.plural(sm.openCount || 0, 'open position')];
+      if (sm.parkedCount) counts.push(sm.parkedCount + ' parked');
+      let note = counts.join(', ');
+      if (!known(sm.valueHype) && typeof sm.valuedCount === 'number') note += '. No price right now for ' + (held - sm.valuedCount) + ' of them';
+      else if (sm.valueEstimated) note += '. Some values estimated from the market cap';
+      main.appendChild(h('p', { class: 'sum-note', text: note + '.' }));
     }
-    const pr = st.profit || {};
-    if (pr.closed) {
-      const pnl = E.signedHype(pr.realizedHype);
-      box.appendChild(kpi('Profit', pnl.text, E.plural(pr.closed, 'closed trade') + ', ' + pr.wins + ' in profit', pnl.cls));
-    } else box.appendChild(kpi('Profit', 'No closed trades', 'Counted once a trade closes', 'tone-muted small'));
-    const pos = st.positions || {};
-    const lim = st.limits && st.limits !== E.UNKNOWN ? st.limits : null;
-    const openN = typeof pos.openCount === 'number' ? pos.openCount : pos.count;
-    const parkedNote = pos.parkedCount ? ', ' + pos.parkedCount + ' parked' : '';
-    box.appendChild(kpi('Open positions', typeof openN === 'number' ? String(openN) : E.UNKNOWN, (lim ? 'At most ' + lim.maxOpenPositions + ' at a time' : '') + parkedNote));
-    const b = st.burned || {};
-    box.appendChild(kpi('$ESCOPE burned', b.count ? E.fmtDec(b.tokens, 2) : 'None yet', b.count ? E.plural(b.count, 'burn') : 'Burns start with the first buyback', b.count ? '' : 'tone-muted small'));
+
+    const box = E.clear($('kpis'));
+    const wallet = known(sm.walletHype) ? E.hype(sm.walletHype, 3) : E.UNKNOWN;
+    box.appendChild(tile(sm.walletSimulated ? 'Test wallet' : 'Wallet', wallet, (known(sm.walletUsd) ? dollars(sm.walletUsd) : 'USD unknown') + (sm.walletSimulated ? ', simulated' : '')));
+    if (sm.closedCount) {
+      const rr = signedUsd(sm.realizedPnlUsd);
+      box.appendChild(tile('Closed trades', rr.text, E.plural(sm.closedCount, 'closed trade') + ', ' + (sm.wins || 0) + ' in profit', rr.cls));
+    } else box.appendChild(tile('Closed trades', 'None yet', 'Counted once a trade is sold', 'tone-muted small'));
+    box.appendChild(tile('Positions', String(held), [(sm.openCount || 0) + ' open', sm.parkedCount + ' parked'].join(', ')));
+    if (sm.moonbagCount) box.appendChild(tile('Moonbags', E.plural(sm.moonbagCount, 'token'), 'Kept after 3x, worth ' + (known(sm.moonbagValueUsd) ? dollars(sm.moonbagValueUsd) : known(sm.moonbagValueHype) ? E.hype(sm.moonbagValueHype, 3) : 'unknown')));
+    else box.appendChild(tile('Moonbags', 'None yet', 'Kept after a 3x take-profit', 'tone-muted small'));
+  }
+
+  // ---- holdings: one card per token held
+
+  const STATUS = {
+    open: { text: 'Open', cls: 'pill-open' },
+    parked: { text: 'Parked', cls: 'pill-parked' },
+    moonbag: { text: 'Profit taken + moonbag', cls: 'pill-moon' },
+    closed: { text: 'Closed', cls: 'pill-closed' },
+  };
+
+  function pill(status, partly) {
+    const s0 = STATUS[status] || STATUS.open;
+    return h('span', { class: 'pill ' + s0.cls, text: s0.text + (partly ? ', partly sold' : '') });
+  }
+
+  /** The progress bar to the take-profit: 0x to the target, a tick at 1x (the entry price). */
+  function progressBar(tp) {
+    const target = typeof tp.targetMultiple === 'number' ? tp.targetMultiple : 3;
+    const m = typeof tp.multiple === 'number' ? tp.multiple : null;
+    const W = 300;
+    const H = 10;
+    const fill = tp.reached ? W : m === null ? 0 : Math.max(0, Math.min(W, (m / target) * W));
+    const tone = tp.reached || (m !== null && m >= target) ? 'good' : m === null ? 'none' : m < 1 ? 'bad' : 'mid';
+    const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', class: 'tp-bar', role: 'img', 'aria-label': tp.reached ? 'Take-profit reached' : m === null ? 'Distance to the take-profit unknown' : m.toFixed(2) + 'x of ' + target + 'x' });
+    svg.appendChild(s('rect', { x: 0, y: 0, width: W, height: H, rx: 5, class: 'tp-track' }));
+    if (fill > 0) svg.appendChild(s('rect', { x: 0, y: 0, width: Math.max(H, fill).toFixed(1), height: H, rx: 5, class: 'tp-fill ' + tone }));
+    const one = (1 / target) * W;
+    svg.appendChild(s('line', { x1: one.toFixed(1), x2: one.toFixed(1), y1: 0, y2: H, class: 'tp-tick' }));
+    return svg;
+  }
+
+  function progressText(tp) {
+    const target = typeof tp.targetMultiple === 'number' ? tp.targetMultiple + 'x' : 'the target';
+    if (tp.reached) return h('span', { class: 'pos', text: 'Took profit at ' + target });
+    if (typeof tp.multiple !== 'number') return h('span', { class: 'tone-muted', text: 'Distance to the ' + target + ' take-profit unknown' });
+    const m = tp.multiple >= 10 ? tp.multiple.toFixed(1) : tp.multiple.toFixed(2);
+    return h('span', null, h('b', { class: 'num', text: m + 'x' }), ' of the ' + target + ' take-profit' + (tp.basis === 'market_cap' ? ' (about, from the market cap)' : ''));
+  }
+
+  /** "$5.0k" for a market cap, "unknown" otherwise. */
+  const capText = (v) => mcap(v) || E.UNKNOWN;
+
+  function mcapBlock(p) {
+    const mult = E.multiple(p.multipleFromCall);
+    const fromScan = !mult && p.multipleBase === 'scan' ? E.multiple(p.multiple) : null;
+    const x = mult
+      ? h('span', { class: 'hc-s' }, h('b', { class: 'hc-x ' + mult.cls, text: mult.text }), ' since the call')
+      : fromScan
+        ? h('span', { class: 'hc-s' }, h('b', { class: 'hc-x ' + fromScan.cls, text: fromScan.text }), ' since the scan')
+        : h('span', { class: 'hc-s', text: known(p.mcapNowUsd) ? 'move unknown' : 'no fresh value right now' });
+    return h(
+      'div',
+      { class: 'hc-row hc-caps' },
+      h('div', { class: 'hc-cell' }, h('span', { class: 'hc-k', text: 'Bought at' }), h('span', { class: 'hc-v num', title: 'Market cap when Elyscope posted the call', text: capText(p.callMcapUsd) + ' MCap' }), h('span', { class: 'hc-s', text: 'at the call' })),
+      h('span', { class: 'hc-arrow', 'aria-hidden': 'true', text: '\u2192' }),
+      h('div', { class: 'hc-cell' }, h('span', { class: 'hc-k', text: 'Now' }), h('span', { class: 'hc-v num', title: known(p.mcapNowUsd) ? 'Market cap now, refreshed about every minute' : 'No fresh market cap right now', text: capText(p.mcapNowUsd) + ' MCap' }), x),
+    );
+  }
+
+  function moneyBlock(p) {
+    const about = p.valueEstimated;
+    return h(
+      'div',
+      { class: 'hc-row hc-money' },
+      h('div', { class: 'hc-cell' }, h('span', { class: 'hc-k', text: 'Invested' }), h('span', { class: 'hc-v num', text: E.hype(p.investedHype, 3) }), h('span', { class: 'hc-s num', text: known(p.investedUsd) ? dollars(p.investedUsd) : '' })),
+      h(
+        'div',
+        { class: 'hc-cell' },
+        h('span', { class: 'hc-k', text: (p.status === 'moonbag' ? 'Moonbag worth' : 'Worth now') + (about ? ', about' : '') }),
+        h('span', { class: 'hc-v num', title: about ? 'No price from the pool right now: estimated from the market cap' : null, text: known(p.valueHype) ? E.hype(p.valueHype, 3) : E.UNKNOWN }),
+        h('span', { class: 'hc-s num', text: known(p.valueUsd) ? dollars(p.valueUsd) + (about ? ', estimated' : '') : known(p.valueHype) ? '' : 'no price right now' }),
+      ),
+    );
+  }
+
+  function resultBlock(p) {
+    const r = signedUsd(p.pnlUsd);
+    const pct = signedPct(p.pnlPct);
+    const hypeR = known(p.pnlHype) ? E.signedHype(p.pnlHype).text : null;
+    return h(
+      'div',
+      { class: 'hc-result' },
+      h('span', { class: 'hc-k', text: p.valueEstimated && known(p.pnlUsd) ? 'Result, about' : 'Result' }),
+      h('span', { class: 'hc-big num ' + r.cls, title: hypeR ? hypeR + (p.status === 'moonbag' ? ', the part sold and the moonbag together' : '') : null }, r.text, pct ? h('span', { class: 'hc-pct ' + pct.cls, text: pct.text }) : null),
+    );
+  }
+
+  function holdingCard(p) {
+    const tone = typeof p.pnlPct === 'number' ? (p.pnlPct > 0.05 ? 'up' : p.pnlPct < -0.05 ? 'down' : 'flat') : 'flat';
+    const name = h('div', { class: 'hc-name' }, h('span', { class: 'hc-sym', text: p.symbol ? '$' + p.symbol : p.name || E.shortHex(p.token, 6, 4) }), p.name && p.symbol && p.name !== p.symbol ? h('span', { class: 'hc-full', text: p.name }) : null);
+    name.setAttribute('title', p.token);
+    const when = 'bought ' + E.ago(p.openedAt);
+    const notes = [];
+    if (p.status === 'parked') notes.push(h('p', { class: 'hc-note tone-warn', text: 'Parked, waits for 3x. It takes no slot and is never sold at a loss.' }));
+    if (p.status === 'moonbag') {
+      notes.push(h('p', { class: 'hc-note', text: 'Sold enough at 3x to take out the initial + 10%' + (known(p.proceedsHype) ? ' (' + E.hype(p.proceedsHype, 3) + ' back)' : '') + '. Kept ' + E.fmtDec(p.tokensLeft, 0) + ' tokens.' }));
+    }
+    if (p.partlySold) notes.push(h('p', { class: 'hc-note', text: 'Partly sold already: ' + E.hype(p.proceedsHype, 3) + ' back, counted in the result.' }));
+    const links = [E.ext(p.dexscreenerUrl, 'DexScreener'), E.ext(p.montraUrl, 'Montra'), E.ext(p.buyTxUrl, 'Buy tx'), p.status === 'moonbag' ? E.ext(p.sellTxUrl, 'Sale tx') : null].filter(Boolean);
+    return h(
+      'article',
+      { class: 'hcard ' + tone + (p.status === 'parked' ? ' parked' : '') },
+      h('div', { class: 'hc-top' }, name, resultBlock(p)),
+      h('div', { class: 'hc-meta' }, pill(p.status, p.partlySold), h('span', { class: 'hc-when', title: E.when(p.openedAt), text: when })),
+      mcapBlock(p),
+      moneyBlock(p),
+      h('div', { class: 'hc-tp' }, progressBar(p.takeProfitProgress || {}), h('div', { class: 'hc-tp-text' }, progressText(p.takeProfitProgress || {}))),
+      notes,
+      links.length ? h('div', { class: 'hc-links' }, links) : null,
+    );
+  }
+
+  function renderHoldings(st) {
+    const box = E.clear($('positions'));
+    const held = (st.positions && st.positions.held) || [];
+    $('pos-count').textContent = held.length ? String(held.length) : '';
+    if (!held.length) {
+      box.appendChild(h('p', { class: 'p-empty hold-empty', text: 'The agent holds nothing right now. It buys fresh on-chain passes: $10 with a GitHub builder, $5 without, never with a builder red flag.' }));
+      return;
+    }
+    for (const p of held) box.appendChild(holdingCard(p));
+  }
+
+  // ---- closed trades
+
+  function closedRow(p) {
+    const realizedUsd = signedUsd(p.realizedPnlUsd);
+    const pct = signedPct(p.realizedPnlPct);
+    const name = h('span', { class: 'cl-sym', title: p.token, text: E.tokenLabel(null, p.symbol, p.token) });
+    const sold = known(p.soldMcapUsd) ? capText(p.soldMcapUsd) : null;
+    const caps = h('span', { class: 'cl-caps' }, 'Bought at ' + capText(p.callMcapUsd), sold ? h('span', { 'aria-hidden': 'true', text: ' \u2192 ' }) : null, sold ? 'sold at ' + sold : null, ' MCap');
+    const moon = p.status === 'moonbag' ? h('span', { class: 'cl-moon', text: 'moonbag worth ' + (known(p.valueUsd) ? dollars(p.valueUsd) : known(p.valueHype) ? E.hype(p.valueHype, 3) : 'unknown') }) : null;
+    const date = p.closedAt ? new Date(p.closedAt * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : E.UNKNOWN;
+    const links = [E.ext(p.sellTxUrl, 'Sale tx'), E.ext(p.dexscreenerUrl, 'DexScreener')].filter(Boolean);
+    return h(
+      'div',
+      { class: 'cl' },
+      h('div', { class: 'cl-main' }, name, caps),
+      h('div', { class: 'cl-res num ' + realizedUsd.cls }, realizedUsd.text, pct ? h('span', { class: 'cl-pct ' + pct.cls, text: pct.text }) : null),
+      h('div', { class: 'cl-why' }, h('span', { class: p.oldRules ? 'old-rules' : null, text: p.exitReason || 'Sold' }), moon ? [' \u00b7 ', moon] : null),
+      h('div', { class: 'cl-date' }, h('time', { datetime: p.closedAt ? new Date(p.closedAt * 1000).toISOString() : null, text: date }), links.length ? [' \u00b7 ', links.map((a, i) => (i ? [' ', a] : a))] : null),
+    );
+  }
+
+  function renderClosed(st) {
+    const box = E.clear($('closed'));
+    const list = (st.positions && st.positions.closed) || [];
+    const sm = st.summary || {};
+    $('closed-count').textContent = list.length ? (typeof sm.closedCount === 'number' && sm.closedCount > list.length ? 'latest ' + list.length + ' of ' + sm.closedCount : String(list.length)) : '';
+    if (!list.length) return empty(box, 'Nothing sold yet. The agent never sells at a loss and takes profit at 3x.');
+    for (const p of list) box.appendChild(closedRow(p));
   }
 
   // ---- launch feed
@@ -319,27 +513,6 @@
 
   // ---- agent wallet, positions, decisions, builders
 
-  function builderSpan(b) {
-    return h('span', { class: 'tone-' + E.builderTone(b), text: E.builderText(b) });
-  }
-
-  /** "Cost 0.0840 HYPE, -6.0%": the position's own result, value now plus sold, against its cost. */
-  function positionSub(p) {
-    const cost = 'Cost ' + E.hype(p.costHype);
-    if (typeof p.pnlPct !== 'number') return [cost, ', result unknown'];
-    const pct = (p.pnlPct > 0 ? '+' : '') + p.pnlPct.toFixed(1) + '%';
-    const cls = p.pnlPct > 0.05 ? 'pos' : p.pnlPct < -0.05 ? 'neg' : '';
-    return [cost, ', ', h('span', { class: cls, title: 'Value now plus anything already sold, against the cost', text: pct })];
-  }
-
-  /** "MCap 0.97x since call": how the token's market cap moved, a separate thing from the position's result. */
-  function positionMcap(p, st) {
-    const m = E.multiple(p.multiple);
-    if (!m) return null;
-    const since = p.multipleBase === 'call' ? 'since call' : p.multipleBase === 'scan' ? 'since scan' : '';
-    return h('span', { class: m.cls, title: E.multipleTitle(p, st.liveMarket), text: 'MCap ' + m.text + (since ? ' ' + since : '') });
-  }
-
   function renderWallet(st) {
     const a = st.agent || {};
     E.clear($('agent-addr')).appendChild(E.short(a.address, null, 8, 6));
@@ -358,21 +531,6 @@
       if (old) limits.appendChild(h('p', { class: 't-limits muted', text: old }));
     }
 
-    const box = E.clear($('positions'));
-    const open = (st.positions && st.positions.open) || [];
-    $('pos-count').textContent = open.length ? String(open.length) : '';
-    if (!open.length) return empty(box, 'No open positions right now.');
-    for (const p of open) {
-      box.appendChild(
-        item(
-          E.tokenLabel(p.name, p.symbol, p.token),
-          dots('Opened ' + E.ago(p.openedAt), p.status === 'parked' ? 'Parked, no slot, waits for the take-profit' : null, builderSpan(p.builder), positionMcap(p, st)),
-          E.isUnknown(p.valueHype) ? 'value unknown' : E.hype(p.valueHype),
-          positionSub(p),
-          [E.ext(p.dexscreenerUrl, 'DexScreener'), E.ext(p.montraUrl, 'Montra')],
-        ),
-      );
-    }
   }
 
   function renderActivity(data) {
@@ -414,7 +572,8 @@
       // The buy at the time its transaction was sent (the sends table), after the call's own time.
       const at = E.isUnknown(t.sentAt) ? t.at : t.sentAt;
       const timing = buy && !E.isUnknown(t.callAt) ? h('span', { title: 'Call posted ' + E.when(t.callAt) + ', buy sent ' + E.when(at), text: 'Call ' + E.clock(t.callAt) + ', bought ' + E.clock(at) }) : E.time(at);
-      const sub = dots(timing, t.mode === 'dry_run' ? 'test trade' : null, t.status === 'failed' ? h('span', { class: 'tone-bad', text: 'failed' }) : null, t.reason || null);
+      const cap = mcap(t.fillMcapUsd);
+      const sub = dots(timing, cap ? h('span', { title: 'Market cap at the price of this trade', text: 'at ' + cap + ' MCap' }) : null, t.mode === 'dry_run' ? 'test trade' : null, t.status === 'failed' ? h('span', { class: 'tone-bad', text: 'failed' }) : null, t.reason || null);
       box.appendChild(item(title, sub, E.hype(t.hype), E.fmtDec(t.tokens, 2) + ' tokens', [t.txUrl ? E.ext(t.txUrl, 'Explorer') : null, ...callLinks(t.call), E.ext(t.dexscreenerUrl, 'DexScreener')]));
     }
   }
@@ -580,7 +739,9 @@
   function renderState(st) {
     state = st;
     E.renderStatus(st);
-    renderKpis(st);
+    renderSummary(st);
+    renderHoldings(st);
+    renderClosed(st);
     renderWallet(st);
     renderChart(st);
     renderCapital(st);
@@ -614,6 +775,12 @@
   }
 
   for (const b of document.querySelectorAll('.t-tab')) b.addEventListener('click', () => setTab(b.getAttribute('data-tab')));
+  // On a phone the launch feed starts collapsed; the button opens and closes it.
+  $('feed-toggle').addEventListener('click', (ev) => {
+    const open = $('feed-panel').classList.toggle('open');
+    ev.currentTarget.setAttribute('aria-expanded', open ? 'true' : 'false');
+    ev.currentTarget.textContent = open ? 'Hide the launch feed' : 'Show the launch feed';
+  });
   let searchTimer = 0;
   $('feed-search').addEventListener('input', (ev) => {
     clearTimeout(searchTimer);

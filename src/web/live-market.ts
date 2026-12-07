@@ -5,9 +5,12 @@
  * - One refresh reads Montra's newest token cards (`sort=new`, 100 a page, up
  *   to `maxListPages` pages, a further page only while feed tokens are still
  *   missing), then reads single tokens (`getToken`, at most `concurrency` at a
- *   time and `detailBudget` per refresh) only for tokens in the launch feed:
- *   first those the list did not cover, then, once per token, those whose
- *   project links (the X profile) are not stored yet.
+ *   time) only for tokens in the feed: first the priority tokens (the ones the
+ *   agent holds, bought or called) the list did not cover and whose value is
+ *   older than half the stale limit, up to `priorityBudget` per refresh, held
+ *   ones first; then, up to `detailBudget`, the other feed tokens the list did
+ *   not cover, then, once per token, those whose project links (the X profile)
+ *   are not stored yet.
  * - A request never waits on the API: readers only look at the cache. A value
  *   older than `staleAfterSec` is not served (the site shows "unknown").
  * - Errors and timeouts are logged and skipped; nothing here throws into the
@@ -35,6 +38,12 @@ export interface LiveMarketApi {
 export interface FeedToken {
   token: string;
   linksKnown: boolean;
+  /**
+   * 2: the agent holds it; 1: the agent bought or called it; 0 or absent: the launch feed.
+   * Priority tokens are read first, with their own budget, so they never show unknown
+   * because new launches used up the reads.
+   */
+  priority?: number;
 }
 
 export interface LiveMarketOptions {
@@ -47,8 +56,10 @@ export interface LiveMarketOptions {
   staleAfterSec?: number;
   /** getToken calls at the same time. Default 4. */
   concurrency?: number;
-  /** getToken calls per refresh at most. Default 20. */
+  /** getToken calls per refresh at most for launch feed tokens. Default 20. */
   detailBudget?: number;
+  /** getToken calls per refresh at most for priority tokens (held, bought or called), on top of detailBudget. Default 40. */
+  priorityBudget?: number;
   /** List pages per refresh at most. Default 3. */
   maxListPages?: number;
   /** Entries not updated for this long, and not in the feed, are dropped. Default 3600 s. */
@@ -111,6 +122,7 @@ export class LiveMarket {
   readonly staleAfterSec: number;
   private readonly concurrency: number;
   private readonly detailBudget: number;
+  private readonly priorityBudget: number;
   private readonly maxListPages: number;
   private readonly forgetAfterSec: number;
 
@@ -120,6 +132,7 @@ export class LiveMarket {
     this.staleAfterSec = opts.staleAfterSec ?? 300;
     this.concurrency = Math.max(1, opts.concurrency ?? 4);
     this.detailBudget = Math.max(0, opts.detailBudget ?? 20);
+    this.priorityBudget = Math.max(0, opts.priorityBudget ?? 40);
     this.maxListPages = Math.max(1, opts.maxListPages ?? 3);
     this.forgetAfterSec = opts.forgetAfterSec ?? 3600;
     this.startedAt = this.clock();
@@ -205,7 +218,9 @@ export class LiveMarket {
     const wanted = new Map<string, FeedToken>();
     for (const f of feed) {
       const t = typeof f?.token === 'string' ? f.token.toLowerCase() : '';
-      if (ADDRESS_RE.test(t) && !wanted.has(t)) wanted.set(t, { token: t, linksKnown: f.linksKnown === true });
+      const priority = typeof f?.priority === 'number' && Number.isFinite(f.priority) ? f.priority : 0;
+      const cur = wanted.get(t);
+      if (ADDRESS_RE.test(t) && (!cur || (cur.priority ?? 0) < priority)) wanted.set(t, { token: t, linksKnown: f.linksKnown === true, priority });
     }
 
     // 1. Newest cards, a further page only while feed tokens are still missing.
@@ -237,13 +252,21 @@ export class LiveMarket {
       if (!missing || cards.length < LIST_LIMIT || (page > 1 && hits === 0)) break;
     }
 
-    // 2. Single reads: feed tokens the list missed (least recently read first), then links once per token.
+    // 2. Single reads. First the priority tokens the list missed whose value is getting old
+    //    (held before bought or called, least recently read first), with their own budget;
+    //    then the other feed tokens the list missed, then links once per token.
     const since = (t: string): number => this.entries.get(t)?.at ?? -1;
-    const notCovered = [...wanted.keys()].filter((t) => !covered.has(t)).sort((a, b) => since(a) - since(b));
+    const prio = (t: string): number => wanted.get(t)?.priority ?? 0;
+    const due = this.clock() - Math.floor(this.staleAfterSec / 2);
+    const priorityQueue = [...wanted.keys()]
+      .filter((t) => prio(t) > 0 && !covered.has(t) && since(t) <= due)
+      .sort((a, b) => prio(b) - prio(a) || since(a) - since(b))
+      .slice(0, this.priorityBudget);
+    const notCovered = [...wanted.keys()].filter((t) => prio(t) <= 0 && !covered.has(t)).sort((a, b) => since(a) - since(b));
     const needLinks = [...wanted.values()]
       .filter((f) => covered.has(f.token) && !f.linksKnown && (this.entries.get(f.token)?.detailAt ?? null) === null)
       .map((f) => f.token);
-    const queue = [...notCovered, ...needLinks].slice(0, this.detailBudget);
+    const queue = [...priorityQueue, ...[...notCovered, ...needLinks].slice(0, this.detailBudget)];
     let next = 0;
     const worker = async (): Promise<void> => {
       while (next < queue.length) {

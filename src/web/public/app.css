@@ -597,3 +597,119 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
   .brand .word { display: none; }
   .nav a, .t-bar .nav a { padding: 6px 7px; font-size: 14px; }
 }
+
+/* ------------------------------------------------------------------------
+   /terminal, holdings first: the summary bar, one card per token held, the
+   closed trades. Everything below them is lighter. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.term .t-head { padding: var(--s4) 0 var(--s3); }
+.term .t-head h1 { font-size: clamp(24px, 4.5vw, 32px); }
+
+/* summary bar */
+.t-sum { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.sum-main { background: linear-gradient(160deg, #10284a 0%, var(--panel) 70%); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px; min-width: 0; }
+.sum-label { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--sub); }
+.sum-big { font-size: 32px; font-weight: 800; line-height: 1.15; margin-top: 4px; letter-spacing: -0.01em; }
+.sum-pct { font-size: 18px; font-weight: 700; margin-left: 10px; }
+.sum-line { font-size: 14px; color: #c9d8e0; margin-top: 4px; }
+.sum-line .arrow { color: var(--sub); }
+.sum-note { font-size: 12px; color: var(--sub); margin-top: 2px; line-height: 1.4; }
+.sum-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.sum-tile { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; min-width: 0; }
+.sum-tile dt { font-size: 10px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--sub); }
+.sum-tile dd { margin: 0; }
+.sum-value { font-size: 17px; font-weight: 750; line-height: 1.3; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sum-value.small { font-size: 15px; font-weight: 600; font-family: var(--font); }
+.sum-tile .sum-note { overflow-wrap: anywhere; }
+@media (min-width: 900px) {
+  .t-sum { grid-template-columns: minmax(0, 1.25fr) minmax(0, 2fr); align-items: stretch; }
+  .sum-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sum-tile { padding: 14px; display: flex; flex-direction: column; }
+  .sum-value { font-size: 20px; }
+}
+
+/* section heads outside panels */
+.sec-head { margin: var(--s5) 0 var(--s3); }
+.sec-title { font-size: 20px; font-weight: 750; letter-spacing: -0.01em; }
+.sec-title.small { font-size: 16px; color: #c9d8e0; }
+.sec-sub { font-size: 13px; color: var(--sub); margin-top: 2px; }
+
+/* holdings: one card per token */
+.hold-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@media (min-width: 720px) { .hold-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1180px) { .hold-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.hold-grid > .p-empty { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 16px; }
+.hcard { position: relative; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 16px; padding: 14px 14px 12px; min-width: 0; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 28px -18px rgba(0, 0, 0, 0.75); }
+.hcard.up { border-left-color: var(--good); }
+.hcard.down { border-left-color: var(--bad); }
+.hc-top { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); }
+.hc-name { display: flex; flex-direction: column; min-width: 0; }
+.hc-sym { font-size: 19px; font-weight: 800; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hc-full { font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hc-result { display: flex; flex-direction: column; align-items: flex-end; text-align: right; flex-shrink: 0; }
+.hc-big { font-size: 22px; font-weight: 800; line-height: 1.15; white-space: nowrap; }
+.hc-pct { display: block; font-size: 14px; font-weight: 700; }
+.hc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12px; color: var(--sub); margin-top: -4px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; padding: 3px 9px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill-open { color: var(--eye); background: rgba(88, 185, 234, 0.1); }
+.pill-parked { color: var(--warn); background: rgba(232, 196, 106, 0.1); }
+.pill-moon { color: var(--good); background: rgba(63, 207, 142, 0.1); }
+.pill-closed { color: var(--sub); }
+.hc-k { display: block; font-size: 10px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--sub); }
+.hc-v { display: block; font-size: 15px; font-weight: 650; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hc-s { display: block; font-size: 12px; color: var(--sub); min-height: 1em; }
+.hc-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; padding: 8px 10px; background: rgba(5, 10, 20, 0.35); border-radius: 10px; }
+.hc-caps { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
+.hc-arrow { color: var(--sub); font-size: 16px; padding-bottom: 1px; }
+.hc-cell { min-width: 0; }
+.hc-x { font-weight: 800; font-family: var(--mono); font-size: 13px; }
+.hc-result .hc-k { text-align: right; }
+.hc-tp { display: flex; flex-direction: column; gap: 4px; }
+.tp-bar { display: block; width: 100%; height: 10px; }
+.tp-track { fill: rgba(27, 51, 84, 0.9); }
+.tp-fill.bad { fill: var(--bad); }
+.tp-fill.mid { fill: var(--accent); }
+.tp-fill.good { fill: var(--good); }
+.tp-tick { stroke: var(--text); stroke-opacity: 0.55; stroke-width: 1.5; }
+.hc-tp-text { font-size: 12px; color: var(--sub); }
+.hc-tp-text b { color: var(--text); }
+.hc-note { font-size: 12px; color: #c9d8e0; line-height: 1.45; }
+.hc-links { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; padding-top: 8px; border-top: 1px solid var(--hair); margin-top: auto; }
+
+/* closed trades */
+.t-closed { margin-top: var(--s5); }
+.cl { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main res" "why why" "date date"; gap: 2px 12px; padding: 10px 14px; border-bottom: 1px solid rgba(27, 51, 84, 0.4); font-size: 13px; }
+.cl:last-child { border-bottom: 0; }
+.cl-main { grid-area: main; min-width: 0; display: flex; flex-direction: column; }
+.cl-sym { font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
+.cl-caps { font-size: 12px; color: #c9d8e0; }
+.cl-res { grid-area: res; text-align: right; font-weight: 800; font-size: 16px; white-space: nowrap; }
+.cl-pct { display: block; font-size: 12px; font-weight: 700; }
+.cl-why { grid-area: why; font-size: 12px; color: #c9d8e0; }
+.cl-moon { color: var(--good); }
+.cl-date { grid-area: date; font-size: 12px; color: var(--sub); }
+.cl-date a + a { margin-left: 6px; }
+@media (min-width: 900px) {
+  .cl { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.6fr) 120px minmax(0, 1fr); grid-template-areas: "main why res date"; align-items: center; }
+  .cl-why { font-size: 13px; }
+  .cl-date { text-align: right; }
+}
+
+/* the lighter half: scanner and agent details */
+.t-more-head { margin: var(--s6) 0 var(--s3); padding-top: var(--s4); border-top: 1px solid var(--hair); }
+.panel.lite { background: rgba(11, 29, 57, 0.55); border-color: var(--hair); box-shadow: none; }
+.t-more-head + .t-pulse { margin-top: 0; }
+.feed-counts { padding: 8px 14px 0; }
+.feed-counts .hc dd { font-size: 14px; }
+.feed-toggle { display: none; }
+@media (max-width: 759px) {
+  .feed-toggle { display: block; margin: 12px 14px 14px; width: calc(100% - 28px); }
+  .t-feed .feed-body { display: none; }
+  .t-feed.open .feed-body { display: block; }
+  .sum-big { font-size: 28px; }
+  .hc-big { font-size: 20px; }
+}
+.lite .t-big { font-size: 24px; }
+.t-pulse.lite .t-pulse-facts .hc dd { font-size: 14px; }
+.sum-big.small { font-size: 22px; font-family: var(--font); }

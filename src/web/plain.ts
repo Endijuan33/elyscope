@@ -186,6 +186,31 @@ export function plainNote(note: unknown): string | null {
   return out || null;
 }
 
+/**
+ * Why a closed position closed, in plain words for a visitor: "Took profit at 3x,
+ * moonbag kept", "Sold under old rules: stop loss -35%", ... `closedAt` tells
+ * whether the exit ran under the older exit rules (before EXIT_RULES_SINCE).
+ */
+export function plainExitReason(exitReason: unknown, closedAt: number | null, moonbag: boolean): string {
+  const r = (publicText(exitReason, 300) ?? '').trim();
+  const old = typeof closedAt === 'number' && closedAt < EXIT_RULES_SINCE;
+  if (/^void:/i.test(r)) return 'The buy failed on chain, only the gas was spent';
+  if (/^proceeds unknown/i.test(r)) return 'Sold, the amount received is still being checked';
+  const tp = /take profit (\d+(?:\.\d+)?)x/i.exec(r);
+  if (tp) return `Took profit at ${tp[1]}x${moonbag || /moonbag kept/i.test(r) ? ', moonbag kept' : ''}`;
+  let what: string | null = null;
+  const stop = /stop loss (-?\d+(?:\.\d+)?)%/i.exec(r);
+  if (stop) what = `stop loss at ${stop[1]}%`;
+  else if (/stop loss/i.test(r)) what = 'stop loss';
+  else if (/trailing stop/i.test(r)) what = 'trailing stop';
+  else if (/time stop/i.test(r)) what = 'time limit';
+  else if (/liquidity break/i.test(r)) what = 'the pool could not take a bigger sale';
+  if (old) return what ? `Sold under old rules: ${what}` : 'Sold under old rules';
+  if (what) return `Sold: ${what}`;
+  const rest = r ? scrub(r.replace(/,?\s*moonbag kept:.*$/i, '')) : '';
+  return rest ? `Sold: ${rest}` : 'Sold';
+}
+
 /** The first transaction hash in the journal data (data_json.txHash), else in the reason text, or null. */
 export function txHashOf(dataJson: unknown, reason: unknown): string | null {
   try {

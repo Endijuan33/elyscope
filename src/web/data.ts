@@ -10,15 +10,15 @@ import { formatUnits } from 'viem';
 import { addressUrl, montraTokenUrl, txUrl } from '../chain.js';
 import { config, type Address } from '../config.js';
 import { db, now } from '../db.js';
-import { capitalInWei, heldPositions, paperBalanceWei, sellValueWei, takenOutWei, walletBalanceWei } from '../ledger.js';
+import { capitalInWei, paperBalanceWei, sellValueWei, takenOutWei, walletBalanceWei } from '../ledger.js';
 import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
 import { asVerdict, extractNumbers, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
 import { cleanText, defang, isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
 import { hypeUsd } from '../price.js';
 import { loadRisk } from '../risk.js';
 import { isKilled, isPaused } from '../state.js';
-import { liveMarket, marketMultiple, safeXUrl } from './live-market.js';
-import { collapseJournal, EXIT_RULES_SINCE, plainNote, plainReason, type JournalEntry, type JournalRow } from './plain.js';
+import { liveMarket, marketMultiple, safeXUrl, type FeedToken } from './live-market.js';
+import { collapseJournal, EXIT_RULES_SINCE, plainExitReason, plainNote, plainReason, type JournalEntry, type JournalRow } from './plain.js';
 import { publicText } from './sanitize.js';
 
 export { plainReason };
@@ -178,40 +178,61 @@ function xUrlOf(token: string, stored: Map<string, string>): string | null {
   return liveMarket()?.xUrl(token) ?? stored.get(token.toLowerCase()) ?? null;
 }
 
+/** How long back the agent's calls stay in the live market cache with priority. */
+export const CALLED_TOKENS_SEC = 14 * 86_400;
+
 /**
- * The tokens the launch feed shows (the latest 100 scans, newest first), for the
- * live market cache: each with whether the stored Montra card already has the
- * project links (a detail card, read with its metadata), so they are read once at most.
+ * The tokens the live market cache keeps fresh, most important first, each with
+ * whether the stored Montra card already has the project links (a detail card,
+ * read with its metadata), so they are read once at most, and its priority:
+ *
+ * - priority 2: every token the agent still holds (open, parked, or a moonbag kept
+ *   after the take-profit), in either mode;
+ * - priority 1: every other token the agent ever bought (any position status) and
+ *   every token it called in the last 14 days;
+ * - priority 0: the launch feed (on-chain passes of the last 24 h, then the latest scans).
+ *
+ * Priority tokens are always in the list, whatever `limit`: `limit` caps only the
+ * launch feed part, so a called token never drops out while new launches come in.
  */
-export function liveFeedTokens(limit = 100) {
+export function liveFeedTokens(limit = 100, at = now()): FeedToken[] {
   const rows = db()
     .prepare(
-      `select s.token token,
+      `select s.token token, s.priority priority,
               case when json_valid(l.api_json)
                 then json_type(l.api_json, '$.raw.metadataUri') is not null or json_extract(l.api_json, '$.links.twitter') is not null
                 else 0 end known
        from (
-         -- Open positions first, then every on-chain pass of the last 24 h, then the
-         -- latest scans: the tokens whose current market cap matters most come first.
-         select p.token token, 3000000000 + max(p.opened_at) scanned_at from positions p where p.status in ('open','parked') group by p.token
+         select lower(p.token) token, 2 priority, max(p.opened_at) k from positions p
+           where p.status in ('open','parked') or (p.status = 'closed' and p.tokens_left not in ('0', ''))
+           group by lower(p.token)
          union all
-         select token, 2000000000 + scanned_at from signals where onchain_status = 'pass' and scanned_at >= strftime('%s', 'now') - 86400
+         select lower(p.token), 1, max(p.opened_at) from positions p group by lower(p.token)
          union all
-         select token, scanned_at from (select token, scanned_at from signals order by scanned_at desc, token asc limit ?)
+         select lower(d.token), 1, max(d.at) from decisions d
+           where d.stage = 'post' and d.action = 'buy' and d.token is not null and d.at >= ? group by lower(d.token)
+         union all
+         select * from (select token, 0, 2000000000 + scanned_at from signals
+           where onchain_status = 'pass' and scanned_at >= ? - 86400 order by scanned_at desc limit ?)
+         union all
+         select * from (select token, 0, scanned_at from signals order by scanned_at desc, token asc limit ?)
        ) s
        left join launches l on l.token = s.token
-       order by s.scanned_at desc, s.token asc`,
+       order by s.priority desc, s.k desc, s.token asc`,
     )
-    .all(limit) as Array<{ token: string; known: number | null }>;
+    .all(at - CALLED_TOKENS_SEC, at, limit, limit) as Array<{ token: string; priority: number; known: number | null }>;
   const seen = new Set<string>();
-  const out: Array<{ token: string; linksKnown: boolean }> = [];
+  const out: FeedToken[] = [];
+  let feed = 0;
   for (const r of rows) {
     const token = r.token.toLowerCase();
-    if (seen.has(token)) continue;
+    if (!isAddress(token) || seen.has(token)) continue;
+    if (r.priority === 0 && feed >= limit) continue;
     seen.add(token);
-    out.push({ token, linksKnown: r.known === 1 });
+    if (r.priority === 0) feed += 1;
+    out.push({ token, linksKnown: r.known === 1, priority: r.priority });
   }
-  return out.slice(0, limit);
+  return out;
 }
 
 /**
@@ -885,7 +906,7 @@ function tradePrice(side: string, amountIn: string, amountOut: string | null): s
   return formatUnits((hypeWei * 10n ** 18n) / tokenUnits, 18);
 }
 
-export function tradesJson(q: PageQuery) {
+export async function tradesJson(q: PageQuery) {
   const m = modeClause(q.mode, 't.dry_run');
   const rows = db()
     .prepare(
@@ -904,9 +925,62 @@ export function tradesJson(q: PageQuery) {
     rows.map((r) => r.token),
   );
   const pools = dexscreenerLinks(rows.map((r) => r.token));
+
+  // Each trade's position, with the same figures as /state.json (value, result, take-profit progress).
+  const posIds = [...new Set(rows.map((r) => r.position_id).filter((x): x is number => typeof x === 'number'))];
+  const posRows = posIds.length
+    ? (db()
+        .prepare(`select ${HOLDING_COLUMNS} from positions p left join signals s on s.token = lower(p.token) where p.id in (select value from json_each(?))`)
+        .all(JSON.stringify(posIds)) as HoldingRow[])
+    : [];
+  const holding = (p: HoldingRow): boolean => (p.status !== 'closed' || isMoonbag(p)) && (big(p.tokens_left) ?? 0n) > 0n;
+  const [price, quotes] = await Promise.all([
+    withTimeout(hypeUsd()),
+    Promise.all(posRows.map((p) => (holding(p) ? quoteValueWei(p.token, big(p.tokens_left) ?? 0n) : Promise.resolve(0n)))),
+  ]);
+  const usdNow = price ? price.usd : null;
+  const ctx = holdingContext(posRows, q.mode === 'all' ? currentMode() : q.mode);
+  const posById = new Map(posRows.map((p, i) => [p.id, holdingJson(p, quotes[i] ?? null, usdNow, ctx)]));
+  const tokenCalls = callMarketCaps(rows.map((r) => r.token), q.mode === 'all' ? currentMode() : q.mode);
+  const supplies = circulatingSupplies(rows.map((r) => r.token));
+
   const trades = rows.map((r) => {
     const token = r.token.toLowerCase();
     const isBuy = r.side === 'buy';
+    const pos = r.position_id !== null ? (posById.get(r.position_id) ?? null) : null;
+    const live = liveMarket()?.quote(token) ?? null;
+    const callCap = tokenCalls.get(token) ?? null;
+    const hypeWei = big(isBuy ? r.amount_in : r.amount_out);
+    const tokenUnits = big(isBuy ? r.amount_out : r.amount_in);
+    const figures = pos
+      ? {
+          callMcapUsd: pos.callMcapUsd,
+          mcapNowUsd: pos.mcapNowUsd,
+          multipleFromCall: pos.multipleFromCall,
+          investedHype: pos.investedHype,
+          investedUsd: pos.investedUsd,
+          valueHype: pos.valueHype,
+          valueUsd: pos.valueUsd,
+          valueEstimated: pos.valueEstimated,
+          pnlHype: pos.pnlHype,
+          pnlUsd: pos.pnlUsd,
+          pnlPct: pos.pnlPct,
+          takeProfitProgress: pos.takeProfitProgress,
+        }
+      : {
+          callMcapUsd: callCap ?? UNKNOWN,
+          mcapNowUsd: live ? live.marketCapUsd : UNKNOWN,
+          multipleFromCall: marketMultiple(live ? live.marketCapUsd : null, callCap) ?? UNKNOWN,
+          investedHype: UNKNOWN,
+          investedUsd: UNKNOWN,
+          valueHype: UNKNOWN,
+          valueUsd: UNKNOWN,
+          valueEstimated: false,
+          pnlHype: UNKNOWN,
+          pnlUsd: UNKNOWN,
+          pnlPct: UNKNOWN,
+          takeProfitProgress: { targetMultiple: UNKNOWN, multiple: UNKNOWN, progress: UNKNOWN, basis: UNKNOWN, reached: false } as TakeProfitProgress,
+        };
     const hypeSide = isBuy ? r.amount_in : r.amount_out;
     const tokenSide = isBuy ? r.amount_out : r.amount_in;
     const call = isBuy ? (calls.get(token) ?? null) : null;
@@ -937,6 +1011,15 @@ export function tradesJson(q: PageQuery) {
       onchainScore: numOr(r.onchain_score),
       builder: builderJson(r.p_verdict ?? r.s_verdict, r.builder_score, r.builder_reasons, r.github_url),
       reason: plainNote(r.reason),
+      /** The market cap at this trade's own fill price (fees and price impact included), or "unknown". */
+      fillMcapUsd: fillMarketCapUsd(hypeWei, tokenUnits, supplies.get(token), num(r.usd_per_hype)) ?? UNKNOWN,
+      /**
+       * The figures of the trade's position (the same as on /state.json): investedHype/Usd,
+       * valueHype/Usd, pnlHype/Usd/Pct and takeProfitProgress are the whole position's, not
+       * this one trade's; "unknown" for a trade without a position.
+       */
+      ...figures,
+      positionStatus: pos ? pos.status : UNKNOWN,
       montraUrl: montraTokenUrl(token),
       dexscreenerUrl: pools.get(token) ?? null,
     };
@@ -1161,6 +1244,427 @@ export function settlementsJson(q: PageQuery) {
 }
 
 // ---------------------------------------------------------------------------
+// holdings: what the agent bought, where each one stands, and the result
+
+/** A sell quote per token and amount, shared for a few seconds by /state.json and /trades.json. */
+const QUOTE_TTL_MS = 10_000;
+const quoteMemo = new Map<string, { at: number; p: Promise<bigint | null> }>();
+
+/** Tests only: forget the shared sell quotes. */
+export function clearQuoteMemoForTest(): void {
+  quoteMemo.clear();
+}
+
+/**
+ * The sell-side value of `amount` tokens (LaunchRouter.quoteExactIn), bounded in time.
+ * A quote still running when the time is up keeps running and serves the next request
+ * within QUOTE_TTL_MS, so a slow RPC does not leave every page "unknown".
+ */
+async function quoteValueWei(token: string, amount: bigint): Promise<bigint | null> {
+  if (amount <= 0n) return 0n;
+  const key = `${token.toLowerCase()}:${amount}`;
+  const t = Date.now();
+  for (const [k, v] of quoteMemo) if (t - v.at > QUOTE_TTL_MS) quoteMemo.delete(k);
+  let m = quoteMemo.get(key);
+  if (!m) {
+    m = { at: t, p: sellValueWei(token as Address, amount).catch(() => null) };
+    quoteMemo.set(key, m);
+  }
+  return withTimeout(m.p);
+}
+
+/**
+ * Circulating supply (supply less burned) in whole tokens per token, from the Montra
+ * card the scanner stored (signals.raw_json card), the same supply the call's market
+ * cap uses. Tokens without a stored supply are left out.
+ */
+function circulatingSupplies(tokens: string[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const unique = [...new Set(tokens.map((t) => t.toLowerCase()))];
+  if (!unique.length) return out;
+  const rows = db()
+    .prepare(
+      `select token, case when json_valid(raw_json) then json_extract(raw_json, '$.card.supply') end supply,
+              case when json_valid(raw_json) then json_extract(raw_json, '$.card.burned') end burned
+       from signals where token in (select value from json_each(?))`,
+    )
+    .all(JSON.stringify(unique)) as Array<{ token: string; supply: unknown; burned: unknown }>;
+  for (const r of rows) {
+    const supply = big(r.supply);
+    if (supply === null || supply <= 0n) continue;
+    const circ = supply - (big(r.burned) ?? 0n);
+    if (circ > 0n) out.set(r.token.toLowerCase(), Number(formatUnits(circ, 18)));
+  }
+  return out;
+}
+
+/** HYPE per whole token (both sides 18 decimals) as a float, or null. */
+function priceHype(hypeWei: bigint | null, tokenUnits: bigint | null): number | null {
+  if (hypeWei === null || tokenUnits === null || hypeWei <= 0n || tokenUnits <= 0n) return null;
+  const p = Number((hypeWei * 10n ** 18n) / tokenUnits) / 1e18;
+  return Number.isFinite(p) && p > 0 ? p : null;
+}
+
+/**
+ * The market cap in USD at a trade's own fill price: HYPE per token times the circulating
+ * supply times the trade's HYPE/USD rate. Fees and price impact are inside the fill
+ * price, so it is the trade's result, close to but not the pool's spot market cap.
+ */
+export function fillMarketCapUsd(hypeWei: bigint | null, tokenUnits: bigint | null, circulating: number | null | undefined, usdPerHype: number | null): number | null {
+  const p = priceHype(hypeWei, tokenUnits);
+  if (p === null || !circulating || circulating <= 0 || !usdPerHype || !Number.isFinite(usdPerHype) || usdPerHype <= 0) return null;
+  const mcap = p * circulating * usdPerHype;
+  return Number.isFinite(mcap) && mcap > 0 ? Number(mcap.toFixed(2)) : null;
+}
+
+/** Price now over the position's entry price (cost over tokens bought), the multiple the take-profit uses. */
+export function entryMultiple(valueWei: bigint, tokensLeft: bigint, costWei: bigint, tokensBought: bigint): number | null {
+  if (tokensLeft <= 0n || costWei <= 0n || tokensBought <= 0n || valueWei < 0n) return null;
+  const m = Number((valueWei * tokensBought * 1_000_000n) / (tokensLeft * costWei)) / 1e6;
+  return Number.isFinite(m) ? m : null;
+}
+
+/** HYPE (a decimal string) times the HYPE/USD price, as "4.70"; "unknown" without either. */
+function usdOf(hype: bigint | null, usdPerHype: number | null): string | Unknown {
+  if (hype === null || !usdPerHype || !Number.isFinite(usdPerHype)) return UNKNOWN;
+  return (Number(formatUnits(hype, 18)) * usdPerHype).toFixed(2);
+}
+
+const pctOf = (wei: bigint, cost: bigint): number => Number((wei * 1_000_000n) / cost) / 10_000;
+
+export interface TakeProfitProgress {
+  /** The take-profit target as a multiple of the entry price (3 for 3x), or "unknown". */
+  targetMultiple: number | Unknown;
+  /** The price now over the position's entry price, or "unknown". */
+  multiple: number | Unknown;
+  /** multiple / targetMultiple: 1 means the target is reached. "unknown" when either is unknown. */
+  progress: number | Unknown;
+  /**
+   * Where `multiple` comes from: 'sell_quote' (the pool's sell quote for the tokens left, what
+   * the exit rule uses), 'market_cap' (no sell quote right now: market cap now over the market
+   * cap at the entry price, an estimate), or "unknown".
+   */
+  basis: 'sell_quote' | 'market_cap' | Unknown;
+  /** True once the take-profit sale ran. */
+  reached: boolean;
+}
+
+export interface PositionFigures {
+  /** The market cap when the agent called the token (the call's entry market cap), or "unknown". */
+  callMcapUsd: number | Unknown;
+  /** The market cap now from the live cache, or "unknown". */
+  mcapNowUsd: number | Unknown;
+  /** mcapNowUsd over callMcapUsd, or "unknown". */
+  multipleFromCall: number | Unknown;
+  /** HYPE spent on the buy, fees included, and its USD at the HYPE price now. */
+  investedHype: string | Unknown;
+  investedUsd: string | Unknown;
+  /** What the tokens still held are worth now (0 when none are left), and in USD at the HYPE price now. */
+  valueHype: string | Unknown;
+  valueUsd: string | Unknown;
+  /** True when valueHype is an estimate from the market cap (no sell quote right now). */
+  valueEstimated: boolean;
+  /** HYPE already received from sales. */
+  proceedsHype: string | Unknown;
+  /** The position's result: value now plus sales, less the cost. In USD at the HYPE price now. */
+  pnlHype: string | Unknown;
+  pnlUsd: string | Unknown;
+  pnlPct: number | Unknown;
+  takeProfitProgress: TakeProfitProgress;
+}
+
+export interface FigureInput {
+  cost_wei: string;
+  tokens_bought: string;
+  tokens_left: string;
+  proceeds_wei: string;
+  tp_done: string | null;
+  status: string;
+}
+
+export interface FigureContext {
+  /** The sell quote of the tokens left, null when not known. */
+  quoteWei: bigint | null;
+  /** HYPE/USD now, null when not known. */
+  usdPerHype: number | null;
+  callMcapUsd: number | null;
+  mcapNowUsd: number | null;
+  /** Circulating supply in whole tokens, null when not known. */
+  circulating: number | null;
+  /** The take-profit targets (exits.takeProfit atMultiple), lowest first. */
+  targets: number[];
+}
+
+function parseTpDone(v: unknown): number[] {
+  try {
+    const a = typeof v === 'string' ? (JSON.parse(v) as unknown) : null;
+    return Array.isArray(a) ? a.filter((x): x is number => typeof x === 'number' && Number.isFinite(x)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Every number a visitor needs for one position: market cap at the call and now, what
+ * went in, what it is worth now, the result and how far it is from the take-profit.
+ * Never guesses a 0: anything not known is "unknown". The value is the pool's sell
+ * quote; without one, an estimate from the market cap (flagged valueEstimated).
+ */
+export function positionFigures(p: FigureInput, c: FigureContext): PositionFigures {
+  const cost = big(p.cost_wei);
+  const bought = big(p.tokens_bought);
+  const left = big(p.tokens_left) ?? 0n;
+  const proceeds = big(p.proceeds_wei) ?? 0n;
+  const done = parseTpDone(p.tp_done);
+  const target = c.targets.find((t) => !done.includes(t)) ?? (c.targets.length ? c.targets[c.targets.length - 1]! : null);
+  const reached = target !== null && done.includes(target);
+
+  // The multiple from the entry price: the sell quote, else the market cap estimate.
+  let multiple: number | null = null;
+  let basis: TakeProfitProgress['basis'] = UNKNOWN;
+  if (left > 0n && cost !== null && bought !== null && c.quoteWei !== null) {
+    multiple = entryMultiple(c.quoteWei, left, cost, bought);
+    if (multiple !== null) basis = 'sell_quote';
+  }
+  const entryPrice = priceHype(cost, bought);
+  if (multiple === null && left > 0n && entryPrice !== null && c.mcapNowUsd !== null && c.usdPerHype && c.circulating) {
+    const m = c.mcapNowUsd / c.usdPerHype / (entryPrice * c.circulating);
+    if (Number.isFinite(m) && m > 0) {
+      multiple = Number(m.toPrecision(4));
+      basis = 'market_cap';
+    }
+  }
+
+  let value: bigint | null = null;
+  let estimated = false;
+  if (left === 0n) value = 0n;
+  else if (c.quoteWei !== null) value = c.quoteWei;
+  else if (basis === 'market_cap' && multiple !== null && cost !== null && bought !== null && bought > 0n) {
+    // The cost of the tokens left, times the multiple (4 significant digits, exact in millionths).
+    value = (((cost * left) / bought) * BigInt(Math.round(multiple * 1_000_000))) / 1_000_000n;
+    estimated = true;
+  }
+  const pnl = value !== null && cost !== null && cost > 0n ? value + proceeds - cost : null;
+  const callMult = marketMultiple(c.mcapNowUsd, c.callMcapUsd);
+  return {
+    callMcapUsd: c.callMcapUsd ?? UNKNOWN,
+    mcapNowUsd: c.mcapNowUsd ?? UNKNOWN,
+    multipleFromCall: callMult ?? UNKNOWN,
+    investedHype: dec(p.cost_wei),
+    investedUsd: usdOf(cost, c.usdPerHype),
+    valueHype: value === null ? UNKNOWN : formatUnits(value, 18),
+    valueUsd: usdOf(value, c.usdPerHype),
+    valueEstimated: estimated,
+    proceedsHype: dec(p.proceeds_wei),
+    pnlHype: pnl === null ? UNKNOWN : formatUnits(pnl, 18),
+    pnlUsd: usdOf(pnl, c.usdPerHype),
+    pnlPct: pnl === null || cost === null || cost <= 0n ? UNKNOWN : pctOf(pnl, cost),
+    takeProfitProgress: {
+      targetMultiple: target ?? UNKNOWN,
+      multiple: multiple === null ? UNKNOWN : Number(multiple.toPrecision(4)),
+      progress: multiple === null || target === null ? UNKNOWN : Number((multiple / target).toPrecision(4)),
+      basis,
+      reached,
+    },
+  };
+}
+
+/** The take-profit targets from the live limits (lowest first), [] when the limits cannot be read. */
+function takeProfitTargets(): number[] {
+  try {
+    return loadRisk()
+      .exits.takeProfit.map((r) => r.atMultiple)
+      .filter((m) => typeof m === 'number' && Number.isFinite(m) && m > 0)
+      .sort((a, b) => a - b);
+  } catch {
+    return [];
+  }
+}
+
+interface TradeFacts {
+  buyTx: string | null;
+  buyAt: number | null;
+  sellTx: string | null;
+  sellAt: number | null;
+  /** The last sale's HYPE out, tokens in and HYPE/USD rate (for the market cap it sold at). */
+  sellHype: bigint | null;
+  sellTokens: bigint | null;
+  sellUsd: number | null;
+}
+
+/** The buy and the last sale of each position (sent and settled ones only), from the trades table. */
+function tradeFacts(positionIds: number[]): Map<number, TradeFacts> {
+  const out = new Map<number, TradeFacts>();
+  if (!positionIds.length) return out;
+  const rows = db()
+    .prepare(
+      `select position_id, side, at, amount_in, amount_out, usd_per_hype, tx_hash from trades
+       where position_id in (select value from json_each(?)) and status in ('confirmed', 'simulated')
+       order by id asc`,
+    )
+    .all(JSON.stringify(positionIds)) as Array<{
+    position_id: number;
+    side: string;
+    at: number;
+    amount_in: string;
+    amount_out: string | null;
+    usd_per_hype: number | null;
+    tx_hash: string | null;
+  }>;
+  for (const r of rows) {
+    const f = out.get(r.position_id) ?? { buyTx: null, buyAt: null, sellTx: null, sellAt: null, sellHype: null, sellTokens: null, sellUsd: null };
+    if (r.side === 'buy' && f.buyAt === null) {
+      f.buyAt = r.at;
+      f.buyTx = isTxHash(r.tx_hash) ? r.tx_hash : null;
+    }
+    if (r.side === 'sell' && big(r.amount_out) !== null) {
+      f.sellAt = r.at;
+      f.sellTx = isTxHash(r.tx_hash) ? r.tx_hash : null;
+      f.sellHype = big(r.amount_out);
+      f.sellTokens = big(r.amount_in);
+      f.sellUsd = num(r.usd_per_hype);
+    }
+    out.set(r.position_id, f);
+  }
+  return out;
+}
+
+interface HoldingRow {
+  id: number;
+  token: string;
+  status: string;
+  parked_at: number | null;
+  opened_at: number;
+  closed_at: number | null;
+  cost_wei: string;
+  tokens_bought: string;
+  tokens_left: string;
+  proceeds_wei: string;
+  tp_done: string | null;
+  exit_reason: string | null;
+  builder_verdict: string | null;
+  name: string | null;
+  symbol: string | null;
+  s_verdict: string | null;
+  builder_score: number | null;
+  builder_reasons: string | null;
+  github_url: string | null;
+  onchain_score: number | null;
+  raw_json: string | null;
+}
+
+/** Closed positions /state.json lists. */
+const CLOSED_LIMIT = 50;
+
+const HOLDING_COLUMNS = `p.id, p.token, p.status, p.parked_at, p.opened_at, p.closed_at, p.cost_wei, p.tokens_bought, p.tokens_left,
+  p.proceeds_wei, p.tp_done, p.exit_reason, p.builder_verdict,
+  s.name, s.symbol, s.builder_verdict s_verdict, s.builder_score, s.builder_reasons, s.github_url, s.onchain_score, s.raw_json`;
+
+/** A closed position that kept tokens: the take-profit sold enough to take out the initial + 10% and kept a moonbag. */
+const isMoonbag = (p: { status: string; tokens_left: string }): boolean => p.status === 'closed' && (big(p.tokens_left) ?? 0n) > 0n;
+
+/** Shared lookups for a set of positions: call market caps, supplies, links and trades. */
+function holdingContext(rows: HoldingRow[], mode: Mode) {
+  const tokens = rows.map((r) => r.token);
+  return {
+    calls: callMarketCaps(tokens, mode),
+    supplies: circulatingSupplies(tokens),
+    pools: dexscreenerLinks(tokens),
+    trades: tradeFacts(rows.map((r) => r.id)),
+    targets: takeProfitTargets(),
+  };
+}
+
+/** One position for the pages: identity, status, links and every figure (see positionFigures). */
+function holdingJson(p: HoldingRow, quote: bigint | null, usdPerHype: number | null, ctx: ReturnType<typeof holdingContext>) {
+  const token = p.token.toLowerCase();
+  const live = liveMarket()?.quote(token) ?? null;
+  const callCap = ctx.calls.get(token) ?? null;
+  const f = positionFigures(p, {
+    quoteWei: quote,
+    usdPerHype,
+    callMcapUsd: callCap,
+    mcapNowUsd: live ? live.marketCapUsd : null,
+    circulating: ctx.supplies.get(token) ?? null,
+    targets: ctx.targets,
+  });
+  const t = ctx.trades.get(p.id);
+  const moonbag = isMoonbag(p);
+  const parked = p.status === 'parked';
+  const status = moonbag ? ('moonbag' as const) : p.status === 'closed' ? ('closed' as const) : parked ? ('parked' as const) : ('open' as const);
+  const left = big(p.tokens_left) ?? 0n;
+  const proceeds = big(p.proceeds_wei) ?? 0n;
+  const atScan = extractNumbers(null, p.raw_json).marketCapUsd;
+  const m = marketNow(token, atScan, callCap);
+  const cost = big(p.cost_wei);
+  const realized = p.status === 'closed' ? proceeds - (cost ?? 0n) : null;
+  return {
+    id: p.id,
+    token,
+    name: safeName(p.name, 60),
+    symbol: safeName(p.symbol?.replace(/^\$+/, ''), 20),
+    /**
+     * 'open' takes a slot of maxOpenPositions; 'parked' was open longer than
+     * exits.parkAfterHours without its take-profit: no slot, still waits for the
+     * take-profit, never sold at a loss. 'moonbag': the take-profit sold enough to take
+     * out the initial + 10% and the rest is kept. 'closed': nothing left.
+     */
+    status,
+    /** Some tokens were sold while the position is still open (older rules, or a partial sale). */
+    partlySold: !moonbag && p.status !== 'closed' && proceeds > 0n && left > 0n,
+    parkedAt: parked ? (p.parked_at ?? UNKNOWN) : null,
+    openedAt: p.opened_at,
+    closedAt: p.closed_at ?? null,
+    /** Seconds since the buy. */
+    ageSec: Math.max(0, now() - p.opened_at),
+    costHype: dec(p.cost_wei),
+    tokensBought: dec(p.tokens_bought),
+    tokensLeft: dec(p.tokens_left),
+    ...f,
+    valueSource: quote !== null && left > 0n ? 'LaunchRouter.quoteExactIn (sell side)' : f.valueEstimated ? 'estimate: market cap now against the entry price' : left === 0n ? 'nothing left' : UNKNOWN,
+    onchainScore: numOr(p.onchain_score),
+    builder: builderJson(p.builder_verdict ?? p.s_verdict, p.builder_score, p.builder_reasons, p.github_url),
+    /** Market cap at scan, the base of the multiple when there was no call. */
+    marketCapUsd: atScan ?? UNKNOWN,
+    marketCapNowUsd: m.marketCapNowUsd,
+    callMarketCapUsd: m.callMarketCapUsd,
+    multipleBase: m.multipleBase,
+    /** Market cap now over the base (the call, else the scan): the token's move, not the position's result. */
+    multiple: m.multiple,
+    peakMultiple: m.peakMultiple,
+    /** The market cap at the last sale's own fill price, or "unknown" (no sale, or no supply stored). */
+    soldMcapUsd: t ? (fillMarketCapUsd(t.sellHype, t.sellTokens, ctx.supplies.get(token), t.sellUsd) ?? UNKNOWN) : UNKNOWN,
+    soldAt: t?.sellAt ?? null,
+    /** Closed and moonbag only: sales less cost (a moonbag's tokens kept are not in it), else null. */
+    realizedPnlHype: realized === null ? null : formatUnits(realized, 18),
+    realizedPnlUsd: realized === null ? null : usdOf(realized, usdPerHype),
+    realizedPnlPct: realized === null ? null : cost !== null && cost > 0n ? pctOf(realized, cost) : UNKNOWN,
+    /** Why it closed, in plain words (closed and moonbag only). */
+    exitReason: p.status === 'closed' ? plainExitReason(p.exit_reason, p.closed_at, moonbag) : null,
+    /** An exit made under the older exit rules (before EXIT_RULES_SINCE). */
+    oldRules: p.status === 'closed' && typeof p.closed_at === 'number' && p.closed_at < EXIT_RULES_SINCE,
+    buyTxUrl: t?.buyTx ? txUrl(t.buyTx) : null,
+    sellTxUrl: t?.sellTx ? txUrl(t.sellTx) : null,
+    montraUrl: montraTokenUrl(token),
+    dexscreenerUrl: ctx.pools.get(token) ?? null,
+  };
+}
+
+export type HoldingJson = ReturnType<typeof holdingJson>;
+
+/** Sums exact HYPE decimal strings (18 decimals) to wei; null when any is unknown. */
+function sumExact(values: Array<string | Unknown>): bigint | null {
+  let s = 0n;
+  for (const v of values) {
+    if (v === UNKNOWN || !/^-?\d+(\.\d+)?$/.test(v)) return null;
+    const [i, f = ''] = v.replace('-', '').split('.') as [string, string?];
+    const units = BigInt(i) * 10n ** 18n + BigInt((f + '0'.repeat(18)).slice(0, 18));
+    s += v.startsWith('-') ? -units : units;
+  }
+  return s;
+}
+
+// ---------------------------------------------------------------------------
 // /state.json
 
 function limitsJson() {
@@ -1200,27 +1704,6 @@ function limitsJson() {
   }
 }
 
-interface PositionRow {
-  id: number;
-  token: string;
-  status: string;
-  parked_at: number | null;
-  opened_at: number;
-  cost_wei: string;
-  tokens_bought: string;
-  tokens_left: string;
-  proceeds_wei: string;
-  builder_verdict: string | null;
-  name: string | null;
-  symbol: string | null;
-  s_verdict: string | null;
-  builder_score: number | null;
-  builder_reasons: string | null;
-  github_url: string | null;
-  onchain_score: number | null;
-  raw_json: string | null;
-}
-
 /** A position's result in HYPE and percent of its cost, or null when its value or cost is not known. */
 export function positionPnl(valueWei: bigint | null, proceedsWei: unknown, costWei: unknown): { wei: bigint; pct: number } | null {
   const cost = big(costWei);
@@ -1242,75 +1725,42 @@ export async function stateJson() {
     risk = null;
   }
 
+  const flag = dryRun ? 1 : 0;
+  // Every position that still holds tokens: open, parked, and the moonbags kept after a take-profit.
+  const held = (
+    d
+      .prepare(
+        `select ${HOLDING_COLUMNS} from positions p left join signals s on s.token = lower(p.token)
+         where p.dry_run = ? and (p.status in ('open','parked') or (p.status = 'closed' and p.tokens_left not in ('0', '')))
+         order by p.opened_at asc, p.id asc`,
+      )
+      .all(flag) as HoldingRow[]
+  ).filter((p) => p.status !== 'closed' || isMoonbag(p));
+  const closedRows = d
+    .prepare(
+      `select ${HOLDING_COLUMNS} from positions p left join signals s on s.token = lower(p.token)
+       where p.dry_run = ? and p.status = 'closed' order by coalesce(p.closed_at, p.opened_at) desc, p.id desc limit ?`,
+    )
+    .all(flag, CLOSED_LIMIT) as HoldingRow[];
+
   // Chain and price reads, each bounded in time; failures are "unknown".
-  const [chainBal, price] = await Promise.all([
+  const [chainBal, price, quotes] = await Promise.all([
     agent ? withTimeout(walletBalanceWei('AGENT', false)) : Promise.resolve(null),
     withTimeout(hypeUsd()),
+    Promise.all(held.map((p) => quoteValueWei(p.token, big(p.tokens_left) ?? 0n))),
   ]);
   const paper = dryRun ? paperBalanceWei('AGENT') : null;
+  const usdNow = price ? price.usd : null;
+  const quoteById = new Map(held.map((p, i) => [p.id, quotes[i] ?? null]));
 
+  const ctx = holdingContext([...held, ...closedRows], mode);
+  const heldJson = held.map((p) => holdingJson(p, quoteById.get(p.id) ?? null, usdNow, ctx));
   // Open and parked positions: both still hold their tokens and wait for the take-profit.
-  const open = heldPositions(dryRun);
-  const posRows = open.length
-    ? (d
-        .prepare(
-          `select p.id, p.token, p.status, p.parked_at, p.opened_at, p.cost_wei, p.tokens_bought, p.tokens_left, p.proceeds_wei, p.builder_verdict,
-                  s.name, s.symbol, s.builder_verdict s_verdict, s.builder_score, s.builder_reasons, s.github_url, s.onchain_score, s.raw_json
-           from positions p left join signals s on s.token = lower(p.token)
-           where p.id in (select value from json_each(?)) order by p.opened_at asc`,
-        )
-        .all(JSON.stringify(open.map((p) => p.id))) as PositionRow[])
-    : [];
-  const values = await Promise.all(
-    posRows.map((p) => withTimeout(sellValueWei(p.token as Address, big(p.tokens_left) ?? 0n))),
-  );
-  const pools = dexscreenerLinks(posRows.map((p) => p.token));
-  const posCalls = callMarketCaps(posRows.map((p) => p.token), mode);
-  const positions = posRows.map((p, i) => {
-    const value = values[i] ?? null;
-    const atScan = extractNumbers(null, p.raw_json).marketCapUsd;
-    const m = marketNow(p.token, atScan, posCalls.get(p.token.toLowerCase()) ?? null);
-    const pnl = positionPnl(value, p.proceeds_wei, p.cost_wei);
-    const parked = p.status === 'parked';
-    return {
-      id: p.id,
-      token: p.token.toLowerCase(),
-      name: safeName(p.name, 60),
-      symbol: safeName(p.symbol?.replace(/^\$+/, ''), 20),
-      /**
-       * 'open' takes a slot of maxOpenPositions; 'parked' was open longer than
-       * exits.parkAfterHours without its take-profit: no slot, still waits for the
-       * take-profit, never sold at a loss.
-       */
-      status: parked ? ('parked' as const) : ('open' as const),
-      parkedAt: parked ? (p.parked_at ?? UNKNOWN) : null,
-      openedAt: p.opened_at,
-      /** Seconds since the buy. */
-      ageSec: Math.max(0, now() - p.opened_at),
-      costHype: dec(p.cost_wei),
-      tokensLeft: dec(p.tokens_left),
-      proceedsHype: dec(p.proceeds_wei),
-      valueHype: value === null ? UNKNOWN : formatUnits(value, 18),
-      valueSource: value === null ? UNKNOWN : 'LaunchRouter.quoteExactIn (sell side)',
-      /** The position's own result: value now plus what was already sold, less the cost. */
-      pnlHype: pnl === null ? UNKNOWN : formatUnits(pnl.wei, 18),
-      pnlPct: pnl === null ? UNKNOWN : pnl.pct,
-      onchainScore: numOr(p.onchain_score),
-      builder: builderJson(p.builder_verdict ?? p.s_verdict, p.builder_score, p.builder_reasons, p.github_url),
-      /** Market cap at scan, the base of the multiple when there was no call. */
-      marketCapUsd: atScan ?? UNKNOWN,
-      marketCapNowUsd: m.marketCapNowUsd,
-      callMarketCapUsd: m.callMarketCapUsd,
-      multipleBase: m.multipleBase,
-      /** Market cap now over the base (the call, else the scan): the token's move, not the position's result. */
-      multiple: m.multiple,
-      peakMultiple: m.peakMultiple,
-      montraUrl: montraTokenUrl(p.token),
-      dexscreenerUrl: pools.get(p.token.toLowerCase()) ?? null,
-    };
-  });
+  const positions = heldJson.filter((p) => p.status === 'open' || p.status === 'parked');
+  const moonbags = heldJson.filter((p) => p.status === 'moonbag');
+  const values = held.filter((p) => p.status !== 'closed').map((p) => quoteById.get(p.id) ?? null);
+  const closedJson = closedRows.map((p) => holdingJson(p, (big(p.tokens_left) ?? 0n) > 0n ? (quoteById.get(p.id) ?? null) : 0n, usdNow, ctx));
 
-  const flag = dryRun ? 1 : 0;
   const capitalIn = capitalInWei(dryRun);
   const capitalEvents = (d.prepare('select count(*) n from capital_events where dry_run = ?').get(flag) as { n: number }).n;
   const feeRows = d.prepare(`select amount_wei from capital_events where dry_run = ? and type = 'fee_in'`).all(flag) as Array<{
@@ -1350,8 +1800,14 @@ export async function stateJson() {
   const allValuesKnown = values.every((v) => v !== null);
   const equity =
     shownBal !== null && allValuesKnown ? shownBal + values.reduce<bigint>((a, v) => a + (v ?? 0n), 0n) : null;
-  const usd = (wei: bigint | null): string | Unknown =>
-    wei === null || !price ? UNKNOWN : (Number(formatUnits(wei, 18)) * price.usd).toFixed(2);
+  const usd = (wei: bigint | null): string | Unknown => usdOf(wei, usdNow);
+
+  // The summary bar: what is in the open and parked positions, what it is worth, the results.
+  const invested = sumExact(positions.map((p) => p.investedHype));
+  const worth = sumExact(positions.map((p) => p.valueHype));
+  const sold = sumExact(positions.map((p) => p.proceedsHype));
+  const unrealized = invested !== null && worth !== null && sold !== null ? worth + sold - invested : null;
+  const moonbagWorth = sumExact(moonbags.map((p) => p.valueHype));
 
   const scanAt = lastScanAt();
   return {
@@ -1387,6 +1843,39 @@ export async function stateJson() {
       },
     },
     price: price ? { hypeUsd: price.usd, source: price.source, at: Math.floor(price.at / 1000) } : { hypeUsd: UNKNOWN, source: UNKNOWN, at: UNKNOWN },
+    /**
+     * The summary bar. USD amounts are at the HYPE price now. The value of the open and
+     * parked positions is "unknown" while any of them has no value right now; valuedCount
+     * says how many do, valueEstimated whether any value is a market cap estimate.
+     */
+    summary: {
+      usdPerHype: usdNow ?? UNKNOWN,
+      walletHype: shownBal === null ? UNKNOWN : formatUnits(shownBal, 18),
+      walletUsd: usd(shownBal),
+      /** True in test mode: the wallet is the simulated balance. */
+      walletSimulated: dryRun,
+      openCount: positions.filter((p) => p.status === 'open').length,
+      parkedCount: positions.filter((p) => p.status === 'parked').length,
+      moonbagCount: moonbags.length,
+      investedHype: invested === null ? UNKNOWN : formatUnits(invested, 18),
+      investedUsd: usd(invested),
+      valueHype: worth === null ? UNKNOWN : formatUnits(worth, 18),
+      valueUsd: usd(worth),
+      valuedCount: positions.filter((p) => p.valueHype !== UNKNOWN).length,
+      valueEstimated: positions.some((p) => p.valueEstimated),
+      /** Open and parked positions: value now plus anything already sold, less what went in. */
+      unrealizedPnlHype: unrealized === null ? UNKNOWN : formatUnits(unrealized, 18),
+      unrealizedPnlUsd: usd(unrealized),
+      unrealizedPnlPct: unrealized === null || invested === null || invested <= 0n ? UNKNOWN : pctOf(unrealized, invested),
+      /** What the moonbags kept after a take-profit are worth now. */
+      moonbagValueHype: moonbagWorth === null ? UNKNOWN : formatUnits(moonbagWorth, 18),
+      moonbagValueUsd: usd(moonbagWorth),
+      /** Closed positions: sales less cost (a moonbag's tokens kept are not in it). */
+      realizedPnlHype: formatUnits(cum, 18),
+      realizedPnlUsd: usd(cum),
+      closedCount: closed.length,
+      wins,
+    },
     positions: {
       /** Every position still held: open and parked. */
       count: positions.length,
@@ -1394,8 +1883,14 @@ export async function stateJson() {
       openCount: positions.filter((p) => p.status === 'open').length,
       /** Parked positions: no slot, still wait for the take-profit, never sold at a loss. */
       parkedCount: positions.filter((p) => p.status === 'parked').length,
+      /** Moonbags: tokens kept after the take-profit sale. */
+      moonbagCount: moonbags.length,
       /** Open and parked positions (see each one's status), oldest first. */
       open: positions,
+      /** Everything the agent still holds (open, parked, moonbag), newest buy first. */
+      held: [...heldJson].sort((a, b) => b.openedAt - a.openedAt || b.id - a.id),
+      /** The latest closed positions (moonbags included, with their realized part), newest first. */
+      closed: closedJson,
     },
     liveMarket: liveMarketInfo(),
     capital: {
