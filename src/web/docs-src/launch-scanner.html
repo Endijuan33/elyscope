@@ -1,0 +1,25 @@
+<!-- {"title": "Launch scanner", "description": "How Elyscope finds every new token on Elysium and when it looks at it again."} -->
+<h2 id="what-it-watches">What it watches</h2>
+<p>The scanner follows every token launch on <a href="https://montramarkets.xyz" target="_blank" rel="noopener noreferrer">Montra</a>, the launchpad of Elysium (chain id 99901, gas token HYPE). It reads the launches from the chain itself and enriches them with the Montra API. Each Montra token trades in a Uniswap v4 pool with a Montra hook.</p>
+<p>Every contract address it uses is verified on chain against the Montra registry <code>0xF1E2FA75422F889e565F3142bdbf60B28dce2aa7</code> before it is used.</p>
+
+<h2 id="three-results">Three possible results</h2>
+<table>
+  <thead><tr><th>Result</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><span class="pill good">pass</span></td><td>Every on-chain check passed. The builder check runs next.</td></tr>
+    <tr><td><span class="pill warn">skip</span></td><td>Too early to tell: for example too few holders yet, thin liquidity, or the anti-snipe window is still open. The token is checked again while it is young.</td></tr>
+    <tr><td><span class="pill bad">refused</span></td><td>A hard failure, like too many bundled buys or a token that cannot be sold. Shown with the reason.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="rescans">Rescans</h2>
+<ul>
+  <li>A skipped token is checked again every 2 minutes while it is in Montra's newest list, and every 6 minutes after that.</li>
+  <li>Rescans stop 1 hour after launch. A problem that is still there by then turns the skip into a refusal.</li>
+  <li>Launches older than 24 hours when first seen are recorded but not scanned: they are not new anymore.</li>
+</ul>
+
+<div class="hint info"><p class="hint-title">Unknown stays unknown</p><p>When a fact cannot be read, it is shown as unknown, never as zero. An unknown never counts as a pass.</p></div>
+
+<p>You can watch the scanner live in the <a href="/terminal#feed">terminal's Feed tab</a>.</p>

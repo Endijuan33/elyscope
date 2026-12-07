@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How it works | Elyscope Docs</title>
+<meta name="description" content="The pipeline in a fixed order: scan, on-chain check, builder check, Builders List, signal, small buy. No step is ever skipped.">
+<meta name="theme-color" content="#050a14">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/docs/search.js" defer></script>
+<script src="/docs.js" defer></script>
+</head>
+<body class="gb">
+<a class="gb-skip" href="#content">Skip to content</a>
+<header class="gb-top">
+  <button class="gb-icon-btn gb-menu" id="gb-menu" type="button" aria-controls="gb-side" aria-expanded="false" aria-label="Open the docs menu"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <a class="gb-brand" href="/docs" aria-label="Elyscope Docs home"><img src="/logo.png" alt="" width="360" height="236"><span class="gb-brand-word">Elyscope</span><span class="gb-brand-docs">Docs</span></a>
+  <button class="gb-search-btn" id="gb-search-open" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span>Search docs</span><kbd>/</kbd></button>
+  <nav class="gb-links" aria-label="Elyscope">
+    <a href="/">Home</a>
+    <a href="/terminal">Terminal</a>
+    <a href="/builders">Builders</a>
+    <a href="/signals">Signals</a>
+    <a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram</a>
+    <a href="https://github.com/elyscope/elyscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+  </nav>
+</header>
+<div class="gb-scrim" id="gb-scrim" hidden></div>
+<div class="gb-shell">
+<aside class="gb-side" id="gb-side" aria-label="Docs pages">
+<nav class="gb-side-nav" aria-label="Docs">
+<p class="gb-group">Getting started</p>
+<ul>
+<li><a href="/docs">Introduction</a></li>
+<li><a href="/docs/how-it-works" aria-current="page">How it works</a></li>
+</ul>
+<p class="gb-group">The pipeline</p>
+<ul>
+<li><a href="/docs/launch-scanner">Launch scanner</a></li>
+<li><a href="/docs/onchain-checks">On-chain checks</a></li>
+<li><a href="/docs/builder-check">Builder check</a></li>
+<li><a href="/docs/builders-list">Builders List</a></li>
+<li><a href="/docs/signals">Signals and Telegram bot</a></li>
+</ul>
+<p class="gb-group">The agent</p>
+<ul>
+<li><a href="/docs/buy-rules">Buy rules</a></li>
+<li><a href="/docs/exit-rules">Exit rules</a></li>
+<li><a href="/docs/agent-wallet">Agent wallet</a></li>
+<li><a href="/docs/safety">Safety</a></li>
+</ul>
+<p class="gb-group">$ESCOPE</p>
+<ul>
+<li><a href="/docs/tokenomics">Tokenomics</a></li>
+<li><a href="/docs/weekly-settlement">Weekly settlement</a></li>
+<li><a href="/docs/roadmap">Roadmap</a></li>
+</ul>
+<p class="gb-group">Resources</p>
+<ul>
+<li><a href="/docs/verify">Verify everything</a></li>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/disclaimer">Disclaimer</a></li>
+</ul>
+</nav>
+<div class="gb-side-foot">
+<a href="/terminal">Live terminal</a>
+<a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram bot</a>
+<a href="https://github.com/elyscope/elyscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+</div>
+</aside>
+<main class="gb-main" id="content">
+<article class="gb-article">
+<p class="gb-crumb">Getting started</p>
+<h1>How it works</h1>
+<p class="gb-lead">The pipeline in a fixed order: scan, on-chain check, builder check, Builders List, signal, small buy. No step is ever skipped.</p>
+<div class="gb-body">
+<h2 id="the-pipeline">The pipeline<a class="gb-anchor" href="#the-pipeline" aria-label="Link to this section">#</a></h2>
+<p>Every new token on Elysium goes through the same steps, always in the same order. A token that fails a step stops there, with a plain reason.</p>
+<div class="gb-flow">
+  <span>New launch</span><span>On-chain check</span><span>Builder check</span><span>Builders List</span><span>Signal</span><span>Small buy</span>
+</div>
+
+<h3 id="1-scan">1. Scan<a class="gb-anchor" href="#1-scan" aria-label="Link to this section">#</a></h3>
+<p>Elyscope watches the Montra launchpad on Elysium (chain id 99901, gas token HYPE) around the clock and sees every new token within minutes. <a href="/docs/launch-scanner">Launch scanner</a></p>
+
+<h3 id="2-on-chain-check">2. On-chain check<a class="gb-anchor" href="#2-on-chain-check" aria-label="Link to this section">#</a></h3>
+<p>The token is read from the chain: holders, the top 10 wallets, the creator's share, bundled buys at launch, a real buy and sell test, the token code, liquidity and the entry price. The result is an on-chain score from 0 to 100. <a href="/docs/onchain-checks">On-chain checks</a></p>
+
+<h3 id="3-builder-check">3. Builder check<a class="gb-anchor" href="#3-builder-check" aria-label="Link to this section">#</a></h3>
+<p>Elysium is the house of the builders. Elyscope looks for the project's GitHub repository and checks that real people built it over time, and that the code matches what the project claims. Copies, templates and README-only repos are red flags. <a href="/docs/builder-check">Builder check</a></p>
+
+<h3 id="4-builders-list">4. Builders List<a class="gb-anchor" href="#4-builders-list" aria-label="Link to this section">#</a></h3>
+<p>Every token that passes on chain with a confirmed builder enters the public Builders List. Listed builders are re-checked every 6 hours and flagged or removed when the repo goes quiet or the dev dumps. <a href="/docs/builders-list">Builders List</a></p>
+
+<h3 id="5-signal">5. Signal<a class="gb-anchor" href="#5-signal" aria-label="Link to this section">#</a></h3>
+<p>A pass with a GitHub link and no red flag is posted as a signal to the Telegram bot and the website, with its DexScreener link. <a href="/docs/signals">Signals and Telegram bot</a></p>
+
+<h3 id="6-small-buy">6. Small buy<a class="gb-anchor" href="#6-small-buy" aria-label="Link to this section">#</a></h3>
+<p>Only a verified real builder gets a buy: $10 from the public agent wallet, posted as a call before the buy is sent. It never sells at a loss. <a href="/docs/buy-rules">Buy rules</a> and <a href="/docs/exit-rules">Exit rules</a></p>
+
+<div class="hint success"><p class="hint-title">Why so strict</p><p>Most launches are not real projects. Elyscope would rather buy rarely than buy a token with nobody behind it. On a normal day only a handful of launches pass every check.</p></div>
+</div>
+<nav class="gb-pager" aria-label="Previous and next page"><a class="gb-page prev" href="/docs"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg><span><small>Previous</small>Introduction</span></a><a class="gb-page next" href="/docs/launch-scanner"><span><small>Next</small>Launch scanner</span><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></a></nav>
+<footer class="gb-foot">
+<a href="https://github.com/elyscope/elyscope/blob/main/src/web/docs-src/how-it-works.html" target="_blank" rel="noopener noreferrer">Edit this page on GitHub</a>
+<span>Public testing. Not financial advice.</span>
+</footer>
+</article>
+<aside class="gb-toc" aria-label="On this page">
+<p class="gb-toc-title">On this page</p>
+<ul>
+<li class="l2"><a href="#the-pipeline">The pipeline</a></li>
+<li class="l3"><a href="#1-scan">1. Scan</a></li>
+<li class="l3"><a href="#2-on-chain-check">2. On-chain check</a></li>
+<li class="l3"><a href="#3-builder-check">3. Builder check</a></li>
+<li class="l3"><a href="#4-builders-list">4. Builders List</a></li>
+<li class="l3"><a href="#5-signal">5. Signal</a></li>
+<li class="l3"><a href="#6-small-buy">6. Small buy</a></li>
+</ul>
+</aside>
+</main>
+</div>
+<div class="gb-search" id="gb-search" role="dialog" aria-modal="true" aria-label="Search the docs" hidden>
+  <div class="gb-search-box">
+    <div class="gb-search-field"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input id="gb-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="gb-search-results"><kbd>Esc</kbd></div>
+    <ul class="gb-search-results" id="gb-search-results" role="listbox" aria-label="Results"></ul>
+  </div>
+</div>
+</body>
+</html>

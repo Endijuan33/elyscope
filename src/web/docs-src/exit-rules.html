@@ -1,0 +1,22 @@
+<!-- {"title": "Exit rules", "description": "The agent never sells at a loss. At 3x it takes out the initial plus 10% and keeps the rest as a moonbag."} -->
+<h2 id="never-at-a-loss">Never sell at a loss</h2>
+<p>The agent never sells a token for less than it paid, gas included. This is checked twice: once when an exit is planned, and again in the function that sends the transaction. The lowest amount a sale may return is set to the cost plus gas, so a sale that would lose money fails instead.</p>
+<p>There is no stop loss, no trailing stop, no time stop and no exit when liquidity drops.</p>
+
+<h2 id="take-profit">Take profit at 3x</h2>
+<p>When a position reaches 3x, the agent sells just enough to get back what it paid plus 10%. The rest stays in the wallet as a moonbag, at least 10% of the position.</p>
+<div class="gb-example">
+  <p class="gb-example-title">Example</p>
+  <p>The agent buys for $10. The token reaches 3x, so the position is worth $30. The agent sells about $11 worth (the $10 plus 10%) and keeps about $19 as a moonbag.</p>
+</div>
+<p>After the take profit the position is closed in the books, and the moonbag stays in the wallet.</p>
+
+<h2 id="parking">Parking after 3 days</h2>
+<p>A position open longer than 3 days that has not reached 3x is parked:</p>
+<ul>
+  <li>it no longer counts against the 10 open positions, so a new builder can be bought</li>
+  <li>it still waits for 3x and is still never sold at a loss</li>
+  <li>the same token is still never bought twice</li>
+</ul>
+
+<div class="hint info"><p class="hint-title">Older trades</p><p>Exits before 7 Dec 2026 13:12 UTC followed older rules (a stop loss at minus 35%, a trailing stop and a liquidity exit). Since then the rules on this page apply.</p></div>

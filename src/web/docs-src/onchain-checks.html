@@ -1,0 +1,35 @@
+<!-- {"title": "On-chain checks", "description": "Every check a new token goes through on chain, the rule it must meet and how the on-chain score is made."} -->
+<h2 id="the-checks">The checks</h2>
+<p>Every new launch is read from the chain. These are the checks, the rule each one must meet, and its weight in the on-chain score.</p>
+<table>
+  <thead><tr><th>Check</th><th>Rule</th><th>Weight</th></tr></thead>
+  <tbody>
+    <tr><td>Hook</td><td>The pool uses a known Montra hook.</td><td>gate</td></tr>
+    <tr><td>Pair</td><td>The token is paired with HYPE.</td><td>gate</td></tr>
+    <tr><td>Fee tier</td><td>Pool fee below 5%. Higher tiers are refused.</td><td>5</td></tr>
+    <tr><td>Holders</td><td>At least 20 holders, the pool and custody left out.</td><td>10</td></tr>
+    <tr><td>Top 10</td><td>The 10 biggest holders own less than 50% of the circulating supply.</td><td>15</td></tr>
+    <tr><td>Creator</td><td>The creator owns less than 10% of the circulating supply.</td><td>10</td></tr>
+    <tr><td>Bundles</td><td>Less than 10% of the supply bought in the launch block and the 3 blocks after it.</td><td>20</td></tr>
+    <tr><td>Sell test</td><td>A buy of the agent's trade size can be sold back, and the round trip loses less than 25 points beyond the fees.</td><td>10</td></tr>
+    <tr><td>Token code</td><td>The contract is the standard Montra token clone, so there is no hidden tax.</td><td>5</td></tr>
+    <tr><td>Liquidity</td><td>Selling the trade size costs at most 5% beyond the fees.</td><td>10</td></tr>
+    <tr><td>Anti-snipe</td><td>No anti-snipe premium active.</td><td>5</td></tr>
+    <tr><td>Entry</td><td>The market cap at the pass is at most 3x the launch market cap.</td><td>10</td></tr>
+  </tbody>
+</table>
+<p>A gate has no weight: failing it refuses the token, passing it adds nothing.</p>
+
+<h2 id="the-score">The on-chain score</h2>
+<p>The score runs from 0 to 100. Each check that passed adds its weight, scaled by how well it passed (fewer top holders score higher than just under the line). A check that failed or is unknown adds nothing. The agent needs an on-chain score of at least 70 to buy, and a signal needs at least 60 to be posted.</p>
+
+<h2 id="hard-and-soft">Hard and soft failures</h2>
+<ul>
+  <li><strong>Hard failures refuse the token at once:</strong> bundles, top 10, creator share, fee tier, pair, hook, token code, a sell that reverts or loses far more than the fees.</li>
+  <li><strong>Soft failures can still clear:</strong> few holders yet, thin liquidity, not sellable yet, the anti-snipe window, a market cap above 3x the launch. The token is rescanned for up to 1 hour after launch.</li>
+</ul>
+
+<h2 id="why-these-rules">Why these rules</h2>
+<p>The bundle and entry rules come from 10 days of Montra launches. Passes with 10 to 20% bundled supply fell 50% within an hour about twice as often as cleaner ones. Passes above 3x the launch price fell 50% within an hour in 31% of cases, passes at or under 3x in 8%. A Montra pool cannot trade below its opening price, so a pass far above it has far more room to fall.</p>
+
+<div class="hint info"><p class="hint-title">Dev wallet after the listing</p><p>Once a builder is on the Builders List, the dev wallet keeps being watched: a dev that sells more than half of their tokens gets the builder flagged. See <a href="/docs/builders-list">Builders List</a>.</p></div>

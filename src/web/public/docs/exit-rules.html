@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Exit rules | Elyscope Docs</title>
+<meta name="description" content="The agent never sells at a loss. At 3x it takes out the initial plus 10% and keeps the rest as a moonbag.">
+<meta name="theme-color" content="#050a14">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/docs/search.js" defer></script>
+<script src="/docs.js" defer></script>
+</head>
+<body class="gb">
+<a class="gb-skip" href="#content">Skip to content</a>
+<header class="gb-top">
+  <button class="gb-icon-btn gb-menu" id="gb-menu" type="button" aria-controls="gb-side" aria-expanded="false" aria-label="Open the docs menu"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <a class="gb-brand" href="/docs" aria-label="Elyscope Docs home"><img src="/logo.png" alt="" width="360" height="236"><span class="gb-brand-word">Elyscope</span><span class="gb-brand-docs">Docs</span></a>
+  <button class="gb-search-btn" id="gb-search-open" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span>Search docs</span><kbd>/</kbd></button>
+  <nav class="gb-links" aria-label="Elyscope">
+    <a href="/">Home</a>
+    <a href="/terminal">Terminal</a>
+    <a href="/builders">Builders</a>
+    <a href="/signals">Signals</a>
+    <a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram</a>
+    <a href="https://github.com/elyscope/elyscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+  </nav>
+</header>
+<div class="gb-scrim" id="gb-scrim" hidden></div>
+<div class="gb-shell">
+<aside class="gb-side" id="gb-side" aria-label="Docs pages">
+<nav class="gb-side-nav" aria-label="Docs">
+<p class="gb-group">Getting started</p>
+<ul>
+<li><a href="/docs">Introduction</a></li>
+<li><a href="/docs/how-it-works">How it works</a></li>
+</ul>
+<p class="gb-group">The pipeline</p>
+<ul>
+<li><a href="/docs/launch-scanner">Launch scanner</a></li>
+<li><a href="/docs/onchain-checks">On-chain checks</a></li>
+<li><a href="/docs/builder-check">Builder check</a></li>
+<li><a href="/docs/builders-list">Builders List</a></li>
+<li><a href="/docs/signals">Signals and Telegram bot</a></li>
+</ul>
+<p class="gb-group">The agent</p>
+<ul>
+<li><a href="/docs/buy-rules">Buy rules</a></li>
+<li><a href="/docs/exit-rules" aria-current="page">Exit rules</a></li>
+<li><a href="/docs/agent-wallet">Agent wallet</a></li>
+<li><a href="/docs/safety">Safety</a></li>
+</ul>
+<p class="gb-group">$ESCOPE</p>
+<ul>
+<li><a href="/docs/tokenomics">Tokenomics</a></li>
+<li><a href="/docs/weekly-settlement">Weekly settlement</a></li>
+<li><a href="/docs/roadmap">Roadmap</a></li>
+</ul>
+<p class="gb-group">Resources</p>
+<ul>
+<li><a href="/docs/verify">Verify everything</a></li>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/disclaimer">Disclaimer</a></li>
+</ul>
+</nav>
+<div class="gb-side-foot">
+<a href="/terminal">Live terminal</a>
+<a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram bot</a>
+<a href="https://github.com/elyscope/elyscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+</div>
+</aside>
+<main class="gb-main" id="content">
+<article class="gb-article">
+<p class="gb-crumb">The agent</p>
+<h1>Exit rules</h1>
+<p class="gb-lead">The agent never sells at a loss. At 3x it takes out the initial plus 10% and keeps the rest as a moonbag.</p>
+<div class="gb-body">
+<h2 id="never-at-a-loss">Never sell at a loss<a class="gb-anchor" href="#never-at-a-loss" aria-label="Link to this section">#</a></h2>
+<p>The agent never sells a token for less than it paid, gas included. This is checked twice: once when an exit is planned, and again in the function that sends the transaction. The lowest amount a sale may return is set to the cost plus gas, so a sale that would lose money fails instead.</p>
+<p>There is no stop loss, no trailing stop, no time stop and no exit when liquidity drops.</p>
+
+<h2 id="take-profit">Take profit at 3x<a class="gb-anchor" href="#take-profit" aria-label="Link to this section">#</a></h2>
+<p>When a position reaches 3x, the agent sells just enough to get back what it paid plus 10%. The rest stays in the wallet as a moonbag, at least 10% of the position.</p>
+<div class="gb-example">
+  <p class="gb-example-title">Example</p>
+  <p>The agent buys for $10. The token reaches 3x, so the position is worth $30. The agent sells about $11 worth (the $10 plus 10%) and keeps about $19 as a moonbag.</p>
+</div>
+<p>After the take profit the position is closed in the books, and the moonbag stays in the wallet.</p>
+
+<h2 id="parking">Parking after 3 days<a class="gb-anchor" href="#parking" aria-label="Link to this section">#</a></h2>
+<p>A position open longer than 3 days that has not reached 3x is parked:</p>
+<ul>
+  <li>it no longer counts against the 10 open positions, so a new builder can be bought</li>
+  <li>it still waits for 3x and is still never sold at a loss</li>
+  <li>the same token is still never bought twice</li>
+</ul>
+
+<div class="hint info"><p class="hint-title">Older trades</p><p>Exits before 7 Dec 2026 13:12 UTC followed older rules (a stop loss at minus 35%, a trailing stop and a liquidity exit). Since then the rules on this page apply.</p></div>
+</div>
+<nav class="gb-pager" aria-label="Previous and next page"><a class="gb-page prev" href="/docs/buy-rules"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg><span><small>Previous</small>Buy rules</span></a><a class="gb-page next" href="/docs/agent-wallet"><span><small>Next</small>Agent wallet</span><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></a></nav>
+<footer class="gb-foot">
+<a href="https://github.com/elyscope/elyscope/blob/main/src/web/docs-src/exit-rules.html" target="_blank" rel="noopener noreferrer">Edit this page on GitHub</a>
+<span>Public testing. Not financial advice.</span>
+</footer>
+</article>
+<aside class="gb-toc" aria-label="On this page">
+<p class="gb-toc-title">On this page</p>
+<ul>
+<li class="l2"><a href="#never-at-a-loss">Never sell at a loss</a></li>
+<li class="l2"><a href="#take-profit">Take profit at 3x</a></li>
+<li class="l2"><a href="#parking">Parking after 3 days</a></li>
+</ul>
+</aside>
+</main>
+</div>
+<div class="gb-search" id="gb-search" role="dialog" aria-modal="true" aria-label="Search the docs" hidden>
+  <div class="gb-search-box">
+    <div class="gb-search-field"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input id="gb-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="gb-search-results"><kbd>Esc</kbd></div>
+    <ul class="gb-search-results" id="gb-search-results" role="listbox" aria-label="Results"></ul>
+  </div>
+</div>
+</body>
+</html>

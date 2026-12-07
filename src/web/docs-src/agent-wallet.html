@@ -1,0 +1,21 @@
+<!-- {"title": "Agent wallet", "description": "The Elyscope agent wallet: every trade the agent makes and every buyback and burn, in public and live.", "scripts": ["/common.js", "/wallet.js"]} -->
+<div class="gb-wallet">
+  <dl class="gb-facts">
+    <div><dt>Address</dt><dd><span class="wallet-addr mono" id="agent-addr">unknown</span> <button class="copy" id="copy-addr" type="button">Copy</button></dd></div>
+    <div><dt>Explorer</dt><dd><a id="agent-explorer" class="hidden" target="_blank" rel="noopener noreferrer">View on explorer</a><span id="agent-explorer-none">unknown</span></dd></div>
+    <div><dt>Balance</dt><dd class="num" id="agent-balance">unknown</dd></div>
+  </dl>
+  <p class="gb-wallet-note">Every trade the agent makes and every buyback &amp; burn happens here, in public. <span class="updated" id="updated">Loading</span></p>
+</div>
+<p>The wallet is funded and published at $12k mcap.</p>
+
+<h2 id="live-trades">Live trades <span class="gb-count" id="trades-count"></span></h2>
+<p>Every buy and sell of the agent, newest first. Refreshes by itself.</p>
+<div class="gb-list" id="trades"></div>
+
+<h2 id="burns">Burns <span class="gb-count" id="burn-total"></span></h2>
+<p>Every buyback &amp; burn of $ESCOPE.</p>
+<div class="gb-list" id="burn-list"></div>
+
+<h2 id="more">More</h2>
+<p>Open positions, the profit chart and every decision with its reason are in the <a href="/terminal">live terminal</a>.</p>

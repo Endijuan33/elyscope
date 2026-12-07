@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Builder check | Elyscope Docs</title>
+<meta name="description" content="How Elyscope finds a project's GitHub repo, what it checks there, how LARPs are caught and how the builder score is made.">
+<meta name="theme-color" content="#050a14">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/docs/search.js" defer></script>
+<script src="/docs.js" defer></script>
+</head>
+<body class="gb">
+<a class="gb-skip" href="#content">Skip to content</a>
+<header class="gb-top">
+  <button class="gb-icon-btn gb-menu" id="gb-menu" type="button" aria-controls="gb-side" aria-expanded="false" aria-label="Open the docs menu"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <a class="gb-brand" href="/docs" aria-label="Elyscope Docs home"><img src="/logo.png" alt="" width="360" height="236"><span class="gb-brand-word">Elyscope</span><span class="gb-brand-docs">Docs</span></a>
+  <button class="gb-search-btn" id="gb-search-open" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span>Search docs</span><kbd>/</kbd></button>
+  <nav class="gb-links" aria-label="Elyscope">
+    <a href="/">Home</a>
+    <a href="/terminal">Terminal</a>
+    <a href="/builders">Builders</a>
+    <a href="/signals">Signals</a>
+    <a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram</a>
+    <a href="https://github.com/elyscope/elyscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+  </nav>
+</header>
+<div class="gb-scrim" id="gb-scrim" hidden></div>
+<div class="gb-shell">
+<aside class="gb-side" id="gb-side" aria-label="Docs pages">
+<nav class="gb-side-nav" aria-label="Docs">
+<p class="gb-group">Getting started</p>
+<ul>
+<li><a href="/docs">Introduction</a></li>
+<li><a href="/docs/how-it-works">How it works</a></li>
+</ul>
+<p class="gb-group">The pipeline</p>
+<ul>
+<li><a href="/docs/launch-scanner">Launch scanner</a></li>
+<li><a href="/docs/onchain-checks">On-chain checks</a></li>
+<li><a href="/docs/builder-check" aria-current="page">Builder check</a></li>
+<li><a href="/docs/builders-list">Builders List</a></li>
+<li><a href="/docs/signals">Signals and Telegram bot</a></li>
+</ul>
+<p class="gb-group">The agent</p>
+<ul>
+<li><a href="/docs/buy-rules">Buy rules</a></li>
+<li><a href="/docs/exit-rules">Exit rules</a></li>
+<li><a href="/docs/agent-wallet">Agent wallet</a></li>
+<li><a href="/docs/safety">Safety</a></li>
+</ul>
+<p class="gb-group">$ESCOPE</p>
+<ul>
+<li><a href="/docs/tokenomics">Tokenomics</a></li>
+<li><a href="/docs/weekly-settlement">Weekly settlement</a></li>
+<li><a href="/docs/roadmap">Roadmap</a></li>
+</ul>
+<p class="gb-group">Resources</p>
+<ul>
+<li><a href="/docs/verify">Verify everything</a></li>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/disclaimer">Disclaimer</a></li>
+</ul>
+</nav>
+<div class="gb-side-foot">
+<a href="/terminal">Live terminal</a>
+<a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram bot</a>
+<a href="https://github.com/elyscope/elyscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+</div>
+</aside>
+<main class="gb-main" id="content">
+<article class="gb-article">
+<p class="gb-crumb">The pipeline</p>
+<h1>Builder check</h1>
+<p class="gb-lead">How Elyscope finds a project's GitHub repo, what it checks there, how LARPs are caught and how the builder score is made.</p>
+<div class="gb-body">
+<h2 id="why">Why a builder check<a class="gb-anchor" href="#why" aria-label="Link to this section">#</a></h2>
+<p>Elysium is the house of the builders. A chart cannot tell you if anyone is building. A repository can: real commits over time, real people, code that matches the claims. This is the main thing that sets Elyscope apart.</p>
+
+<h2 id="finding-the-repo">Finding the repo<a class="gb-anchor" href="#finding-the-repo" aria-label="Link to this section">#</a></h2>
+<p>Elyscope looks for the project's GitHub link in this order, and the first source with a repository link wins:</p>
+<ol>
+  <li>The token's links on Montra: the GitHub field, the website, the description and the socials.</li>
+  <li>The project's own website, public page only, github.com links only.</li>
+  <li>The X bio, only if the profile can be read without a login.</li>
+</ol>
+<p>No GitHub link means no signal and no buy.</p>
+
+<div class="hint warning"><p class="hint-title">Read only</p><p>Elyscope only reads code, it never runs it. Whether the code builds comes from the repository's own CI results.</p></div>
+
+<h2 id="what-is-checked">What is checked<a class="gb-anchor" href="#what-is-checked" aria-label="Link to this section">#</a></h2>
+<table>
+  <thead><tr><th>Check</th><th>What it looks at</th><th>Weight</th></tr></thead>
+  <tbody>
+    <tr><td>Commits</td><td>Real commit history over time, not everything pushed in one day.</td><td>25</td></tr>
+    <tr><td>Matches</td><td>The repo is clearly this project: it names the token address, the website or the X handle, or the token's own links point to it.</td><td>15</td></tr>
+    <tr><td>Age</td><td>How long the repo existed before the launch.</td><td>15</td></tr>
+    <tr><td>Contributors</td><td>Real contributors with real accounts, not brand-new ones.</td><td>15</td></tr>
+    <tr><td>Fork</td><td>Original work, not a fork with nothing changed.</td><td>10</td></tr>
+    <tr><td>Activity</td><td>Recent commits.</td><td>7</td></tr>
+    <tr><td>Owner</td><td>The owner account: its age and its history.</td><td>6</td></tr>
+    <tr><td>Exists</td><td>A public repo that is not empty or private.</td><td>5</td></tr>
+    <tr><td>Authors</td><td>Who wrote the commits.</td><td>4</td></tr>
+    <tr><td>Community</td><td>Issues and outside interest.</td><td>4</td></tr>
+    <tr><td>README</td><td>A real README.</td><td>3</td></tr>
+    <tr><td>CI</td><td>The repo's own CI runs and their results.</td><td>2</td></tr>
+    <tr><td>License</td><td>An open source license.</td><td>2</td></tr>
+    <tr><td>Releases</td><td>Published releases.</td><td>2</td></tr>
+    <tr><td>Signed</td><td>Signed commits.</td><td>2</td></tr>
+    <tr><td>Popularity</td><td>Stars, forks and watchers. Low on purpose, it never outweighs a red flag.</td><td>1</td></tr>
+  </tbody>
+</table>
+<p>The builder score is the share of the weights that apply, from 0 to 100. A check that does not apply or cannot be read is left out instead of counting as zero.</p>
+
+<h2 id="larp-detection">LARP detection<a class="gb-anchor" href="#larp-detection" aria-label="Link to this section">#</a></h2>
+<p>A LARP is a project that looks like it builds but does not. Any LARP sign is a red flag: never a signal, never bought, always with a plain reason like "LARP: README only, no code". Elyscope looks for:</p>
+<ul>
+  <li>a README, docs or template repo with no own work, or very little code for what it claims</li>
+  <li>a copy of another public repo: the same files, the same tree or the same first commit as the project it points to, also without GitHub's fork button</li>
+  <li>all code pushed in one burst right before launch by a brand-new account</li>
+  <li>commits dated before the only author's account existed</li>
+  <li>a famous repo that does not mention the project at all</li>
+  <li>code that has nothing to do with what the token claims</li>
+</ul>
+
+<h2 id="verdicts">Verdicts<a class="gb-anchor" href="#verdicts" aria-label="Link to this section">#</a></h2>
+<table>
+  <thead><tr><th>Verdict</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><span class="pill good">ok</span></td><td>Builder score 60 or more: real-looking builder evidence.</td></tr>
+    <tr><td><span class="pill warn">weak</span></td><td>Some evidence, but thin.</td></tr>
+    <tr><td><span class="pill bad">red flag</span></td><td>A LARP sign, a missing, private or empty repo, or a repo that is clearly not this project. The score is capped at 20.</td></tr>
+    <tr><td><span class="pill">none</span></td><td>No GitHub link found.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="verified-real-builder">A verified real builder<a class="gb-anchor" href="#verified-real-builder" aria-label="Link to this section">#</a></h2>
+<p>A signal needs a GitHub link and no red flag. A buy needs much more. The agent buys only a verified real builder:</p>
+<ul>
+  <li>builder verdict ok, with a builder score of 70 or more</li>
+  <li>the repo clearly matches the project</li>
+  <li>the GitHub owner account is at least 30 days old</li>
+  <li>not a fork without real own work, no LARP sign</li>
+  <li>not flagged or removed on the Builders List</li>
+</ul>
+
+<h2 id="repo-snapshot">What's in the repo<a class="gb-anchor" href="#repo-snapshot" aria-label="Link to this section">#</a></h2>
+<p>For every builder Elyscope also keeps a short snapshot of the repository: languages, top-level files, size, the first lines of the README, the last commits, stars, forks, open issues, license, latest release and CI. You see it on the <a href="/builders">Builders List</a> and in the Telegram posts.</p>
+</div>
+<nav class="gb-pager" aria-label="Previous and next page"><a class="gb-page prev" href="/docs/onchain-checks"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg><span><small>Previous</small>On-chain checks</span></a><a class="gb-page next" href="/docs/builders-list"><span><small>Next</small>Builders List</span><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></a></nav>
+<footer class="gb-foot">
+<a href="https://github.com/elyscope/elyscope/blob/main/src/web/docs-src/builder-check.html" target="_blank" rel="noopener noreferrer">Edit this page on GitHub</a>
+<span>Public testing. Not financial advice.</span>
+</footer>
+</article>
+<aside class="gb-toc" aria-label="On this page">
+<p class="gb-toc-title">On this page</p>
+<ul>
+<li class="l2"><a href="#why">Why a builder check</a></li>
+<li class="l2"><a href="#finding-the-repo">Finding the repo</a></li>
+<li class="l2"><a href="#what-is-checked">What is checked</a></li>
+<li class="l2"><a href="#larp-detection">LARP detection</a></li>
+<li class="l2"><a href="#verdicts">Verdicts</a></li>
+<li class="l2"><a href="#verified-real-builder">A verified real builder</a></li>
+<li class="l2"><a href="#repo-snapshot">What's in the repo</a></li>
+</ul>
+</aside>
+</main>
+</div>
+<div class="gb-search" id="gb-search" role="dialog" aria-modal="true" aria-label="Search the docs" hidden>
+  <div class="gb-search-box">
+    <div class="gb-search-field"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input id="gb-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="gb-search-results"><kbd>Esc</kbd></div>
+    <ul class="gb-search-results" id="gb-search-results" role="listbox" aria-label="Results"></ul>
+  </div>
+</div>
+</body>
+</html>

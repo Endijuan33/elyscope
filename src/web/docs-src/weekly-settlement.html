@@ -1,0 +1,30 @@
+<!-- {"title": "Weekly settlement", "description": "How the agent's weekly profit is measured and split 60/30/10, with a high-water mark."} -->
+<h2 id="when">When</h2>
+<p>Every Sunday at 19:00 UTC the agent's week is settled.</p>
+
+<h2 id="what-counts-as-profit">What counts as profit</h2>
+<ul>
+  <li>Profit is the wallet value plus what was already paid out, minus all capital that came in.</li>
+  <li>Fees in and starting capital are capital, not profit.</li>
+  <li>Only closed trades count. Open and parked positions count at 0, so unrealized gains never count. Their sale proceeds count once, when they come in.</li>
+</ul>
+
+<h2 id="high-water-mark">The high-water mark</h2>
+<p>Only new profit above the previous high counts. A losing week means no profit buyback, and a loss has to be won back before anything is paid again.</p>
+<div class="gb-example">
+  <p class="gb-example-title">Example</p>
+  <p>Week 1 ends with $40 profit: it is split. Week 2 drops to $25: nothing is paid. Week 3 ends at $55: only the $15 above the old high of $40 is split.</p>
+</div>
+
+<h2 id="the-split">The split</h2>
+<table>
+  <thead><tr><th>Share</th><th>Goes to</th></tr></thead>
+  <tbody>
+    <tr><td>60%</td><td>Buyback &amp; burn of $ESCOPE</td></tr>
+    <tr><td>30%</td><td>Stays in the agent wallet, so it trades bigger</td></tr>
+    <tr><td>10%</td><td>Running costs: servers, APIs and data</td></tr>
+  </tbody>
+</table>
+<p>A week with less than $20 of new profit is not paid out: it rolls over to the next week.</p>
+
+<div class="hint info"><p class="hint-title">Approval</p><p>The first live settlements wait for the owner's approval before any money moves. See <a href="/docs/safety#payouts">Safety</a>.</p></div>

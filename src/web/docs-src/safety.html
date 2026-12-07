@@ -1,0 +1,30 @@
+<!-- {"title": "Safety", "description": "How the keys are kept, how every transaction is checked, and how trading is stopped."} -->
+<h2 id="one-send-function">One send function</h2>
+<p>Every transaction Elyscope makes goes through one single function in the code. It checks every limit (trade size, open positions, the call posted first, never at a loss, the gas reserve) right before it signs. There is no other path that can send money.</p>
+
+<h2 id="keys">Keys</h2>
+<ul>
+  <li>Private keys are created on the server and live only there, in a file only the server can read.</li>
+  <li>They are never in the code, in git, in logs, in chat or in screenshots, and never sent to any AI.</li>
+  <li>Each service holds only the key it needs. The website holds no key at all.</li>
+</ul>
+
+<h2 id="stops">Stops</h2>
+<table>
+  <thead><tr><th>Stop</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td>Kill switch</td><td>Stops everything at once, sells included.</td></tr>
+    <tr><td>Pause</td><td>Stops new buys and posts. Open positions can still reach their take profit.</td></tr>
+    <tr><td>Daily loss stop</td><td>Stops trading for the day at a $10 loss.</td></tr>
+    <tr><td>Drawdown stop</td><td>Stops trading at a 50% drawdown.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="payouts">Payouts</h2>
+<p>The first live weekly settlements wait for the owner's approval in Telegram before any money moves. An approval that does not come within 7 days expires and nothing is paid.</p>
+
+<h2 id="honest-numbers">Honest numbers</h2>
+<p>A number that cannot be read is shown as unknown, never as zero, and never guessed. Prices, profit and market caps come from the chain and from stored trades.</p>
+
+<h2 id="the-website">The website</h2>
+<p>The website is read-only: it can show data, it cannot change anything. It runs as its own process without any wallet key.</p>

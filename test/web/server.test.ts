@@ -51,6 +51,7 @@ import { syncBuildersList } from '../../src/builder/list.js';
 import { db, now, useTestDb } from '../../src/db.js';
 import { setHypeUsdForTest } from '../../src/price.js';
 import { isSiteSignal, isVerifiedBuilder, notListedReason, plainReason, positionPnl, pulseJson, shownOnchainScore } from '../../src/web/data.js';
+import { buildDocs } from '../../src/web/docs-build.js';
 import { createWebServer, type WebOptions } from '../../src/web/server.js';
 import { insertAll, POOL, T } from '../posting/fixtures.js';
 
@@ -676,7 +677,7 @@ describe('JSON endpoints', () => {
 
 describe('pages and static files', () => {
   it('serves /, /terminal, /builders and /signals with a strict CSP and no secret', async () => {
-    for (const path of ['/', '/terminal', '/terminal/', '/builders', '/builders/', '/signals', '/docs', '/tokenomics', '/roadmap', '/wallet', '/wallet/']) {
+    for (const path of ['/', '/terminal', '/terminal/', '/builders', '/builders/', '/signals', '/docs', '/docs/', '/docs/how-it-works', '/docs/tokenomics', '/docs/agent-wallet', '/tokenomics', '/roadmap', '/wallet', '/wallet/']) {
       const r = await call(srv.port, path);
       expect(r.status).toBe(200);
       expect(r.headers['content-type']).toBe('text/html; charset=utf-8');
@@ -727,6 +728,9 @@ describe('pages and static files', () => {
       '/builders.js': 'text/javascript; charset=utf-8',
       '/signals.js': 'text/javascript; charset=utf-8',
       '/wallet.js': 'text/javascript; charset=utf-8',
+      '/docs.js': 'text/javascript; charset=utf-8',
+      '/docs.css': 'text/css; charset=utf-8',
+      '/docs/search.js': 'text/javascript; charset=utf-8',
       '/logo.png': 'image/png',
       '/hero-eye.png': 'image/png',
       '/favicon-32.png': 'image/png',
@@ -750,7 +754,7 @@ describe('pages and static files', () => {
 
   it('pages are written for visitors: no raw JSON links, API URLs or internal switch names', () => {
     const dir = join(ROOT, 'src', 'web', 'public');
-    for (const f of ['index.html', 'terminal.html', 'builders.html', 'signals.html', 'docs.html', 'tokenomics.html', 'roadmap.html', 'wallet.html', 'home.js', 'terminal.js', 'builders.js', 'signals.js', 'wallet.js']) {
+    for (const f of ['index.html', 'terminal.html', 'builders.html', 'signals.html', 'home.js', 'terminal.js', 'builders.js', 'signals.js', 'wallet.js', 'docs.js', ...readdirSync(join(dir, 'docs')).map((n) => `docs/${n}`)]) {
       const src = readFileSync(join(dir, f), 'utf8');
       expect(src, f).not.toMatch(/href="\/[a-z]+\.json/);
       expect(src, f).not.toMatch(/verifyTradesUrl|eth_getBalance|usdSource|DRY RUN|KILL|Montra API:/);
@@ -758,7 +762,7 @@ describe('pages and static files', () => {
   });
 
   it('every page links Home, Terminal, Builders, Signals and Docs, and the home page sends Live terminal to /terminal', async () => {
-    const current: Record<string, string> = { '/': '/', '/terminal': '/terminal', '/builders': '/builders', '/signals': '/signals', '/docs': '/docs', '/tokenomics': '/docs', '/roadmap': '/docs', '/wallet': '/docs' };
+    const current: Record<string, string> = { '/': '/', '/terminal': '/terminal', '/builders': '/builders', '/signals': '/signals' };
     for (const path of Object.keys(current)) {
       const body = (await call(srv.port, path)).body;
       const nav = /<nav class="nav"[^>]*>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
@@ -789,23 +793,40 @@ describe('pages and static files', () => {
     for (const id of ['head-counts', 'list', 'list-search', 'list-empty', 'rules-onchain', 'rules-builder', 'recent', 'updated']) {
       expect(builders, id).toContain(`id="${id}"`);
     }
-    for (const path of ['/docs', '/tokenomics', '/roadmap', '/wallet']) {
-      const body = (await call(srv.port, path)).body;
-      const tabs = /<nav class="doc-tabs"[^>]*>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
-      expect([...tabs.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['/docs', '/tokenomics', '/roadmap', '/wallet']);
-      expect(tabs, path).toContain(`<a href="${path}" aria-current="page">`);
-      expect(body, path).toContain('Not financial advice.');
+    // The docs: one sidebar with every page, the current one marked, and the live wallet on its page.
+    const nav = JSON.parse(readFileSync(join(ROOT, 'src', 'web', 'docs-src', 'nav.json'), 'utf8')) as Array<{ pages: string[] }>;
+    const slugs = nav.flatMap((g) => g.pages);
+    for (const slug of slugs) {
+      const path = slug === 'index' ? '/docs' : `/docs/${slug}`;
+      const r = await call(srv.port, path);
+      expect(r.status, path).toBe(200);
+      const side = /<nav class="gb-side-nav"[^>]*>([\s\S]*?)<\/nav>/.exec(r.body)?.[1] ?? '';
+      expect([...side.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(slugs.map((s) => (s === 'index' ? '/docs' : `/docs/${s}`)));
+      expect(side.match(/aria-current="page"/g), path).toHaveLength(1);
+      expect(side, path).toContain(`<a href="${path}" aria-current="page">`);
+      expect(r.body, path).toContain('Not financial advice.');
+      expect(r.body, path).toContain('<script src="/docs.js" defer></script>');
     }
-    const wallet = (await call(srv.port, '/wallet')).body;
+    for (const [short, slug] of [['/tokenomics', 'tokenomics'], ['/roadmap', 'roadmap'], ['/wallet', 'agent-wallet']] as const) {
+      expect((await call(srv.port, short)).body, short).toBe((await call(srv.port, `/docs/${slug}`)).body);
+    }
+    const wallet = (await call(srv.port, '/docs/agent-wallet')).body;
     expect(wallet).toContain('<script src="/wallet.js" defer></script>');
-    for (const id of ['agent-addr', 'copy-addr', 'agent-explorer', 'trades', 'burns', 'burn-list', 'updated']) {
+    for (const id of ['agent-addr', 'copy-addr', 'agent-explorer', 'agent-explorer-none', 'agent-balance', 'trades', 'trades-count', 'burns', 'burn-list', 'burn-total', 'updated']) {
       expect(wallet, id).toContain(`id="${id}"`);
     }
   });
 
+  it('the docs pages are built from src/web/docs-src (run pnpm docs after editing)', () => {
+    const built = buildDocs(join(ROOT, 'src', 'web', 'docs-src'));
+    const dir = join(ROOT, 'src', 'web', 'public');
+    for (const [rel, body] of built) expect(readFileSync(join(dir, rel), 'utf8'), rel).toBe(body);
+    expect(readdirSync(join(dir, 'docs')).sort()).toEqual([...built.keys()].map((k) => k.slice('docs/'.length)).sort());
+  });
+
   it('pages, styles and scripts contain no em or en dashes', () => {
     const dir = join(ROOT, 'src', 'web', 'public');
-    for (const f of readdirSync(dir).filter((n) => /\.(html|css|js|txt)$/.test(n))) {
+    for (const f of [...readdirSync(dir), ...readdirSync(join(dir, 'docs')).map((n) => `docs/${n}`), ...readdirSync(join(ROOT, 'src', 'web', 'docs-src')).map((n) => `../docs-src/${n}`)].filter((n) => /\.(html|css|js|txt|json)$/.test(n))) {
       expect(readFileSync(join(dir, f), 'utf8'), f).not.toMatch(new RegExp('[\\u2013\\u2014]'));
     }
   });

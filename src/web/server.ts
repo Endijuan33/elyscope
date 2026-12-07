@@ -19,7 +19,7 @@
  *   X-Forwarded-For entry, trusted only when the peer is loopback.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { isIP } from 'node:net';
 import { dirname, join } from 'node:path';
@@ -99,15 +99,16 @@ const STATIC_ROUTES: Record<string, string> = {
   '/terminal/': 'terminal.html',
   '/builders': 'builders.html',
   '/builders/': 'builders.html',
-  '/docs': 'docs.html',
-  '/docs/': 'docs.html',
-  '/tokenomics': 'tokenomics.html',
-  '/tokenomics/': 'tokenomics.html',
-  '/roadmap': 'roadmap.html',
-  '/roadmap/': 'roadmap.html',
-  '/wallet': 'wallet.html',
-  '/wallet/': 'wallet.html',
+  // Short links to docs pages (the docs themselves are added from public/docs, see loadStatic).
+  '/tokenomics': 'docs/tokenomics.html',
+  '/tokenomics/': 'docs/tokenomics.html',
+  '/roadmap': 'docs/roadmap.html',
+  '/roadmap/': 'docs/roadmap.html',
+  '/wallet': 'docs/agent-wallet.html',
+  '/wallet/': 'docs/agent-wallet.html',
   '/wallet.js': 'wallet.js',
+  '/docs.js': 'docs.js',
+  '/docs.css': 'docs.css',
   '/app.css': 'app.css',
   '/common.js': 'common.js',
   '/home.js': 'home.js',
@@ -137,10 +138,29 @@ export function defaultPublicDir(): string {
   return candidates.find((d) => existsSync(join(d, 'index.html'))) ?? candidates[0]!;
 }
 
+/**
+ * The generated docs (scripts/build-docs.ts): docs/<slug>.html at /docs/<slug>
+ * (index.html at /docs) and docs/search.js. Only names of the fixed pattern
+ * [a-z0-9-] are served, nothing else in that folder.
+ */
+function docsRoutes(dir: string): Record<string, string> {
+  const routes: Record<string, string> = {};
+  const docs = join(dir, 'docs');
+  if (!existsSync(docs)) return routes;
+  for (const n of readdirSync(docs)) {
+    const m = /^([a-z0-9-]+)\.(html|js)$/.exec(n);
+    if (!m) continue;
+    if (m[2] === 'js') routes[`/docs/${n}`] = `docs/${n}`;
+    else if (m[1] === 'index') Object.assign(routes, { '/docs': `docs/${n}`, '/docs/': `docs/${n}` });
+    else Object.assign(routes, { [`/docs/${m[1]}`]: `docs/${n}`, [`/docs/${m[1]}/`]: `docs/${n}` });
+  }
+  return routes;
+}
+
 function loadStatic(dir: string): Map<string, StaticFile> {
   const files = new Map<string, StaticFile>();
   const byName = new Map<string, StaticFile>();
-  for (const [route, name] of Object.entries(STATIC_ROUTES)) {
+  for (const [route, name] of Object.entries({ ...STATIC_ROUTES, ...docsRoutes(dir) })) {
     let f = byName.get(name);
     if (!f) {
       const path = join(dir, name);

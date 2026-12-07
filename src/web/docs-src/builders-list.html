@@ -1,0 +1,30 @@
+<!-- {"title": "Builders List", "description": "The public Elysium Builders List: who gets on it, what each entry shows, and how builders are re-checked, flagged and removed."} -->
+<h2 id="what-it-is">What it is</h2>
+<p>Every token that passes the on-chain checks and gets builder verdict ok enters the public <a href="/builders">Elysium Builders List</a>. The list is public so anyone can see who is legit.</p>
+
+<h2 id="each-entry">What each entry shows</h2>
+<ul>
+  <li>project name and token contract address</li>
+  <li>GitHub link and X link</li>
+  <li>on-chain score and builder score</li>
+  <li>the date it was checked and the main evidence</li>
+  <li>what is in the repo (languages, files, README, last commits, stars, CI)</li>
+  <li>status: active, flagged or removed, with the reason and the history</li>
+</ul>
+
+<h2 id="re-checks">Re-checks every 6 hours</h2>
+<p>Every listed builder is checked again every 6 hours, read-only: the builder check runs again on the same repo, the repo snapshot is refreshed, and the market cap, the HYPE in the pool and the dev wallet are read again.</p>
+
+<h2 id="statuses">Statuses</h2>
+<table>
+  <thead><tr><th>Status</th><th>When</th></tr></thead>
+  <tbody>
+    <tr><td><span class="pill good">active</span></td><td>Passed every check and nothing has changed for the worse.</td></tr>
+    <tr><td><span class="pill warn">flagged</span></td><td>No commit for 14 days after the listing, contributors dropped, the repo was made private or deleted, the builder score fell under 60, the dev wallet sold more than 50% of its tokens, or the market cap fell more than 80% from the listing. Back to active when the reasons clear.</td></tr>
+    <tr><td><span class="pill bad">removed</span></td><td>The repo was deleted (missing for 7 days) or its history rewritten to hide code, the dev wallet sold more than 90%, the liquidity was pulled, or the market cap fell more than 95%. Final.</td></tr>
+  </tbody>
+</table>
+
+<p>Every status change is written to the public journal, kept as history on the page and posted to the Telegram bot as a short "Builders List update".</p>
+
+<div class="hint info"><p class="hint-title">And the agent?</p><p>The agent never buys a flagged or removed builder. A position it already holds is not sold for that, because it never sells at a loss. It is shown with a warning instead.</p></div>

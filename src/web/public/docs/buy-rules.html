@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Buy rules | Elyscope Docs</title>
+<meta name="description" content="When the agent buys, how much, and the hard limits every buy must pass.">
+<meta name="theme-color" content="#050a14">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/docs.css">
+<script src="/docs/search.js" defer></script>
+<script src="/docs.js" defer></script>
+</head>
+<body class="gb">
+<a class="gb-skip" href="#content">Skip to content</a>
+<header class="gb-top">
+  <button class="gb-icon-btn gb-menu" id="gb-menu" type="button" aria-controls="gb-side" aria-expanded="false" aria-label="Open the docs menu"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <a class="gb-brand" href="/docs" aria-label="Elyscope Docs home"><img src="/logo.png" alt="" width="360" height="236"><span class="gb-brand-word">Elyscope</span><span class="gb-brand-docs">Docs</span></a>
+  <button class="gb-search-btn" id="gb-search-open" type="button" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><span>Search docs</span><kbd>/</kbd></button>
+  <nav class="gb-links" aria-label="Elyscope">
+    <a href="/">Home</a>
+    <a href="/terminal">Terminal</a>
+    <a href="/builders">Builders</a>
+    <a href="/signals">Signals</a>
+    <a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram</a>
+    <a href="https://github.com/elyscope/elyscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+  </nav>
+</header>
+<div class="gb-scrim" id="gb-scrim" hidden></div>
+<div class="gb-shell">
+<aside class="gb-side" id="gb-side" aria-label="Docs pages">
+<nav class="gb-side-nav" aria-label="Docs">
+<p class="gb-group">Getting started</p>
+<ul>
+<li><a href="/docs">Introduction</a></li>
+<li><a href="/docs/how-it-works">How it works</a></li>
+</ul>
+<p class="gb-group">The pipeline</p>
+<ul>
+<li><a href="/docs/launch-scanner">Launch scanner</a></li>
+<li><a href="/docs/onchain-checks">On-chain checks</a></li>
+<li><a href="/docs/builder-check">Builder check</a></li>
+<li><a href="/docs/builders-list">Builders List</a></li>
+<li><a href="/docs/signals">Signals and Telegram bot</a></li>
+</ul>
+<p class="gb-group">The agent</p>
+<ul>
+<li><a href="/docs/buy-rules" aria-current="page">Buy rules</a></li>
+<li><a href="/docs/exit-rules">Exit rules</a></li>
+<li><a href="/docs/agent-wallet">Agent wallet</a></li>
+<li><a href="/docs/safety">Safety</a></li>
+</ul>
+<p class="gb-group">$ESCOPE</p>
+<ul>
+<li><a href="/docs/tokenomics">Tokenomics</a></li>
+<li><a href="/docs/weekly-settlement">Weekly settlement</a></li>
+<li><a href="/docs/roadmap">Roadmap</a></li>
+</ul>
+<p class="gb-group">Resources</p>
+<ul>
+<li><a href="/docs/verify">Verify everything</a></li>
+<li><a href="/docs/faq">FAQ</a></li>
+<li><a href="/docs/disclaimer">Disclaimer</a></li>
+</ul>
+</nav>
+<div class="gb-side-foot">
+<a href="/terminal">Live terminal</a>
+<a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram bot</a>
+<a href="https://github.com/elyscope/elyscope" target="_blank" rel="noopener noreferrer">GitHub</a>
+</div>
+</aside>
+<main class="gb-main" id="content">
+<article class="gb-article">
+<p class="gb-crumb">The agent</p>
+<h1>Buy rules</h1>
+<p class="gb-lead">When the agent buys, how much, and the hard limits every buy must pass.</p>
+<div class="gb-body">
+<h2 id="what-gets-bought">What gets bought<a class="gb-anchor" href="#what-gets-bought" aria-label="Link to this section">#</a></h2>
+<p>The agent buys only tokens with a verified real builder. Every one of these must be true:</p>
+<ul>
+  <li>the token passed every on-chain check with an on-chain score of at least 70</li>
+  <li>the pass is fresh: at most 5 minutes old</li>
+  <li>builder verdict ok with a builder score of 70 or more</li>
+  <li>the repo clearly matches the project</li>
+  <li>the GitHub owner account is at least 30 days old</li>
+  <li>not a fork without real own work, no LARP sign</li>
+  <li>not flagged or removed on the Builders List</li>
+</ul>
+<p>Never without GitHub, never a weak builder, never a red flag. When the agent does not buy, the journal says why in plain words, for example "Not bought: repo does not name the project".</p>
+
+<h2 id="how-much">How much<a class="gb-anchor" href="#how-much" aria-label="Link to this section">#</a></h2>
+<table>
+  <thead><tr><th>Limit</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td>Size per buy</td><td>$10</td></tr>
+    <tr><td>Hard cap per trade</td><td>0.2 HYPE</td></tr>
+    <tr><td>Open positions</td><td>at most 10</td></tr>
+    <tr><td>Buys per day</td><td>no limit</td></tr>
+    <tr><td>Buys per token</td><td>one</td></tr>
+    <tr><td>Slippage</td><td>at most 1.5%</td></tr>
+    <tr><td>Gas reserve</td><td>0.1 HYPE always stays in the wallet</td></tr>
+    <tr><td>Daily loss stop</td><td>trading stops for the day at a $10 loss</td></tr>
+    <tr><td>Drawdown stop</td><td>trading stops at a 50% drawdown</td></tr>
+  </tbody>
+</table>
+
+<h2 id="call-first">Call first, then buy<a class="gb-anchor" href="#call-first" aria-label="Link to this section">#</a></h2>
+<p>The call is posted to Telegram and the website before the buy is sent. A buy without a posted call is refused by the code.</p>
+
+<div class="hint info"><p class="hint-title">Enforced in code</p><p>Every limit on this page is checked again by the one function that sends transactions, right before it signs. See <a href="/docs/safety">Safety</a>.</p></div>
+</div>
+<nav class="gb-pager" aria-label="Previous and next page"><a class="gb-page prev" href="/docs/signals"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg><span><small>Previous</small>Signals and Telegram bot</span></a><a class="gb-page next" href="/docs/exit-rules"><span><small>Next</small>Exit rules</span><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></a></nav>
+<footer class="gb-foot">
+<a href="https://github.com/elyscope/elyscope/blob/main/src/web/docs-src/buy-rules.html" target="_blank" rel="noopener noreferrer">Edit this page on GitHub</a>
+<span>Public testing. Not financial advice.</span>
+</footer>
+</article>
+<aside class="gb-toc" aria-label="On this page">
+<p class="gb-toc-title">On this page</p>
+<ul>
+<li class="l2"><a href="#what-gets-bought">What gets bought</a></li>
+<li class="l2"><a href="#how-much">How much</a></li>
+<li class="l2"><a href="#call-first">Call first, then buy</a></li>
+</ul>
+</aside>
+</main>
+</div>
+<div class="gb-search" id="gb-search" role="dialog" aria-modal="true" aria-label="Search the docs" hidden>
+  <div class="gb-search-box">
+    <div class="gb-search-field"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg><input id="gb-search-input" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-controls="gb-search-results"><kbd>Esc</kbd></div>
+    <ul class="gb-search-results" id="gb-search-results" role="listbox" aria-label="Results"></ul>
+  </div>
+</div>
+</body>
+</html>

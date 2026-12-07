@@ -1,0 +1,34 @@
+<!-- {"title": "Buy rules", "description": "When the agent buys, how much, and the hard limits every buy must pass."} -->
+<h2 id="what-gets-bought">What gets bought</h2>
+<p>The agent buys only tokens with a verified real builder. Every one of these must be true:</p>
+<ul>
+  <li>the token passed every on-chain check with an on-chain score of at least 70</li>
+  <li>the pass is fresh: at most 5 minutes old</li>
+  <li>builder verdict ok with a builder score of 70 or more</li>
+  <li>the repo clearly matches the project</li>
+  <li>the GitHub owner account is at least 30 days old</li>
+  <li>not a fork without real own work, no LARP sign</li>
+  <li>not flagged or removed on the Builders List</li>
+</ul>
+<p>Never without GitHub, never a weak builder, never a red flag. When the agent does not buy, the journal says why in plain words, for example "Not bought: repo does not name the project".</p>
+
+<h2 id="how-much">How much</h2>
+<table>
+  <thead><tr><th>Limit</th><th>Value</th></tr></thead>
+  <tbody>
+    <tr><td>Size per buy</td><td>$10</td></tr>
+    <tr><td>Hard cap per trade</td><td>0.2 HYPE</td></tr>
+    <tr><td>Open positions</td><td>at most 10</td></tr>
+    <tr><td>Buys per day</td><td>no limit</td></tr>
+    <tr><td>Buys per token</td><td>one</td></tr>
+    <tr><td>Slippage</td><td>at most 1.5%</td></tr>
+    <tr><td>Gas reserve</td><td>0.1 HYPE always stays in the wallet</td></tr>
+    <tr><td>Daily loss stop</td><td>trading stops for the day at a $10 loss</td></tr>
+    <tr><td>Drawdown stop</td><td>trading stops at a 50% drawdown</td></tr>
+  </tbody>
+</table>
+
+<h2 id="call-first">Call first, then buy</h2>
+<p>The call is posted to Telegram and the website before the buy is sent. A buy without a posted call is refused by the code.</p>
+
+<div class="hint info"><p class="hint-title">Enforced in code</p><p>Every limit on this page is checked again by the one function that sends transactions, right before it signs. See <a href="/docs/safety">Safety</a>.</p></div>

@@ -1,0 +1,26 @@
+<!-- {"title": "How it works", "description": "The pipeline in a fixed order: scan, on-chain check, builder check, Builders List, signal, small buy. No step is ever skipped."} -->
+<h2 id="the-pipeline">The pipeline</h2>
+<p>Every new token on Elysium goes through the same steps, always in the same order. A token that fails a step stops there, with a plain reason.</p>
+<div class="gb-flow">
+  <span>New launch</span><span>On-chain check</span><span>Builder check</span><span>Builders List</span><span>Signal</span><span>Small buy</span>
+</div>
+
+<h3 id="1-scan">1. Scan</h3>
+<p>Elyscope watches the Montra launchpad on Elysium (chain id 99901, gas token HYPE) around the clock and sees every new token within minutes. <a href="/docs/launch-scanner">Launch scanner</a></p>
+
+<h3 id="2-on-chain-check">2. On-chain check</h3>
+<p>The token is read from the chain: holders, the top 10 wallets, the creator's share, bundled buys at launch, a real buy and sell test, the token code, liquidity and the entry price. The result is an on-chain score from 0 to 100. <a href="/docs/onchain-checks">On-chain checks</a></p>
+
+<h3 id="3-builder-check">3. Builder check</h3>
+<p>Elysium is the house of the builders. Elyscope looks for the project's GitHub repository and checks that real people built it over time, and that the code matches what the project claims. Copies, templates and README-only repos are red flags. <a href="/docs/builder-check">Builder check</a></p>
+
+<h3 id="4-builders-list">4. Builders List</h3>
+<p>Every token that passes on chain with a confirmed builder enters the public Builders List. Listed builders are re-checked every 6 hours and flagged or removed when the repo goes quiet or the dev dumps. <a href="/docs/builders-list">Builders List</a></p>
+
+<h3 id="5-signal">5. Signal</h3>
+<p>A pass with a GitHub link and no red flag is posted as a signal to the Telegram bot and the website, with its DexScreener link. <a href="/docs/signals">Signals and Telegram bot</a></p>
+
+<h3 id="6-small-buy">6. Small buy</h3>
+<p>Only a verified real builder gets a buy: $10 from the public agent wallet, posted as a call before the buy is sent. It never sells at a loss. <a href="/docs/buy-rules">Buy rules</a> and <a href="/docs/exit-rules">Exit rules</a></p>
+
+<div class="hint success"><p class="hint-title">Why so strict</p><p>Most launches are not real projects. Elyscope would rather buy rarely than buy a token with nobody behind it. On a normal day only a handful of launches pass every check.</p></div>
