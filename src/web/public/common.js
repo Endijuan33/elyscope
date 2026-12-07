@@ -292,7 +292,7 @@
 
   // ---- the agent's rules, from /state.json limits (so the page says what the code does)
 
-  /** "$10", "$5": a whole USD amount without cents. */
+  /** "$10", "$7.50": a whole USD amount without cents, else with two decimals. */
   function dollars(v) {
     const n = Number(v);
     return Number.isFinite(n) ? '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2)) : UNKNOWN;
@@ -303,12 +303,18 @@
     if (!lim || isUnknown(lim)) return '';
     const max = dollars(lim.maxTradeUsd);
     const noGh = lim.buyWithoutGithub && lim.noGithubSizePct > 0 ? dollars((lim.maxTradeUsd * lim.noGithubSizePct) / 100) : null;
+    const weak = lim.weakBuilderSizePct > 0 ? dollars((lim.maxTradeUsd * Math.min(lim.weakBuilderSizePct, 100)) / 100) : null;
     const mins = typeof lim.buyMaxSignalAgeSec === 'number' ? Math.round(lim.buyMaxSignalAgeSec / 60) : null;
+    const what =
+      !noGh && !weak
+        ? 'only fresh on-chain passes with a confirmed GitHub builder (ok), ' + max + ' each. Never without GitHub, never a weak builder'
+        : max +
+          ' when the GitHub check confirms a builder (ok)' +
+          (weak ? ', ' + weak + ' for a weak builder' : ', nothing for a weak builder') +
+          (noGh ? ', ' + noGh + ' for any other fresh on-chain pass' : ', nothing without GitHub');
     return (
       'Buys: ' +
-      max +
-      ' when the GitHub check finds a builder (ok or weak), ' +
-      (noGh ? noGh + ' for any other fresh on-chain pass' : 'nothing without GitHub') +
+      what +
       ', never with a builder red flag. ' +
       (mins ? 'Only passes at most ' + plural(mins, 'minute') + ' old, at most ' : 'At most ') +
       lim.maxOpenPositions +

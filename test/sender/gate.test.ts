@@ -94,6 +94,28 @@ describe('weak and ok', () => {
     world('ok');
     expect((await sendTx(S.buyReq(A, FULL))).status).toBe('simulated');
   });
+
+  it('weak at weakBuilderSizePct 0 (owner rule 2026-12-07: only ok buys): refused at any size, ok still buys', async () => {
+    world('weak', { weakBuilderSizePct: 0 });
+    expect((await sendTx(S.buyReq(A, 1n))).reason).toBe('builder weak: size is 0%, no buy');
+    world('ok', { weakBuilderSizePct: 0 });
+    expect((await sendTx(S.buyReq(A, FULL))).status).toBe('simulated');
+  });
+
+  it('the real config/risk.json buys only ok: none, unknown and weak are refused', async () => {
+    const { riskSchema } = await import('../../src/risk.js');
+    const { readFileSync } = await import('node:fs');
+    const real = riskSchema.parse(JSON.parse(readFileSync(new URL('../../config/risk.json', import.meta.url), 'utf8')));
+    expect(real.buyWithoutGithub).toBe(false);
+    expect(real.weakBuilderSizePct).toBe(0);
+    const over = { buyWithoutGithub: real.buyWithoutGithub, noGithubSizePct: real.noGithubSizePct, weakBuilderSizePct: real.weakBuilderSizePct };
+    for (const v of ['none', 'unknown', 'weak', 'red_flag']) {
+      world(v, over);
+      expect((await sendTx(S.buyReq(A, S.hype(0.01)))).status, v).toBe('refused');
+    }
+    world('ok', over);
+    expect((await sendTx(S.buyReq(A, S.hype(0.01)))).status).toBe('simulated');
+  });
 });
 
 describe('on-chain gate', () => {

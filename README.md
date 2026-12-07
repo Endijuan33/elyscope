@@ -4,7 +4,7 @@
 
 # Elyscope ($ESCOPE)
 
-Elyscope watches every new token launch on Montra (Elysium), checks it on-chain and looks for a real builder behind it on GitHub. Launches that pass with a real builder are posted as signals. A risk-capped trading agent buys small amounts of fresh on-chain passes (more for a signal, less without GitHub, never with a builder red flag), and the fees and profits flow back into $ESCOPE.
+Elyscope watches every new token launch on Montra (Elysium), checks it on-chain and looks for a real builder behind it on GitHub. Launches that pass with a real builder are posted as signals. A risk-capped trading agent buys small amounts only of fresh on-chain passes with a confirmed GitHub builder (never without GitHub, never with a builder red flag), and the fees and profits flow back into $ESCOPE.
 
 Site: [elyscope.fun](https://elyscope.fun)
 
@@ -32,18 +32,18 @@ The loop: more volume brings more fees, more burns and a bigger agent. That mean
 1. **On-chain check.** Every Montra launch is read from the chain: its pool, hook and fees, and whether it can actually be sold. Anything that fails is refused with a reason.
 2. **Builder check.** Elysium is the house of the builders: Elyscope looks for a real GitHub repository and builder behind the token. It only reads code, it never runs it.
 3. **Signal.** A launch that passes gets a score from 0 to 100 and is posted to Telegram, X and the site, with its DexScreener link.
-4. **Trade.** The agent buys every fresh on-chain pass (at most 5 minutes old, on-chain score at least 70): $10 for a signal (a GitHub builder, ok or weak), $5 for a pass without GitHub (`buyWithoutGithub`, 50% of the max), never a builder red flag. The call is posted before the buy, and every buy stays within the limits below.
+4. **Trade.** The agent buys only fresh on-chain passes (at most 5 minutes old, on-chain score at least 70) with a confirmed GitHub builder (verdict ok): $10 each. Never a pass without GitHub (`buyWithoutGithub` off), never a weak builder (`weakBuilderSizePct` 0), never a builder red flag. Owner rule since 7 Dec 2026. The call is posted before the buy, and every buy stays within the limits below.
 
 ## Agent limits
 
 The limits live in [`config/risk.json`](config/risk.json), and every transaction is checked against them:
 
-- at most $10 per trade ($5 without a GitHub link), 10 open positions and 10 buys a day, only passes at most 5 minutes old
+- at most $10 per trade, only with a confirmed GitHub builder (nothing without a GitHub link), 10 open positions and 10 buys a day, only passes at most 5 minutes old
 - a daily loss stop and a total drawdown stop that halts trading
 - exits: never sell at a loss; at 3x the agent sells enough to take out the initial + 10% and keeps the rest as a moonbag; no stop loss, no trailing stop, no time stop and no liquidity break exit
 - parking: a position open longer than 3 days (`exits.parkAfterHours`) without reaching 3x is parked. It no longer counts against the 10 open positions, still waits for 3x, is never sold at a loss and still blocks a second buy of the same token
 - exits before 7 Dec 2026 13:12 UTC followed the older rules (stop loss -35%, trailing stop, liquidity break)
-- no token without a passing on-chain check, and never a token with a builder red flag
+- no token without a passing on-chain check and a confirmed GitHub builder, and never a token with a builder red flag
 
 ## Safety
 

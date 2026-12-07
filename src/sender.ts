@@ -18,7 +18,8 @@
  *      settlements and launches; sells stay allowed.
  *   5. trade_buy: signal gate (on-chain PASS, min score, builder verdict
  *      stored, red_flag never, none/unknown only with buyWithoutGithub and a
- *      smaller size, weak smaller), one buy per token (no open or parked
+ *      smaller size, weak at weakBuilderSizePct, a 0% size never buys; owner
+ *      rule 2026-12-07: only 'ok' buys), one buy per token (no open or parked
  *      position, no earlier trade_buy that was not refused or failed), the call
  *      posted first, open positions (parked ones excluded), trades per day,
  *      daily loss stop, drawdown stop (trips KILL), the absolute
@@ -469,6 +470,7 @@ async function checkTradeBuy(swap: SwapArgs, value: bigint, risk: Risk, dryRun: 
     default:
       return no(`unknown builder verdict ${sig.builder_verdict}`);
   }
+  if (!(sizePct > 0)) return no(`builder ${sig.builder_verdict}: size is 0%, no buy`);
 
   const call = db()
     .prepare(

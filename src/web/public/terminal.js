@@ -349,7 +349,7 @@
     const held = (st.positions && st.positions.held) || [];
     $('pos-count').textContent = held.length ? String(held.length) : '';
     if (!held.length) {
-      box.appendChild(h('p', { class: 'p-empty hold-empty', text: 'The agent holds nothing right now. It buys fresh on-chain passes: $10 with a GitHub builder, $5 without, never with a builder red flag.' }));
+      box.appendChild(h('p', { class: 'p-empty hold-empty', text: 'The agent holds nothing right now. It buys only fresh on-chain passes with a confirmed GitHub builder, $10 each, never without GitHub and never with a builder red flag.' }));
       return;
     }
     for (const p of held) box.appendChild(holdingCard(p));

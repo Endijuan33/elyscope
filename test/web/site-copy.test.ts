@@ -1,13 +1,15 @@
 /**
  * What the public pages and the README say about buying and selling must match
- * what the agent does (config/risk.json): fresh on-chain passes are bought, $10
- * with a GitHub builder and $5 without one, never a builder red flag; exits never
- * sell at a loss and take out the initial + 10% at 3x. No page may claim the
- * agent buys only signals.
+ * what the agent does (config/risk.json). Owner rule 2026-12-07: only fresh
+ * on-chain passes with a confirmed GitHub builder (verdict ok) are bought, $10
+ * each; never without GitHub, never a weak builder, never a builder red flag.
+ * Exits never sell at a loss and take out the initial + 10% at 3x. No page may
+ * still promise a buy without GitHub or a smaller no-GitHub size.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { EXIT_RULES_SINCE } from '../../src/web/plain.js';
 
@@ -21,6 +23,7 @@ interface RiskFile {
   maxTradesPerDay: number;
   buyWithoutGithub: boolean;
   noGithubSizePct: number;
+  weakBuilderSizePct: number;
   buyMaxSignalAgeSec: number;
   minOnchainScore: number;
   exits: {
@@ -35,26 +38,44 @@ interface RiskFile {
 }
 const risk = JSON.parse(read('config', 'risk.json')) as RiskFile;
 const max = `$${risk.maxTradeUsd}`;
-const noGh = `$${(risk.maxTradeUsd * risk.noGithubSizePct) / 100}`;
 const minutes = `${risk.buyMaxSignalAgeSec / 60} minutes`;
 
 const PAGES = ['index.html', 'terminal.html', 'signals.html', 'builders.html', 'home.js', 'terminal.js', 'signals.js', 'builders.js', 'common.js'];
 
 describe('the site says what the agent really does', () => {
   it('the config is the one these texts describe', () => {
-    expect(risk.buyWithoutGithub).toBe(true);
+    expect(risk.buyWithoutGithub).toBe(false);
+    expect(risk.weakBuilderSizePct).toBe(0);
     expect(risk.exits).toMatchObject({ stopLossPct: null, trailingStopPct: null, liquidityBreakPct: null, timeStopHours: null, neverSellAtLoss: true });
     expect(risk.exits.takeProfit).toEqual([{ atMultiple: 3, sellCostMultiple: 1.1 }]);
     expect(risk.exits.moonbagPct).toBeGreaterThan(0);
   });
 
-  it('no page claims the agent buys only signals or only after a GitHub builder', () => {
-    for (const f of PAGES) {
-      const src = pub(f);
-      expect(src, f).not.toMatch(/only then (lets its agent buy|may the agent buy|buys)/i);
-      expect(src, f).not.toMatch(/buys only signals|may buy only signals|trades only those signals/i);
+  it('no page still promises a buy without GitHub, a weak builder buy or a no-GitHub size', () => {
+    // common.js builds the rules line from the live limits (tested below with the real config).
+    const texts: Array<[string, string]> = [
+      ...PAGES.filter((f) => f !== 'common.js').map((f): [string, string] => [f, pub(f)]),
+      ['README.md', read('README.md')],
+    ];
+    for (const [f, src] of texts) {
+      expect(src, f).not.toMatch(/\$5(?![.\d])/);
+      expect(src, f).not.toMatch(/ok or weak|smaller buy|for any other (fresh on-chain )?pass|without one,|more for a signal|less without GitHub/i);
+      // A weak builder is a signal but is not bought: no page may say the agent buys every signal or pass.
+      expect(src, f).not.toMatch(/buys (every|all) signals|buys every fresh on-chain pass|buys only signals/i);
     }
-    expect(read('README.md')).not.toMatch(/trades only those signals|may buy only a posted signal/i);
+  });
+
+  it('the generated rules line (common.js, from the real config) says GitHub builders only, $10 each', () => {
+    const ctx: { window: { Ely?: { buyRulesText: (l: unknown) => string } } } = { window: {} };
+    runInNewContext(pub('common.js'), ctx);
+    const line = ctx.window.Ely!.buyRulesText(risk);
+    expect(line).toBe(
+      `Buys: only fresh on-chain passes with a confirmed GitHub builder (ok), ${max} each. Never without GitHub, never a weak builder, never with a builder red flag. ` +
+        `Only passes at most ${minutes} old, at most ${risk.maxOpenPositions} open positions and ${risk.maxTradesPerDay} buys a day.`,
+    );
+    // Were the owner to switch sizes back on, the line would name them instead of hiding them.
+    const older = ctx.window.Ely!.buyRulesText({ ...risk, buyWithoutGithub: true, noGithubSizePct: 50, weakBuilderSizePct: 100 });
+    expect(older).toContain('$10 when the GitHub check confirms a builder (ok), $10 for a weak builder, $5 for any other fresh on-chain pass');
   });
 
   it('home, terminal and README give the real sizes and limits', () => {
@@ -64,7 +85,8 @@ describe('the site says what the agent really does', () => {
       ['README.md', read('README.md')],
     ] as const) {
       expect(text, name).toContain(max);
-      expect(text, name).toContain(noGh);
+      expect(text, name).toMatch(/confirmed (GitHub )?builder/i);
+      expect(text, name).toMatch(/never without GitHub|nothing without a GitHub link|never a pass without GitHub/i);
       expect(text, name).toMatch(/red flag/);
       expect(text, name).toMatch(new RegExp(`\\b${risk.maxOpenPositions} (open )?positions`));
       expect(text, name).toMatch(new RegExp(`\\b${risk.maxTradesPerDay} (buys|times) a day`));
