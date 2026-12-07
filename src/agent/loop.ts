@@ -235,7 +235,7 @@ export async function agentStatus(): Promise<AgentStatus> {
     `balance ${balance === null ? 'unknown' : `${formatEther(balance)} HYPE${usd}`}`,
     `open ${open}/${risk?.maxOpenPositions ?? '?'}`,
     `parked ${parked}`,
-    `buys today ${buys ?? 'unknown'}/${risk?.maxTradesPerDay ?? '?'}`,
+    `buys today ${buys ?? 'unknown'}/${risk ? (risk.maxTradesPerDay ?? 'no limit') : '?'}`,
     `realized today ${realized === null ? 'unknown' : `${formatEther(realized)} HYPE`}`,
     `capital ${formatEther(capital)} HYPE`,
     `price ${price ? `${price.usd} USD/HYPE from ${price.source}` : 'unknown'}`,

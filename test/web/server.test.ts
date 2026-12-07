@@ -215,7 +215,7 @@ describe('JSON endpoints', () => {
     expect(s.profit.series.map((p: { cumHype: string }) => p.cumHype)).toEqual(['0.08', '0.04']);
     expect(s.hwm).toMatchObject({ hype: '0.96', week: '2026-W48' });
     expect(s.burned).toEqual({ tokens: '1234567', count: 1 });
-    expect(s.limits).toMatchObject({ maxTradeUsd: 10, maxOpenPositions: 10, maxTradesPerDay: 10, slippageBps: 150, buyWithoutGithub: false, weakBuilderSizePct: 0 });
+    expect(s.limits).toMatchObject({ maxTradeUsd: 10, maxOpenPositions: 10, maxTradesPerDay: null, slippageBps: 150, buyWithoutGithub: false, weakBuilderSizePct: 0 });
     expect(s.limits.settlement).toMatchObject({ buybackPct: 60, costsPct: 10, staysPct: 30, minProfitUsd: 20 });
     expect(s.addresses.token).toBe('unknown');
   });

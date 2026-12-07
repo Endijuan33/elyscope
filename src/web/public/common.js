@@ -318,9 +318,8 @@
       ', never with a builder red flag. ' +
       (mins ? 'Only passes at most ' + plural(mins, 'minute') + ' old, at most ' : 'At most ') +
       lim.maxOpenPositions +
-      ' open positions and ' +
-      lim.maxTradesPerDay +
-      ' buys a day.'
+      ' open positions' +
+      (lim.maxTradesPerDay ? ' and ' + lim.maxTradesPerDay + ' buys a day.' : ', no daily limit on buys.')
     );
   }
 

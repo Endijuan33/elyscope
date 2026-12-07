@@ -20,7 +20,7 @@ const pub = (f: string): string => read('src', 'web', 'public', f);
 interface RiskFile {
   maxTradeUsd: number;
   maxOpenPositions: number;
-  maxTradesPerDay: number;
+  maxTradesPerDay: number | null;
   buyWithoutGithub: boolean;
   noGithubSizePct: number;
   weakBuilderSizePct: number;
@@ -71,7 +71,7 @@ describe('the site says what the agent really does', () => {
     const line = ctx.window.Ely!.buyRulesText(risk);
     expect(line).toBe(
       `Buys: only fresh on-chain passes with a confirmed GitHub builder (ok), ${max} each. Never without GitHub, never a weak builder, never with a builder red flag. ` +
-        `Only passes at most ${minutes} old, at most ${risk.maxOpenPositions} open positions and ${risk.maxTradesPerDay} buys a day.`,
+        `Only passes at most ${minutes} old, at most ${risk.maxOpenPositions} open positions, no daily limit on buys.`,
     );
     // Were the owner to switch sizes back on, the line would name them instead of hiding them.
     const older = ctx.window.Ely!.buyRulesText({ ...risk, buyWithoutGithub: true, noGithubSizePct: 50, weakBuilderSizePct: 100 });
@@ -89,7 +89,7 @@ describe('the site says what the agent really does', () => {
       expect(text, name).toMatch(/never without GitHub|nothing without a GitHub link|never a pass without GitHub/i);
       expect(text, name).toMatch(/red flag/);
       expect(text, name).toMatch(new RegExp(`\\b${risk.maxOpenPositions} (open )?positions`));
-      expect(text, name).toMatch(new RegExp(`\\b${risk.maxTradesPerDay} (buys|times) a day`));
+      expect(text, name).toMatch(/no daily limit on buys/);
     }
     expect(pub('index.html')).toContain(minutes);
     expect(pub('terminal.html')).toContain(minutes);

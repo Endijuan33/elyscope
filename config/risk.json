@@ -2,7 +2,7 @@
   "maxTradeUsd": 10,
   "maxTradeHype": 0.2,
   "maxOpenPositions": 10,
-  "maxTradesPerDay": 10,
+  "maxTradesPerDay": null,
   "dailyLossStopUsd": -10,
   "totalDrawdownStopPct": -50,
   "gasReserveHype": 0.1,

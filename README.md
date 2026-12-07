@@ -38,7 +38,7 @@ The loop: more volume brings more fees, more burns and a bigger agent. That mean
 
 The limits live in [`config/risk.json`](config/risk.json), and every transaction is checked against them:
 
-- at most $10 per trade, only with a confirmed GitHub builder (nothing without a GitHub link), 10 open positions and 10 buys a day, only passes at most 5 minutes old
+- at most $10 per trade, only with a confirmed GitHub builder (nothing without a GitHub link), 10 open positions and no daily limit on buys, only passes at most 5 minutes old
 - a daily loss stop and a total drawdown stop that halts trading
 - exits: never sell at a loss; at 3x the agent sells enough to take out the initial + 10% and keeps the rest as a moonbag; no stop loss, no trailing stop, no time stop and no liquidity break exit
 - parking: a position open longer than 3 days (`exits.parkAfterHours`) without reaching 3x is parked. It no longer counts against the 10 open positions, still waits for 3x, is never sold at a loss and still blocks a second buy of the same token

@@ -506,7 +506,7 @@ async function checkTradeBuy(swap: SwapArgs, value: bigint, risk: Risk, dryRun: 
       )
       .get(dryRun ? 1 : 0, dayStart) as { n: number }
   ).n;
-  if (buysToday >= risk.maxTradesPerDay) return no(`max trades per day (${risk.maxTradesPerDay}) reached`);
+  if (risk.maxTradesPerDay !== null && buysToday >= risk.maxTradesPerDay) return no(`max trades per day (${risk.maxTradesPerDay}) reached`);
 
   // One buy per token: never a second buy while a position holds it (open or parked)
   // or an earlier buy could have filled.
