@@ -1,8 +1,8 @@
 /**
  * Copy trading background work inside the agent service, beside (never inside)
  * the 10 s trading loop:
- *   - discovery: a new smart wallet ranking every COPY_PARAMS.refreshEverySec
- *     (always on: read-only, it fills the terminal's "Top wallets" panel);
+ *   - discovery: a new smart wallet ranking every COPY_PARAMS.refreshEverySec,
+ *     only while risk.copyTrade.enabled (read-only, it fills the "Top wallets" panel);
  *   - the watcher: polls the followed wallets every COPY_PARAMS.watchEveryMs,
  *     only while risk.copyTrade.enabled.
  * Neither ever sends a transaction: buys happen only in the agent loop
@@ -29,6 +29,18 @@ const sleep = (ms: number, stopping: () => boolean): Promise<void> =>
 
 async function discoveryLoop(stopping: () => boolean): Promise<void> {
   while (!stopping()) {
+    // Parked (owner 2026-12-07): no ranking while copy trading is off, so the
+    // scanner keeps the whole Montra API budget. Checked again every minute.
+    let enabled = false;
+    try {
+      enabled = copyTradeConfig(loadRisk()).enabled;
+    } catch {
+      enabled = false;
+    }
+    if (!enabled) {
+      await sleep(60_000, stopping);
+      continue;
+    }
     const last = discoveryMeta()?.at ?? 0;
     const due = last + COPY_PARAMS.refreshEverySec - Math.floor(Date.now() / 1000);
     if (due > 0) {
