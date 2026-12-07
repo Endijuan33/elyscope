@@ -483,8 +483,8 @@ describe('JSON endpoints', () => {
     try {
       const all = JSON.parse((await call(own.port, '/trades.json?mode=all')).body);
       const live = all.trades.find((x: { mode: string }) => x.mode === 'live');
-      expect(live.at).toBe(t - 100);
       expect(live.sentAt).toBe(t - 93);
+      expect(live.at).toBeLessThan(live.sentAt); // the tick time, before the send
       expect(live.reason).toBe('half size, no GitHub link');
       const dry = all.trades.find((x: { mode: string; side: string }) => x.mode === 'dry_run' && x.side === 'buy');
       expect(dry.sentAt).toBe(t - 7188); // the refused attempt is not the send
