@@ -12,7 +12,7 @@
  */
 import type { Address } from '../config.js';
 
-export type PostKind = 'signal' | 'call' | 'exit' | 'buyback' | 'settlement' | 'recap' | 'alert' | 'builders' | 'confirmed';
+export type PostKind = 'signal' | 'call' | 'exit' | 'buyback' | 'settlement' | 'recap' | 'alert' | 'builders' | 'confirmed' | 'perps';
 
 /** The poster loads the signals row itself. */
 export interface SignalPayload {
@@ -166,6 +166,8 @@ export interface PayloadByKind {
    * a new signal, from the stored row. Telegram only (bot subscribers and the chat).
    */
   confirmed: SignalPayload;
+  /** Hyperliquid perps posts go through publishPerps() (src/posting/index.ts), never publish(). */
+  perps: never;
 }
 
 export interface PublishResult {

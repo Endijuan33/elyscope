@@ -5,6 +5,7 @@
  *   /start            subscribe: every signal and call arrives here (idempotent)
  *   /stop             unsubscribe
  *   /help             the command list
+ *   /perps off|on     mute or unmute the Hyperliquid perps posts (everything else stays)
  *
  * Owner only:
  *   /pause            PAUSED on: no new signal, call or recap posts, no new buys
@@ -29,7 +30,8 @@ import { errMsg, logger } from '../log.js';
 import { liveAllowedNow } from '../sender.js';
 import { isKilled, isPaused, setPaused, tripKill } from '../state.js';
 import { lastScanAt } from '../web/data.js';
-import { subscribe, unsubscribe, validChatId } from './subscribers.js';
+import { perpsStatusLines } from '../perps/status.js';
+import { setPerpsMuted, subscribe, unsubscribe, validChatId } from './subscribers.js';
 import { botConfigured, getMe, getUpdates, sendMessage, type TgUpdate, type TgUser } from './telegram.js';
 import { escapeHtml, fmtUnits } from './text.js';
 
@@ -111,7 +113,16 @@ export function statusText(): string {
     `Open positions: ${openPositionCount(false)} live, ${openPositionCount(true)} dry run`,
     `Parked positions: ${parkedPositionCount(false)} live, ${parkedPositionCount(true)} dry run (no slot, still wait for the take-profit)`,
     `Last scan: ${scan === null ? 'unknown' : `${iso(scan)} (${ago(scan)})`}`,
+    ...perpsLines(),
   ].join('\n');
+}
+
+function perpsLines(): string[] {
+  try {
+    return ['', ...perpsStatusLines(now()).map((l) => escapeHtml(l))];
+  } catch (err) {
+    return ['', `Perps: status unreadable (${escapeHtml(errMsg(err))})`];
+  }
 }
 
 interface SettlementRow {
@@ -158,6 +169,7 @@ export const WELCOME = [
   'Launches that pass become signals, and a risk-capped agent trades only those signals, with every call made public first.',
   '',
   'You will get every signal and call here. /stop to unsubscribe.',
+  'Hyperliquid perps calls come here too: /perps off mutes them, /perps on brings them back.',
   '',
   'Public testing. Not financial advice.',
 ].join('\n');
@@ -170,14 +182,19 @@ export const PUBLIC_HELP = [
   '<b>Elyscope bot</b>',
   '/start: get every signal and call here',
   '/stop: unsubscribe',
+  '/perps off: no Hyperliquid perps posts (/perps on: back on)',
   '/help: this list',
 ].join('\n');
 
-const PUBLIC_COMMANDS: ReadonlySet<string> = new Set(['start', 'stop', 'help']);
+export const PERPS_MUTED = 'Hyperliquid perps posts are off for you. Everything else still arrives. /perps on to get them again.';
+export const PERPS_UNMUTED = 'Hyperliquid perps posts are on again. /perps off to mute them.';
+export const PERPS_USAGE = 'Usage: /perps off (mute the Hyperliquid perps posts) or /perps on (get them again).';
+
+const PUBLIC_COMMANDS: ReadonlySet<string> = new Set(['start', 'stop', 'help', 'perps']);
 
 const HELP = [
   '<b>Owner commands</b>',
-  '/status: switches, open positions, last scan',
+  '/status: switches, open positions, last scan, perps health',
   '/pause: stop new posts and buys (exits continue)',
   '/resume: undo /pause',
   '/kill: create the KILL file (only a human can remove it)',
@@ -219,8 +236,8 @@ export function runCommand(cmd: string, args: string[], ageSec: number): Command
   }
 }
 
-/** /start, /stop, /help for anyone (the owner gets the owner list with /help too). */
-export function runPublicCommand(cmd: string, chatId: number, owner: boolean): CommandResult {
+/** /start, /stop, /help, /perps for anyone (the owner gets the owner list with /help too). */
+export function runPublicCommand(cmd: string, chatId: number, owner: boolean, args: string[] = []): CommandResult {
   switch (cmd) {
     case 'start': {
       const r = subscribe(chatId);
@@ -234,6 +251,14 @@ export function runPublicCommand(cmd: string, chatId: number, owner: boolean): C
     }
     case 'help':
       return { ok: true, reply: owner ? `${PUBLIC_HELP}\n\n${HELP}` : PUBLIC_HELP };
+    case 'perps': {
+      const a = (args[0] ?? '').toLowerCase();
+      if (a !== 'on' && a !== 'off') return { ok: false, reply: PERPS_USAGE };
+      const r = setPerpsMuted(chatId, a === 'off');
+      log.info('subscriber /perps', { outcome: r });
+      if (r === 'not_subscribed') return { ok: false, reply: NOT_SUBSCRIBED };
+      return { ok: true, reply: a === 'off' ? PERPS_MUTED : PERPS_UNMUTED };
+    }
     default:
       return { ok: false, reply: PUBLIC_HELP };
   }
@@ -278,7 +303,7 @@ export async function handleUpdate(u: TgUpdate, deps: HandleDeps): Promise<Handl
 
   if (PUBLIC_COMMANDS.has(parsed.cmd)) {
     if (!isPrivate) return { handled: false, reason: 'public commands work in a private chat only' };
-    const result = runPublicCommand(parsed.cmd, m.chat.id, owner);
+    const result = runPublicCommand(parsed.cmd, m.chat.id, owner, parsed.args);
     await safeReply(() => replyTo(String(m.chat.id), result.reply), parsed.cmd);
     return { handled: true, command: parsed.cmd, ok: result.ok };
   }

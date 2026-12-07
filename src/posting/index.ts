@@ -146,6 +146,41 @@ export async function publishHlSignal(ref: string, msg: Formatted): Promise<Publ
   }
 }
 
+/** The ref of a Hyperliquid perps post: "perps:call:<id>" (a call) or "perps:close:<id>" (a position closed). */
+export const PERPS_REF = /^perps:(call|close):[1-9]\d{0,11}$/;
+
+/**
+ * Posts a Hyperliquid perps message (src/perps): Telegram only, to every bot
+ * subscriber who has not sent /perps off (broadcast.ts skips muted chats for
+ * this kind) and the optional extra chat, never X. The caller builds the
+ * message from its stored rows. A call is held back while PAUSED; a close
+ * message is not (closing stays allowed while paused, and people should see
+ * it). Dedupe per ref and POST_DRY_RUN like every other post. The perps caps
+ * (cooldown, calls per hour and day) are applied by the caller before the call
+ * row exists. Never writes a 'call' row: the Elysium send function never sees
+ * it. Never throws.
+ */
+export async function publishPerps(ref: string, msg: Formatted): Promise<PublishResult> {
+  const key = `perps:${ref}`;
+  const prev = inFlight.get(key) ?? Promise.resolve();
+  const run = prev
+    .catch(() => undefined)
+    .then((): Promise<PublishResult> | PublishResult => {
+      if (!PERPS_REF.test(ref)) return refuse('perps', ref, 'invalid perps ref', 'warn');
+      if (ref.startsWith('perps:call:') && isPaused()) return refuse('perps', ref, 'paused');
+      return deliverFormatted('perps', ref, { ...msg, x: null, xReply: null }, config.postDryRun);
+    });
+  inFlight.set(key, run);
+  try {
+    return await run;
+  } catch (err) {
+    log.error('publish failed', { kind: 'perps', ref, error: errMsg(err) });
+    return { posted: false, postIds: [], reason: `error: ${errMsg(err)}` };
+  } finally {
+    if (inFlight.get(key) === run) inFlight.delete(key);
+  }
+}
+
 function refuse(kind: PostKind, ref: string, reason: string, level: 'info' | 'warn' = 'info'): PublishResult {
   log[level]('not posted', { kind, ref, reason });
   return { posted: false, postIds: [], reason };
@@ -239,6 +274,8 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
     case 'builders':
       msg = formatBuildersUpdate(payload as PayloadByKind['builders'], ctx);
       break;
+    case 'perps':
+      return refuse(kind, ref, 'perps posts go through publishPerps()', 'warn');
     default:
       return refuse(kind, ref, `unknown kind ${String(kind)}`, 'warn');
   }

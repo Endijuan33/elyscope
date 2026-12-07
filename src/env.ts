@@ -9,7 +9,10 @@
  *   is read from the real environment BEFORE .env is loaded (set by the
  *   systemd unit or the npm script), so .env can never grant keys to itself.
  *   The web server, the scanner and the poster run with no keys at all.
- * - Only src/sender.ts reads a held key, through heldPrivateKey().
+ * - Only src/sender.ts reads a held key, through heldPrivateKey(), with one
+ *   exception: src/perps/exchange.ts reads the PERPS key (a Hyperliquid API
+ *   wallet: it can trade the perps account, it cannot withdraw) and nothing else.
+ *   Only the elyscope-perps unit holds the PERPS role, and it holds no other.
  */
 import { config as loadDotenv } from 'dotenv';
 import { existsSync } from 'node:fs';
@@ -44,6 +47,10 @@ export const WALLET_ROLES = [
   'TEST_BUYBACK',
   'TEST_AGENT',
   'TEST_TRADER',
+  // The Hyperliquid API wallet (agent key) of the perps account: signs perps orders
+  // only (src/perps/exchange.ts), cannot withdraw. Generated on the server by
+  // scripts/gen-perps-wallet.ts, approved by the owner on app.hyperliquid.xyz.
+  'PERPS',
 ] as const;
 export type WalletRole = (typeof WALLET_ROLES)[number];
 
@@ -72,7 +79,7 @@ for (const name of Object.keys(process.env)) {
   if (name.endsWith('_PRIVATE_KEY')) delete process.env[name];
 }
 
-/** For src/sender.ts only. Undefined when this process was not granted the role. */
+/** For src/sender.ts (and src/perps/exchange.ts, PERPS only). Undefined when this process was not granted the role. */
 export function heldPrivateKey(role: WalletRole): `0x${string}` | undefined {
   return held.get(role);
 }

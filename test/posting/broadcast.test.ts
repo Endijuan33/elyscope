@@ -212,9 +212,9 @@ describe('subscribing', () => {
     expect(ownerReplies).toHaveLength(0);
   });
 
-  it('stores the chat id and dates only, nothing else about a user', () => {
+  it('stores the chat id, dates and the perps mute only, nothing else about a user', () => {
     const cols = (db().prepare('pragma table_info(subscribers)').all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toEqual(['chat_id', 'subscribed_at', 'active', 'stopped_at', 'blocked_at']);
+    expect(cols).toEqual(['chat_id', 'subscribed_at', 'active', 'stopped_at', 'blocked_at', 'perps_muted']);
   });
 
   it('works in private chats only: a group /start subscribes nobody', async () => {

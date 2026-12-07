@@ -54,10 +54,31 @@ export function activeSubscriberCount(): number {
   return (db().prepare('select count(*) n from subscribers where active = 1').get() as { n: number }).n;
 }
 
-/** Active chat ids after `cursor` (exclusive), in chat_id order. */
-export function activeSubscribersAfter(cursor: number | null, limit: number): number[] {
+/**
+ * Active chat ids after `cursor` (exclusive), in chat_id order. With
+ * skipPerpsMuted, the chats that sent /perps off are left out (perps posts).
+ */
+export function activeSubscribersAfter(cursor: number | null, limit: number, opts: { skipPerpsMuted?: boolean } = {}): number[] {
   const rows = db()
-    .prepare('select chat_id from subscribers where active = 1 and (? is null or chat_id > ?) order by chat_id limit ?')
+    .prepare(
+      `select chat_id from subscribers where active = 1 ${opts.skipPerpsMuted ? 'and perps_muted = 0' : ''} and (? is null or chat_id > ?) order by chat_id limit ?`,
+    )
     .all(cursor, cursor, limit) as Array<{ chat_id: number }>;
   return rows.map((r) => r.chat_id);
+}
+
+export type PerpsMuteOutcome = 'muted' | 'unmuted' | 'already_muted' | 'already_on' | 'not_subscribed';
+
+/** /perps off and /perps on: Hyperliquid perps posts for this chat. Other posts are unchanged. */
+export function setPerpsMuted(chatId: number, muted: boolean): PerpsMuteOutcome {
+  if (!validChatId(chatId)) throw new Error('invalid chat id');
+  const r = db().prepare('select active, perps_muted from subscribers where chat_id = ?').get(chatId) as { active: number; perps_muted: number } | undefined;
+  if (!r || r.active !== 1) return 'not_subscribed';
+  if ((r.perps_muted === 1) === muted) return muted ? 'already_muted' : 'already_on';
+  db().prepare('update subscribers set perps_muted = ? where chat_id = ?').run(muted ? 1 : 0, chatId);
+  return muted ? 'muted' : 'unmuted';
+}
+
+export function perpsMutedCount(): number {
+  return (db().prepare('select count(*) n from subscribers where active = 1 and perps_muted = 1').get() as { n: number }).n;
 }

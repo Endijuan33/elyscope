@@ -128,6 +128,8 @@ const schemas: Record<PostKind, z.ZodTypeAny> = {
     reason: text(600),
     githubUrl: text(500).nullable(),
   }),
+  // Hyperliquid perps posts are built from stored rows by src/perps and sent with publishPerps(), never publish().
+  perps: z.never(),
 };
 
 export function validatePayload(kind: PostKind, payload: unknown): { ok: true } | { ok: false; reason: string } {

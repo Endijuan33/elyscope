@@ -55,6 +55,8 @@ const schema = z.object({
 
   DRY_RUN: safetyFlag('true'),
   POST_DRY_RUN: safetyFlag('true'),
+  // Hyperliquid perps orders (src/perps/exchange.ts): simulated unless exactly "false", at startup AND in .env right now.
+  PERPS_DRY_RUN: safetyFlag('true'),
   X_ENABLED: enableFlag('false'),
   // Reading x.com profile pages without the API is against X's terms: opt-in only.
   X_BIO_LOOKUP: enableFlag('false'),
@@ -77,6 +79,9 @@ const schema = z.object({
   TEST_BUYBACK_ADDRESS: optionalAddress,
   TEST_AGENT_ADDRESS: optionalAddress,
   TEST_TRADER_ADDRESS: optionalAddress,
+  // The Hyperliquid perps account (public address, funded with USDC by the owner) and its API wallet (agent) address.
+  PERPS_ACCOUNT_ADDRESS: optionalAddress,
+  PERPS_AGENT_ADDRESS: optionalAddress,
   COSTS_ADDRESS: optionalAddress,
   TOKEN_ADDRESS: optionalAddress,
   SPLITTER_ADDRESS: optionalAddress,
@@ -114,6 +119,7 @@ const wallets: Record<WalletRole, Address | undefined> = {
   TEST_BUYBACK: addr(e.TEST_BUYBACK_ADDRESS),
   TEST_AGENT: addr(e.TEST_AGENT_ADDRESS),
   TEST_TRADER: addr(e.TEST_TRADER_ADDRESS),
+  PERPS: addr(e.PERPS_AGENT_ADDRESS),
 };
 
 export const config = {
@@ -126,6 +132,7 @@ export const config = {
   riskFile: resolvePath(e.RISK_FILE),
   killFile: resolvePath(e.KILL_FILE),
   dryRun: e.DRY_RUN,
+  perps: { dryRun: e.PERPS_DRY_RUN, account: addr(e.PERPS_ACCOUNT_ADDRESS), agent: addr(e.PERPS_AGENT_ADDRESS) },
   postDryRun: e.POST_DRY_RUN,
   xEnabled: e.X_ENABLED,
   /** Builder check step 3 (an X bio on x.com). Off by default: X's terms forbid scraping without consent. */

@@ -19,6 +19,7 @@
  * - Progress (the last chat id handled) is stored after every message, so a
  *   restart resumes where it stopped. Calls go before anything else.
  * - POST_DRY_RUN: nothing is ever enqueued or sent (publish prints once).
+ * - Hyperliquid perps posts (kind 'perps') skip the chats that sent /perps off.
  * - URL buttons: a post's reply_markup is stored in post_markup next to its
  *   row and goes with the message to every chat, also after a restart.
  */
@@ -244,7 +245,8 @@ export async function drainBroadcasts(deps: DrainDeps = {}): Promise<DrainResult
         log.warn('broadcast too old: dropped', { broadcastId: b.id, kind: b.kind, ref: b.ref });
         continue;
       }
-      const chats = activeSubscribersAfter(b.cursor, BATCH);
+      // /perps off: those chats get no Hyperliquid perps post.
+      const chats = activeSubscribersAfter(b.cursor, BATCH, { skipPerpsMuted: b.kind === 'perps' });
       if (chats.length === 0) {
         finish(b.id, 'done', nowSec);
         res.broadcasts += 1;
