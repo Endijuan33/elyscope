@@ -511,7 +511,6 @@
     const c = st.capital || {};
     const hw = st.hwm || {};
     const p = st.price || {};
-    box.appendChild(E.fact('Starting capital', E.isUnknown(c.startingUsd) ? E.UNKNOWN : E.usd(c.startingUsd)));
     box.appendChild(E.fact('Capital in', E.hype(c.inHype)));
     if (c.feeDeposits) box.appendChild(E.fact('Fees in', E.hype(c.feesInHype) + ' (' + E.plural(c.feeDeposits, 'deposit') + ')'));
     if (E.sign(c.takenOutHype) !== 0) box.appendChild(E.fact('Paid out', E.hype(c.takenOutHype)));
