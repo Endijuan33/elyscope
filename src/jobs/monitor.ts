@@ -10,8 +10,9 @@
  *   /approve for more than 12 h, a settlement marked failed
  * - AGENT or BUYBACK below the gas reserve, live only, once per dip
  * - a new KILL file, once per trip (with the line written into it), and once when removed
- * - a stale heartbeat: kv 'heartbeat:<service>' older than 10 min, once per stall
- *   (services other than the jobs service itself; inert until a service writes one)
+ * - a stale heartbeat: kv 'heartbeat:<service>', or the trading agent's 'agent:heartbeat',
+ *   older than 10 min, once per stall (services other than the jobs service itself;
+ *   inert until a service writes one)
  */
 import { readFileSync, statSync } from 'node:fs';
 import { formatEther, parseEther } from 'viem';
@@ -31,6 +32,17 @@ const JOB_ERROR_EVERY_SEC = 1800;
 const MISSED_GRACE_SEC = 1800;
 const PENDING_REMIND_SEC = 12 * 3600;
 const HEARTBEAT_STALE_SEC = 600;
+/** The trading agent's heartbeat row (HEARTBEAT_KEY in src/agent/loop.ts): JSON, `at` in unix seconds. */
+const AGENT_HEARTBEAT_KEY = 'agent:heartbeat';
+
+function agentHeartbeatAt(json: string): number | null {
+  try {
+    const at = (JSON.parse(json) as { at?: unknown }).at;
+    return typeof at === 'number' && Number.isFinite(at) ? at : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Sends one alert to the owner and records it. `ref` makes it unique: the posts
@@ -216,13 +228,16 @@ export async function runMonitor(partial: Partial<MonitorDeps> = {}): Promise<Mo
     report.notes.push(`settlement checks failed: ${errMsg(e)}`);
   }
 
-  // Heartbeats of the other services.
-  const beats = db().prepare(`select k, v from kv where k like 'heartbeat:%'`).all() as Array<{ k: string; v: string }>;
+  // Heartbeats of the other services: 'heartbeat:<service>' (unix seconds), and the trading
+  // agent's own row 'agent:heartbeat' (JSON with `at`, written after every loop). The agent
+  // holds the positions, so a stalled agent must never go unnoticed.
+  const beats = db().prepare(`select k, v from kv where k like 'heartbeat:%' or k = ?`).all(AGENT_HEARTBEAT_KEY) as Array<{ k: string; v: string }>;
   for (const b of beats) {
-    const service = b.k.slice('heartbeat:'.length);
+    const isAgent = b.k === AGENT_HEARTBEAT_KEY;
+    const service = isAgent ? 'agent' : b.k.slice('heartbeat:'.length);
     if (service === 'jobs') continue; // this process: it cannot report its own stall
-    const at = Number(b.v);
-    if (!Number.isFinite(at)) continue;
+    const at = isAgent ? agentHeartbeatAt(b.v) : Number(b.v);
+    if (at === null || !Number.isFinite(at)) continue;
     const key = `monitor:stale:${service}`;
     if (nowSec - at > HEARTBEAT_STALE_SEC) {
       if (kvGet(key) !== '1') {

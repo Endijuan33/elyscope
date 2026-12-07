@@ -15,6 +15,7 @@ vi.mock('../../src/posting/index.js', () => ({
   }),
 }));
 
+import { HEARTBEAT_KEY, writeHeartbeat } from '../../src/agent/loop.js';
 import { alertJobError, runMonitor, type MonitorDeps } from '../../src/jobs/monitor.js';
 import { db, kvSet, useTestDb } from '../../src/db.js';
 import { setRiskOverrideForTest } from '../../src/risk.js';
@@ -94,6 +95,27 @@ describe('monitor', () => {
     expect(messages().filter((x) => x.includes('waited more than 12 hours'))).toHaveLength(1);
     expect(messages().filter((x) => x.includes('failed: gave up'))).toHaveLength(1);
     expect(messages().filter((x) => x.startsWith('No settlement'))).toHaveLength(0);
+  });
+
+  it('watches the heartbeat the trading agent really writes (agent:heartbeat), so a stalled agent alerts', async () => {
+    // The row exactly as the agent service writes it after every loop.
+    const hb = writeHeartbeat(null);
+    const beat = (at: number): void => kvSet(HEARTBEAT_KEY, JSON.stringify({ ...hb, at }));
+    beat(SLOT + 3600 - 60);
+    await runMonitor(deps());
+    expect(messages().filter((x) => x.includes('agent service'))).toHaveLength(0);
+    // The agent stops looping: 20 minutes without a heartbeat.
+    beat(SLOT + 3600 - 1200);
+    await runMonitor(deps());
+    await runMonitor(deps());
+    expect(messages().filter((x) => x.includes('The agent service has not reported for 20 minutes'))).toHaveLength(1);
+    beat(SLOT + 3600);
+    await runMonitor(deps());
+    expect(messages().filter((x) => x.includes('agent service is reporting again'))).toHaveLength(1);
+    // An unreadable row is not a time: no alert from it.
+    kvSet(HEARTBEAT_KEY, 'not json');
+    await runMonitor(deps());
+    expect(messages().filter((x) => x.includes('has not reported'))).toHaveLength(1);
   });
 
   it('flags a stale heartbeat of another service once, and its recovery', async () => {
