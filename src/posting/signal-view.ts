@@ -160,6 +160,19 @@ export function poolMarketCap(raw: unknown): number | null {
   return Number.isFinite(cap) && cap > 0 ? cap : null;
 }
 
+/**
+ * Market cap in USD from the pool alone, for a launch the Montra API has not indexed yet:
+ * token price in HYPE (from sqrtPriceX96) times the total supply times USD per HYPE.
+ * Null without a positive input. Both sides have 18 decimals, so the raw pool price is the human one.
+ */
+export function marketCapFromPool(sqrtPriceX96: bigint, quoteIsCurrency0: boolean, totalSupplyWei: bigint, usdPerHype: number): number | null {
+  if (sqrtPriceX96 <= 0n || totalSupplyWei <= 0n || !Number.isFinite(usdPerHype) || usdPerHype <= 0) return null;
+  const lnPool = 2 * (Math.log(Number(sqrtPriceX96)) - 96 * Math.LN2);
+  const priceHype = Math.exp(quoteIsCurrency0 ? -lnPool : lnPool);
+  const cap = priceHype * (Number(totalSupplyWei) / 1e18) * usdPerHype;
+  return Number.isFinite(cap) && cap > 0 ? cap : null;
+}
+
 export function extractNumbers(checksJson: unknown, rawJson: unknown): SignalNumbers {
   const checks = typeof checksJson === 'string' ? parseJson(checksJson) : checksJson;
   const raw = typeof rawJson === 'string' ? parseJson(rawJson) : rawJson;

@@ -21,6 +21,7 @@ import * as pool from '../montra/pool.js';
 import { hypeUsd, type UsdPrice } from '../price.js';
 import { loadRisk, type Risk } from '../risk.js';
 import { runBuilderCheck, type BuilderOutcome } from '../builder/index.js';
+import { marketCapFromPool } from '../posting/signal-view.js';
 import { CHECK_ORDER, evaluate, notRun, type CheckResult, type Checks } from './checks.js';
 import { SCAN_RULES } from './rules.js';
 import { aggregate, summaryLine, type ScanStatus } from './score.js';
@@ -353,11 +354,28 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
   // A launch the API has not indexed yet: one plain reason instead of four unknowns.
   if (!card && verdict.status === 'skip') verdict = { ...verdict, reasons: ['not in the Montra API yet'] };
 
+  // No API card yet (scanned seconds after the launch): the market cap at scan comes from
+  // the pool on chain, so the feed does not show "unknown" for every fresh launch.
+  // Informational only: it does not change the verdict.
+  let poolCapUsd: number | null = null;
+  if (!card) {
+    const pinfo = info ?? (await safe('getPoolInfo', token, () => pool.getPoolInfo(token as Address)));
+    if (pinfo && pinfo.quoteIsNative) {
+      const [supply, usd] = await Promise.all([
+        safe('totalSupply', token, () => pool.tokenTotalSupply(token as Address)),
+        price ? Promise.resolve(price) : safe('hypeUsd', token, () => hypeUsd()),
+      ]);
+      if (supply !== null && usd) poolCapUsd = marketCapFromPool(pinfo.sqrtPriceX96, pinfo.quoteIsCurrency0, supply, usd.usd);
+    }
+  }
+
   const val = <V>(c: CheckResult): V | null => (c.value ?? null) as V | null;
   const raw: Record<string, unknown> = {
     mode,
     ageSec,
     windowOpen,
+    // Only set without a card (the card's market cap is used otherwise).
+    ...(poolCapUsd !== null ? { marketCapUsd: poolCapUsd, marketCapSource: 'pool' } : {}),
     launch: launch
       ? {
           source: launch.source,
