@@ -23,6 +23,7 @@ vi.mock('../../src/chain.js', async (importOriginal) => {
 
 import { db, now, useTestDb } from '../../src/db.js';
 import type { ApiToken } from '../../src/montra/api.js';
+import { syncBuildersList } from '../../src/builder/list.js';
 import { buildersJson, callMarketCaps, liveFeedTokens, marketNow, signalsJson, stateJson } from '../../src/web/data.js';
 import { LiveMarket, marketMultiple, safeXUrl, setLiveMarket, type FeedToken, type LiveMarketApi } from '../../src/web/live-market.js';
 import { insertSignal, sampleRows, T } from '../posting/fixtures.js';
@@ -439,6 +440,7 @@ describe('/signals.json and /builders.json with the live cache', () => {
     expect(noGh.numbers).toMatchObject({ marketCapUsd: 'unknown', marketCapNowUsd: 5_000, multipleBase: 'unknown', multiple: 'unknown', peakMultiple: 'unknown' });
     expect(noGh.xUrl).toBe('https://x.com/nogithub_token');
 
+    syncBuildersList();
     const b = buildersJson(100);
     const listed = b.builders.find((x) => x.token === T.good);
     expect(listed).toMatchObject({ marketCapUsd: 10_000, marketCapNowUsd: 24_000, multiple: 2.4, xUrl: 'https://x.com/zelysium' });
@@ -508,6 +510,7 @@ describe('/signals.json and /builders.json with the live cache', () => {
     const red = out.signals.find((s) => s.token === T.redFlag)!;
     expect(red.numbers).toMatchObject({ multipleBase: 'scan', callMarketCapUsd: 'unknown', multiple: 0.5 });
 
+    syncBuildersList();
     const b = buildersJson(100).builders.find((x) => x.token === T.good)!;
     expect(b).toMatchObject({ multipleBase: 'call', multiple: 6 });
 

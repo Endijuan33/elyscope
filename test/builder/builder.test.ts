@@ -127,6 +127,7 @@ describe('builder check on real repos', () => {
     const b = await runBuilderCheck(card.address, { card, fetchPage: noPages });
     expect(b.verdict).toBe('red_flag');
     expect(b.reasons).toEqual([
+      'LARP: README only, no code',
       'single dump commit ("readme") 2 days before launch',
       'brand-new contributor account (AlphaMyfarming created 8 minutes before the repo)',
       'readme-only repo (1 file), yet it describes an agent',
@@ -137,7 +138,10 @@ describe('builder check on real repos', () => {
     const card = passed(korila());
     const b = await runBuilderCheck(card.address, { card, fetchPage: noPages });
     expect(b.verdict).toBe('red_flag');
-    expect(b.reasons).toEqual(['repo does not mention the project (name, symbol, website or X handle)']);
+    expect(b.reasons).toEqual([
+      'LARP: links to hyperliquid-dex/hyperliquid-python-sdk, a well-known repo that does not mention the project',
+      'repo does not mention the project (name, symbol, website or X handle)',
+    ]);
     expect(b.githubUrl).toBe('https://github.com/hyperliquid-dex/hyperliquid-python-sdk');
     const facts = JSON.parse(getSignal(card.address)!.builder_facts!) as { checks: { popularity: { pass: boolean; reason: string } } };
     expect(facts.checks.popularity).toMatchObject({ pass: true, reason: '1918 stars, 589 forks' });
@@ -231,7 +235,12 @@ describe('GitHub API use', () => {
     const card = passed(early());
     const first = await runBuilderCheck(card.address, { card, fetchPage: noPages });
     const calls = gh.calls.length;
-    expect(calls).toBe(9); // repo, commits, contributors, readme, tree, releases, actions + 2 contributor profiles
+    // repo, commits, contributors, readme, tree, releases, actions, issues, languages + 2 contributor
+    // profiles (the owner SocialsRising is a contributor: no extra call) + package.json for the LARP
+    // check (the repo has one; its README's single next.js link is boilerplate, not an upstream)
+    expect(calls).toBe(12);
+    expect(gh.calls).toContain('/repos/SocialsRising/proofofreal/contents/package.json?ref=main');
+    expect(gh.calls.filter((p) => p === '/users/SocialsRising')).toHaveLength(1);
     expect(githubState().requests).toBe(calls);
 
     const second = await runBuilderCheck(card.address, { card, fetchPage: noPages });

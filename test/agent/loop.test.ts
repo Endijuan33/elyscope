@@ -150,13 +150,18 @@ describe('the buy decision', () => {
     expect(decisions(A).at(-1)).toMatchObject({ stage: 'gate', action: 'skip', builder_verdict: 'red_flag', reason: 'builder red_flag: never buy' });
   });
 
-  it('no GitHub skips by default; buyWithoutGithub only shrinks the size to 50%', async () => {
+  it('no GitHub skips by default; buyWithoutGithub is not enough for the real-builder gate; with that gate off it only shrinks the size to 50%', async () => {
     S.insertSignal(A, { verdict: 'none', githubUrl: null });
     await tick();
     expect(sendCalls('trade_buy')).toHaveLength(0);
     expect(decisions(A).at(-1)).toMatchObject({ stage: 'gate', action: 'skip', builder_verdict: 'none' });
 
     S.setRisk({ buyWithoutGithub: true });
+    await tick();
+    expect(sendCalls('trade_buy')).toHaveLength(0);
+    expect(decisions(A).at(-1)).toMatchObject({ stage: 'gate', action: 'skip', reason: 'Not bought: repo does not name the project' });
+
+    S.setRisk({ buyWithoutGithub: true, builders: S.RELAXED_BUILDERS });
     await tick();
     expect(sendCalls('trade_buy')).toHaveLength(1);
     expect(trades()[0]!.amount_in).toBe(((S.capWei(5) * 9_900n) / 10_000n).toString());
@@ -165,10 +170,52 @@ describe('the buy decision', () => {
     expect(JSON.parse(gate.data_json!)).toMatchObject({ verdict: 'none', sizePct: 50, cut: true });
   });
 
-  it('weak buys at 75%', async () => {
+  it('weak: not bought by default (no strong match stored); 75% only with the real-builder gate off', async () => {
     S.insertSignal(A, { verdict: 'weak' });
     await tick();
+    expect(sendCalls('trade_buy')).toHaveLength(0);
+    expect(decisions(A).at(-1)).toMatchObject({ stage: 'gate', action: 'skip', reason: 'Not bought: repo does not name the project' });
+    S.setRisk({ builders: S.RELAXED_BUILDERS });
+    await tick();
     expect(trades()[0]!.amount_in).toBe(((S.capWei(7.5) * 9_900n) / 10_000n).toString());
+  });
+
+  it('a builder flagged on the Builders List is never bought; the journal says why in plain words', async () => {
+    S.insertSignal(A);
+    db()
+      .prepare(
+        `insert into builders_list (token, github_url, listed_at, status, status_reason, status_at, next_check_at, updated_at)
+         values (?, 'https://github.com/example/project', 1, 'flagged', 'dev wallet sold 62% of its tokens', 1, 1, 1)`,
+      )
+      .run(A.toLowerCase());
+    await tick();
+    expect(sendCalls('trade_buy')).toHaveLength(0);
+    expect(S.fakePublish).not.toHaveBeenCalled();
+    expect(decisions(A).at(-1)).toMatchObject({
+      stage: 'gate',
+      action: 'skip',
+      reason: 'Not bought: builder flagged on the Builders List (dev wallet sold 62% of its tokens)',
+    });
+  });
+
+  it('an open position whose builder gets removed is not sold for it (never at a loss)', async () => {
+    S.setRisk({ exits: { neverSellAtLoss: true, stopLossPct: null, trailingStopPct: null, liquidityBreakPct: null, timeStopHours: null } });
+    S.insertSignal(A);
+    await tick();
+    expect(sendCalls('trade_buy')).toHaveLength(1);
+    db()
+      .prepare(
+        `insert into builders_list (token, github_url, listed_at, status, status_reason, status_at, next_check_at, updated_at)
+         values (?, 'https://github.com/example/project', 1, 'removed', 'dev wallet sold 93% of its tokens', 1, 1, 1)`,
+      )
+      .run(A.toLowerCase());
+    S.market.setPriceMultiple(A, 0.5);
+    S.advanceClock(60);
+    await tick();
+    S.advanceClock(60);
+    await tick();
+    expect(sendCalls('trade_sell')).toHaveLength(0);
+    expect(positions()[0]).toMatchObject({ status: 'open' });
   });
 
   it('an on-chain REFUSED signal is not a candidate: no builder stage, no pool read, no buy', async () => {

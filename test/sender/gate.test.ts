@@ -1,8 +1,11 @@
 /**
  * The signal gate inside sendTx(): on-chain PASS, minimum score, the builder
  * verdict stored, red_flag never, none / unknown only with buyWithoutGithub
- * and at noGithubSizePct, weak at weakBuilderSizePct. Each case tries to buy
- * and must be refused by the send function itself.
+ * and at noGithubSizePct, weak at weakBuilderSizePct, then the real-builder
+ * gate (builder score, strong repo match, owner account age, no bare fork, not
+ * flagged or removed on the Builders List). Each case tries to buy and must be
+ * refused by the send function itself. The verdict-size cases switch the
+ * real-builder gate off (RELAXED_BUILDERS) to test the sizes on their own.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../src/db.js';
@@ -74,8 +77,13 @@ describe('no GitHub (none / unknown)', () => {
       expect((await sendTx(S.buyReq(A, S.hype(0.01)))).reason).toBe(`builder verdict ${v}: buyWithoutGithub is off`);
     });
 
-    it(`${v}: with buyWithoutGithub on, only the size shrinks to noGithubSizePct (50%)`, async () => {
+    it(`${v}: with buyWithoutGithub on, the real-builder gate still refuses (no strong repo match)`, async () => {
       world(v, { buyWithoutGithub: true });
+      expect((await sendTx(S.buyReq(A, HALF))).reason).toBe('Not bought: repo does not name the project');
+    });
+
+    it(`${v}: with buyWithoutGithub on and the real-builder gate off, only the size shrinks to noGithubSizePct (50%)`, async () => {
+      world(v, { buyWithoutGithub: true, builders: S.RELAXED_BUILDERS });
       expect((await sendTx(S.buyReq(A, FULL))).reason).toMatch(/above the cap .*\(5 USD at 25/);
       expect((await sendTx(S.buyReq(A, HALF + 1n))).reason).toMatch(/above the cap/);
       expect((await sendTx(S.buyReq(A, HALF))).status).toBe('simulated');
@@ -84,8 +92,13 @@ describe('no GitHub (none / unknown)', () => {
 });
 
 describe('weak and ok', () => {
-  it('weak: capped at weakBuilderSizePct (75%)', async () => {
+  it('weak: refused by the real-builder gate (score 72 passes 70, but no strong match is stored)', async () => {
     world('weak');
+    expect((await sendTx(S.buyReq(A, WEAK))).reason).toBe('Not bought: repo does not name the project');
+  });
+
+  it('weak with the real-builder gate off: capped at weakBuilderSizePct (75%)', async () => {
+    world('weak', { builders: S.RELAXED_BUILDERS });
     expect((await sendTx(S.buyReq(A, FULL))).reason).toMatch(/above the cap .*\(7.5 USD/);
     expect((await sendTx(S.buyReq(A, WEAK))).status).toBe('simulated');
   });
@@ -115,6 +128,69 @@ describe('weak and ok', () => {
     }
     world('ok', over);
     expect((await sendTx(S.buyReq(A, S.hype(0.01)))).status).toBe('simulated');
+  });
+});
+
+describe('the real-builder gate (owner rule 2026-12-07: just buy real builder tokens)', () => {
+  const facts = (over: Record<string, unknown>): string => JSON.stringify({ evidence: { ...JSON.parse(S.REAL_BUILDER_FACTS).evidence, ...over } });
+
+  it('buys a verified real builder: score 70+, strong match, account 30+ days, not a bare fork', async () => {
+    world('ok');
+    expect((await sendTx(S.buyReq(A, FULL))).status).toBe('simulated');
+  });
+
+  it('refuses a builder score under buyMinScore (70)', async () => {
+    world('ok', {}, { builderScore: 65 });
+    expect((await sendTx(S.buyReq(A, FULL))).reason).toBe('Not bought: builder score 65 is under 70');
+  });
+
+  it('refuses a repo that does not clearly belong to the project', async () => {
+    world('ok', {}, { facts: facts({ strongMatch: false, strongWhy: [] }) });
+    expect((await sendTx(S.buyReq(A, FULL))).reason).toBe('Not bought: repo does not name the project');
+  });
+
+  it('refuses a GitHub owner account younger than 30 days, and an unknown age', async () => {
+    world('ok', {}, { facts: facts({ ownerCreatedAt: new Date(Date.now() - 12 * 86_400_000).toISOString() }) });
+    expect((await sendTx(S.buyReq(A, FULL))).reason).toBe('Not bought: GitHub account only 12 days old (needs 30 days)');
+    world('ok', {}, { facts: facts({ ownerCreatedAt: null }) });
+    expect((await sendTx(S.buyReq(A, FULL))).reason).toBe('Not bought: GitHub account age unknown');
+  });
+
+  it('refuses a fork without real own work', async () => {
+    world('ok', {}, { facts: facts({ fork: true, forkOk: false }) });
+    expect((await sendTx(S.buyReq(A, FULL))).reason).toBe('Not bought: a fork without real own work');
+  });
+
+  it('refuses a builder flagged or removed on the Builders List', async () => {
+    for (const status of ['flagged', 'removed']) {
+      world('ok');
+      db()
+        .prepare(
+          `insert into builders_list (token, github_url, listed_at, status, status_reason, status_at, next_check_at, updated_at)
+           values (?, 'https://github.com/example/project', 1, ?, 'repo went quiet: no commit for 15 days', 1, 1, 1)`,
+        )
+        .run(A.toLowerCase(), status);
+      expect((await sendTx(S.buyReq(A, FULL))).reason).toBe(`Not bought: builder ${status} on the Builders List (repo went quiet: no commit for 15 days)`);
+    }
+  });
+
+  it('the real config/risk.json has the owner thresholds: score 70, strong match, account 30 days', async () => {
+    const { buildersConfig, riskSchema } = await import('../../src/risk.js');
+    const { readFileSync } = await import('node:fs');
+    const real = riskSchema.parse(JSON.parse(readFileSync(new URL('../../config/risk.json', import.meta.url), 'utf8')));
+    expect(buildersConfig(real)).toEqual({
+      recheckHours: 6,
+      quietDays: 14,
+      devSellFlagPct: 50,
+      devSellRemovePct: 90,
+      mcapDropFlagPct: 80,
+      mcapDropRemovePct: 95,
+      buyMinScore: 70,
+      buyRequireStrongMatch: true,
+      buyMinAccountAgeDays: 30,
+    });
+    // A risk file without the block gets the same defaults.
+    expect(buildersConfig({})).toEqual(buildersConfig(real));
   });
 });
 

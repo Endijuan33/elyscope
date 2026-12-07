@@ -72,7 +72,7 @@ function facts(over: Partial<BuilderFacts> = {}): BuilderFacts {
     readmeStatus: 200,
     readme: { size: 100, text: '# Phoenix Cover\nThe PHNX protocol app.' },
     treeStatus: 200,
-    tree: { truncated: false, entries: [{ path: 'README.md', type: 'blob', size: 10 }, { path: 'src/index.ts', type: 'blob', size: 10 }] },
+    tree: { truncated: false, entries: [{ path: 'README.md', type: 'blob', size: 10 }, ...['index', 'pool', 'quote', 'vault', 'cli'].map((n) => ({ path: `src/${n}.ts`, type: 'blob', size: 10 }))] },
     releases: [],
     ci: { total: 3, latest: { conclusion: 'success', status: 'completed', createdAt: iso(LAUNCH), name: 'ci' } },
     compare: null,
@@ -185,7 +185,7 @@ describe('builder checks (pure)', () => {
   });
 
   it('README vs file tree: code passes, a readme-only repo claiming a product is red', () => {
-    expect(checkReadmeVsTree(facts())).toMatchObject({ pass: true, reason: '1 code files' });
+    expect(checkReadmeVsTree(facts())).toMatchObject({ pass: true, reason: '5 code files' });
     const only = facts({ tree: { truncated: false, entries: [{ path: 'README.md', type: 'blob', size: 900 }, { path: 'LICENSE', type: 'blob', size: 1 }] } });
     expect(checkReadmeVsTree(only)).toMatchObject({ red: true, reason: 'readme-only repo (2 files), yet it describes a protocol' });
     const docs = facts({ readme: { size: 1, text: 'notes' }, repo: repo({ description: null }), tree: { truncated: false, entries: [{ path: 'docs/a.pdf', type: 'blob', size: 1 }] } });
@@ -231,7 +231,10 @@ describe('scoreBuilder', () => {
     const s = scoreBuilder(evaluateBuilder(famous, ctx()));
     expect(s.verdict).toBe('red_flag');
     expect(s.score).toBeLessThanOrEqual(20);
-    expect(s.reasons).toEqual(['repo does not mention the project (name, symbol, website or X handle)']);
+    expect(s.reasons).toEqual([
+      'LARP: links to big/sdk, a well-known repo that does not mention the project',
+      'repo does not mention the project (name, symbol, website or X handle)',
+    ]);
   });
 
   it('formats durations for humans', () => {

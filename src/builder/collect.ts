@@ -4,8 +4,12 @@
  * cached. Read-only; nothing fetched is ever executed.
  *
  * Calls per repo: repo, commits (100 newest), contributors, readme, tree,
- * releases, the latest Actions run on the default branch, the compare against
- * the parent for a fork, and the profiles of up to 3 human contributors.
+ * releases, the 5 latest Actions runs on the default branch, languages, the
+ * 50 newest issues and pull requests, the compare against the parent for a
+ * fork, and the profiles of the owner and up to 3 human contributors (the
+ * owner's profile is one cached path, so an owner who also contributes costs
+ * one call). Repo text (README, messages) is untrusted data: stored and shown
+ * escaped, never followed.
  */
 import { ghGet } from './github.js';
 
@@ -25,6 +29,8 @@ export interface RepoInfo {
   watchers: number;
   license: string | null;
   sizeKb: number;
+  /** Open issues plus open pull requests (GitHub counts both). */
+  openIssues?: number;
   owner: { login: string; type: string };
   parent: { fullName: string; owner: string; defaultBranch: string; createdAt: string | null } | null;
 }
@@ -36,6 +42,8 @@ export interface CommitInfo {
   authorLogin: string | null;
   authorType: string | null;
   message: string;
+  /** GitHub's signature check (commit.verification.verified); null when the answer did not say. */
+  verified?: boolean | null;
 }
 
 export interface CommitsInfo {
@@ -60,7 +68,10 @@ export interface UserInfo {
 
 export interface TreeInfo {
   truncated: boolean;
-  entries: Array<{ path: string; type: string; size: number | null }>;
+  /** The root tree SHA (two repos with the same root SHA hold exactly the same files). */
+  sha?: string | null;
+  /** `sha` is the blob SHA of each file (same content, same SHA, whatever its path). */
+  entries: Array<{ path: string; type: string; size: number | null; sha?: string | null }>;
 }
 
 export interface ReleaseInfo {
@@ -69,9 +80,29 @@ export interface ReleaseInfo {
   draft: boolean;
 }
 
+export interface CiRun {
+  conclusion: string | null;
+  status: string;
+  createdAt: string;
+  name: string;
+}
+
 export interface CiInfo {
   total: number;
-  latest: { conclusion: string | null; status: string; createdAt: string; name: string } | null;
+  latest: CiRun | null;
+  /** The latest runs, newest first (up to 5). */
+  recent?: CiRun[];
+}
+
+/** One issue or pull request (the issues endpoint lists both). */
+export interface IssueInfo {
+  pr: boolean;
+  state: string;
+  /** Pull requests only: merged into the repo. */
+  merged: boolean;
+  authorLogin: string | null;
+  authorType: string | null;
+  createdAt: string | null;
 }
 
 export interface CompareInfo {
@@ -94,6 +125,12 @@ export interface BuilderFacts {
   releases: ReleaseInfo[] | null;
   ci: CiInfo | null;
   compare: CompareInfo | null;
+  /** The repo owner's profile (user or organisation); undefined or null when not read. */
+  owner?: UserInfo | null;
+  /** The newest issues and pull requests; null when not readable (or issues are off). */
+  issues?: IssueInfo[] | null;
+  /** Bytes of code per language (GitHub linguist); null when not readable. */
+  languages?: Record<string, number> | null;
   /** Calls that did not answer (network, 5xx): the facts are incomplete. */
   failed: string[];
 }
@@ -123,6 +160,7 @@ const trimRepo = (b: unknown): RepoInfo => {
     watchers: num(r.subscribers_count),
     license: lic ? (str(lic.spdx_id) ?? str(lic.name)) : null,
     sizeKb: num(r.size),
+    openIssues: num(r.open_issues_count),
     owner: { login: str(obj(r.owner).login) ?? '', type: str(obj(r.owner).type) ?? '' },
     parent: parent
       ? {
@@ -140,6 +178,7 @@ const trimCommits = (b: unknown, headers: Headers): CommitsInfo => {
     const c = obj(x);
     const commit = obj(c.commit);
     const author = c.author ? obj(c.author) : null;
+    const verification = commit.verification ? obj(commit.verification) : null;
     return {
       sha: str(c.sha) ?? '',
       authorDate: str(obj(commit.author).date),
@@ -147,6 +186,7 @@ const trimCommits = (b: unknown, headers: Headers): CommitsInfo => {
       authorLogin: author ? str(author.login) : null,
       authorType: author ? str(author.type) : null,
       message: (str(commit.message) ?? '').slice(0, 200),
+      verified: verification && typeof verification.verified === 'boolean' ? verification.verified : null,
     };
   });
   const link = headers.get('link') ?? '';
@@ -184,10 +224,54 @@ const trimTree = (b: unknown): TreeInfo => {
   const t = obj(b);
   const entries = (Array.isArray(t.tree) ? t.tree : []).slice(0, TREE_CAP).map((x) => {
     const e = obj(x);
-    return { path: str(e.path) ?? '', type: str(e.type) ?? '', size: typeof e.size === 'number' ? e.size : null };
+    return { path: str(e.path) ?? '', type: str(e.type) ?? '', size: typeof e.size === 'number' ? e.size : null, sha: str(e.sha) };
   });
-  return { truncated: t.truncated === true || (Array.isArray(t.tree) && t.tree.length > TREE_CAP), entries };
+  return { truncated: t.truncated === true || (Array.isArray(t.tree) && t.tree.length > TREE_CAP), sha: str(t.sha), entries };
 };
+
+/** A repo's file tree (for the LARP copy check against an upstream). Null when not readable. */
+export async function readTree(owner: string, repo: string, ref: string): Promise<TreeInfo | null> {
+  const r = await ghGet<TreeInfo>(`/repos/${enc(owner)}/${enc(repo)}/git/trees/${enc(ref)}?recursive=1`, { trim: trimTree });
+  return r.status === 200 ? r.body : null;
+}
+
+/** A repo's basic facts (the LARP copy check's upstream). Null when not readable. */
+export async function readRepo(owner: string, repo: string): Promise<RepoInfo | null> {
+  const r = await ghGet<RepoInfo>(`/repos/${enc(owner)}/${enc(repo)}`, { trim: trimRepo });
+  return r.status === 200 ? r.body : null;
+}
+
+/** True when `owner/repo` has the commit `sha` (a shared first commit = a copied history), null when unknown. */
+export async function hasCommit(owner: string, repo: string, sha: string): Promise<boolean | null> {
+  const r = await ghGet<{ sha: string }>(`/repos/${enc(owner)}/${enc(repo)}/commits/${enc(sha)}`, {
+    trim: (b) => ({ sha: (b as { sha?: unknown }).sha ?? null }),
+  });
+  if (r.status === 200) return true;
+  if (r.status === 404 || r.status === 409) return false;
+  return null;
+}
+
+/** The root package.json's name and repository link (read as text, never run). Null when there is none. */
+export async function readPackageJson(owner: string, repo: string, ref: string): Promise<{ name: string | null; repository: string | null } | null> {
+  const r = await ghGet<{ name: string | null; repository: string | null }>(
+    `/repos/${enc(owner)}/${enc(repo)}/contents/package.json?ref=${enc(ref)}`,
+    {
+      trim: (b) => {
+        const o = obj(b);
+        const content = str(o.content) ?? '';
+        let pkg: J = {};
+        try {
+          pkg = obj(JSON.parse(Buffer.from(content, 'base64').toString('utf8').slice(0, 200_000)));
+        } catch {
+          pkg = {};
+        }
+        const repoField = typeof pkg.repository === 'string' ? pkg.repository : str(obj(pkg.repository).url);
+        return { name: str(pkg.name)?.slice(0, 214) ?? null, repository: repoField?.slice(0, 300) ?? null };
+      },
+    },
+  );
+  return r.status === 200 ? r.body : null;
+}
 
 const trimReleases = (b: unknown): ReleaseInfo[] =>
   (Array.isArray(b) ? b : []).map((x) => {
@@ -197,14 +281,34 @@ const trimReleases = (b: unknown): ReleaseInfo[] =>
 
 const trimRuns = (b: unknown): CiInfo => {
   const r = obj(b);
-  const runs = Array.isArray(r.workflow_runs) ? r.workflow_runs : [];
-  const w = runs[0] ? obj(runs[0]) : null;
-  return {
-    total: num(r.total_count),
-    latest: w
-      ? { conclusion: str(w.conclusion), status: str(w.status) ?? '', createdAt: str(w.created_at) ?? '', name: str(w.name) ?? '' }
-      : null,
-  };
+  const runs = (Array.isArray(r.workflow_runs) ? r.workflow_runs : []).slice(0, 5).map((x): CiRun => {
+    const w = obj(x);
+    return { conclusion: str(w.conclusion), status: str(w.status) ?? '', createdAt: str(w.created_at) ?? '', name: (str(w.name) ?? '').slice(0, 80) };
+  });
+  return { total: num(r.total_count), latest: runs[0] ?? null, recent: runs };
+};
+
+const trimIssues = (b: unknown): IssueInfo[] =>
+  (Array.isArray(b) ? b : []).map((x) => {
+    const i = obj(x);
+    const user = i.user ? obj(i.user) : null;
+    const pr = i.pull_request ? obj(i.pull_request) : null;
+    return {
+      pr: pr !== null,
+      state: str(i.state) ?? '',
+      merged: pr !== null && typeof pr.merged_at === 'string',
+      authorLogin: user ? str(user.login) : null,
+      authorType: user ? str(user.type) : null,
+      createdAt: str(i.created_at),
+    };
+  });
+
+const trimLanguages = (b: unknown): Record<string, number> => {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(obj(b)).slice(0, 30)) {
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && k.length <= 60) out[k] = v;
+  }
+  return out;
 };
 
 const trimCompare = (b: unknown): CompareInfo => {
@@ -256,6 +360,9 @@ export async function collectFacts(owner: string, repo: string): Promise<Builder
     releases: null,
     ci: null,
     compare: null,
+    owner: null,
+    issues: null,
+    languages: null,
     failed,
   };
   if (!facts.repo) return facts;
@@ -272,13 +379,13 @@ export async function collectFacts(owner: string, repo: string): Promise<Builder
     }
   };
 
-  const [commits, contributors, readme, tree, releases, runs, compare] = await Promise.all([
+  const [commits, contributors, readme, tree, releases, runs, compare, issues, languages] = await Promise.all([
     soft('commits', () => ghGet<CommitsInfo>(`${base}/commits?sha=${branch}&per_page=100`, { trim: trimCommits })),
     soft('contributors', () => ghGet<ContributorInfo[]>(`${base}/contributors?per_page=100`, { trim: trimContributors })),
     soft('readme', () => ghGet<{ size: number; text: string }>(`${base}/readme`, { trim: trimReadme })),
     soft('tree', () => ghGet<TreeInfo>(`${base}/git/trees/${branch}?recursive=1`, { trim: trimTree })),
     soft('releases', () => ghGet<ReleaseInfo[]>(`${base}/releases?per_page=10`, { trim: trimReleases })),
-    soft('actions', () => ghGet<CiInfo>(`${base}/actions/runs?branch=${branch}&per_page=1`, { trim: trimRuns })),
+    soft('actions', () => ghGet<CiInfo>(`${base}/actions/runs?branch=${branch}&per_page=5`, { trim: trimRuns })),
     info.fork && info.parent?.owner
       ? soft('compare', () =>
           ghGet<CompareInfo>(
@@ -287,6 +394,8 @@ export async function collectFacts(owner: string, repo: string): Promise<Builder
           ),
         )
       : Promise.resolve(null),
+    soft('issues', () => ghGet<IssueInfo[]>(`${base}/issues?state=all&per_page=50`, { trim: trimIssues })),
+    soft('languages', () => ghGet<Record<string, number>>(`${base}/languages`, { trim: trimLanguages })),
   ]);
 
   facts.commitsStatus = commits?.status ?? null;
@@ -299,11 +408,21 @@ export async function collectFacts(owner: string, repo: string): Promise<Builder
   facts.releases = releases?.status === 200 ? (releases.body ?? []) : null;
   facts.ci = runs?.status === 200 ? runs.body : null;
   facts.compare = compare?.status === 200 ? compare.body : null;
+  facts.issues = issues?.status === 200 ? (issues.body ?? []) : null;
+  facts.languages = languages?.status === 200 ? (languages.body ?? {}) : null;
 
   const humans = (facts.contributors ?? []).filter((c) => !isBotLogin(c.login, c.type)).slice(0, 3);
   const users = await Promise.all(
     humans.map((c) => soft(`user ${c.login}`, () => ghGet<UserInfo>(`/users/${enc(c.login)}`, { trim: trimUser }))),
   );
   facts.users = users.filter((u): u is NonNullable<typeof u> => !!u && u.status === 200 && !!u.body).map((u) => u.body!);
+  // The owner's profile: reused when the owner is one of the contributors read above.
+  const ownerLogin = info.owner.login || owner;
+  const known = facts.users.find((u) => u.login.toLowerCase() === ownerLogin.toLowerCase());
+  if (known) facts.owner = known;
+  else {
+    const o = await soft('owner', () => ghGet<UserInfo>(`/users/${enc(ownerLogin)}`, { trim: trimUser }));
+    facts.owner = o?.status === 200 ? o.body : null;
+  }
   return facts;
 }

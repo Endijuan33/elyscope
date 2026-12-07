@@ -38,11 +38,11 @@
    "etag": "\"74d1db57f0fec3481bb6b4d9bcdc020d656635ec6c53ee589d27a8831cbbe280\"",
    "link": null
   },
-  "/repos/SocialsRising/proofofreal/actions/runs?branch=main&per_page=1": {
+  "/repos/SocialsRising/proofofreal/actions/runs?branch=main&per_page=5": {
    "file": "runs.json",
    "status": 200,
    "etag": "W/\"72861558c63537f7f7c22ec91d451bd01f9312ab5ac01543c862e38f96243a18\"",
-   "link": "<https://api.github.com/repositories/1122552806/actions/runs?branch=main&per_page=1&page=2>; rel=\"next\", <https://api.github.com/repositories/1122552806/actions/runs?branch=main&per_page=1&page=2>; rel=\"last\""
+   "link": "<https://api.github.com/repositories/1122552806/actions/runs?branch=main&per_page=5&page=2>; rel=\"next\", <https://api.github.com/repositories/1122552806/actions/runs?branch=main&per_page=5&page=2>; rel=\"last\""
   },
   "/users/SocialsRising": {
    "file": "user_SocialsRising.json",
@@ -60,6 +60,24 @@
    "file": "owner_repos.json",
    "status": 200,
    "etag": "W/\"5ec29d0662af9b6fffd8a1aaff50dcdc01c4ec84f085d0591af99eaf96956832\"",
+   "link": null
+  },
+  "/repos/SocialsRising/proofofreal/issues?state=all&per_page=50": {
+   "file": "issues.json",
+   "status": 200,
+   "etag": "W/\"synthetic-issues-1\"",
+   "link": null
+  },
+  "/repos/SocialsRising/proofofreal/languages": {
+   "file": "languages.json",
+   "status": 200,
+   "etag": "W/\"synthetic-languages-1\"",
+   "link": null
+  },
+  "/repos/SocialsRising/proofofreal/contents/package.json?ref=main": {
+   "file": "package_json.json",
+   "status": 200,
+   "etag": "W/\"synthetic-package-1\"",
    "link": null
   }
  }

@@ -9,9 +9,11 @@
  * Nothing here runs code: "does it build" is the repo's own CI result.
  */
 import { isBotLogin, type BuilderFacts, type CommitInfo } from './collect.js';
+import { checkLarp, type LarpFacts } from './larp.js';
 import { mentions, norm, projectTerms, type ProjectIds } from './links.js';
 
 export type BuilderCheckName =
+  | 'larp'
   | 'exists'
   | 'matches'
   | 'age'
@@ -22,9 +24,15 @@ export type BuilderCheckName =
   | 'readme'
   | 'license'
   | 'popularity'
-  | 'ci';
+  | 'ci'
+  | 'owner'
+  | 'authors'
+  | 'signed'
+  | 'community'
+  | 'releases';
 
 export const BUILDER_ORDER: readonly BuilderCheckName[] = [
+  'larp',
   'exists',
   'matches',
   'fork',
@@ -35,10 +43,18 @@ export const BUILDER_ORDER: readonly BuilderCheckName[] = [
   'readme',
   'ci',
   'license',
+  'owner',
+  'authors',
+  'community',
+  'releases',
+  'signed',
   'popularity',
 ];
 
-/** Score weights (sum 100); popularity and license are low weight on purpose. */
+/**
+ * Score weights. The score is a share of the weights that apply, so they need
+ * not sum to 100. Popularity and license are low weight on purpose.
+ */
 export const BUILDER_WEIGHTS: Record<BuilderCheckName, number> = {
   exists: 5,
   matches: 15,
@@ -51,6 +67,14 @@ export const BUILDER_WEIGHTS: Record<BuilderCheckName, number> = {
   ci: 2,
   license: 2,
   popularity: 1,
+  // LARP detection (src/builder/larp.ts) is a red flag or nothing: no weight.
+  larp: 0,
+  // Deeper evidence (added 2026-12-07): low weights, never a red flag on their own.
+  owner: 6,
+  authors: 4,
+  community: 4,
+  releases: 2,
+  signed: 2,
 };
 
 export interface BuilderCheck {
@@ -68,6 +92,12 @@ export interface BuilderContext extends ProjectIds {
   launchedAt: number | null;
   nowSec: number;
   websiteHost: string | null;
+  /** The token contract address (lowercase); a repo that names it is a strong match. */
+  tokenAddress?: string | null;
+  /** Where the repo link was found ("api:website", "website:...", "x_bio:@..."); "api:" = the token's own published links. */
+  linkSource?: string | null;
+  /** What the token says it is (its published description): the LARP check compares the code with it. */
+  claims?: string | null;
 }
 
 export const BUILDER_RULES = {
@@ -83,6 +113,9 @@ export const BUILDER_RULES = {
   goodCommits: 10,
   goodDays: 5,
   goodSpanDays: 14,
+  /** The GitHub owner account counts fully from this age (at the check). */
+  ownerMatureDays: 365,
+  ownerYoungDays: 30,
 } as const;
 
 const DAY = 86_400;
@@ -121,10 +154,47 @@ export function checkExists(f: BuilderFacts): BuilderCheck {
   return { pass: true, quality: 1, value: 'public', reason: 'public repo' };
 }
 
+/** Strong evidence that the repo belongs to the project, from repo text (never followed, only searched). */
+export interface StrongMatch {
+  strong: boolean;
+  /** Plain reasons, e.g. "README names the token address". */
+  why: string[];
+}
+
+const escRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Strong match: the token address, the project website or its X handle appears
+ * in the repo (README, description, homepage), the owner is the X handle, or
+ * the token's own published links (Montra, GeckoTerminal) point to this repo
+ * and the repo name or README names the project.
+ */
+export function strongMatch(f: BuilderFacts, ctx: BuilderContext, nameMatched: boolean): StrongMatch {
+  const why: string[] = [];
+  const r = f.repo;
+  if (!r) return { strong: false, why };
+  const text = [f.readme?.text ?? '', r.description ?? '', r.homepage ?? ''].join('\n');
+  const lower = text.toLowerCase();
+  const addr = ctx.tokenAddress?.toLowerCase() ?? null;
+  if (addr && /^0x[0-9a-f]{40}$/.test(addr) && lower.includes(addr)) why.push('the repo names the token address');
+  if (ctx.websiteHost) {
+    const host = ctx.websiteHost.toLowerCase().replace(/^www\./, '');
+    if (new RegExp(`(^|[^a-z0-9.-])(www\\.)?${escRe(host)}($|[^a-z0-9-])`).test(lower)) why.push('the repo links the project website');
+  }
+  if (ctx.handle) {
+    const h = escRe(ctx.handle.toLowerCase());
+    const owner = (r.fullName.split('/')[0] ?? '').toLowerCase();
+    if (owner === ctx.handle.toLowerCase()) why.push(`the owner is the X handle @${ctx.handle}`);
+    else if (new RegExp(`(x|twitter)\\.com/${h}($|[^a-z0-9_])`).test(lower)) why.push(`the repo links the X profile @${ctx.handle}`);
+  }
+  const official = !!ctx.linkSource && /^api:/.test(ctx.linkSource) && !/\(profile\)/.test(ctx.linkSource);
+  if (!why.length && official && nameMatched) why.push("the token's own links point to this repo and it names the project");
+  return { strong: why.length > 0, why };
+}
+
 export function checkMatchesProject(f: BuilderFacts, ctx: BuilderContext): BuilderCheck {
   if (!f.repo) return na('repo not readable');
   const terms = projectTerms(ctx);
-  if (!terms.length) return na('no project name to match');
   const r = f.repo;
   const [owner, name] = r.fullName.split('/');
   const matched = new Set<string>();
@@ -144,14 +214,31 @@ export function checkMatchesProject(f: BuilderFacts, ctx: BuilderContext): Build
     ['homepage', r.homepage],
     ['README', f.readme?.text],
   ];
+  let named = false;
   for (const [field, text] of fields) {
-    for (const term of terms) if (text && mentions(text, term)) matched.add(`${field} mentions ${term}`);
+    for (const term of terms) {
+      if (text && mentions(text, term)) {
+        matched.add(`${field} mentions ${term}`);
+        if (field === 'name' || field === 'README') named = true;
+      }
+    }
   }
-  if (matched.size) return { pass: true, quality: 1, value: [...matched], reason: [...matched][0]! };
+  const strong = strongMatch(f, ctx, named);
+  if (strong.strong) for (const w of strong.why) matched.add(w);
+  if (!terms.length && !matched.size) return na('no project name to match');
+  if (matched.size) {
+    const list = [...matched];
+    return {
+      pass: true,
+      quality: strong.strong ? 1 : 0.7,
+      value: { matched: list, strong: strong.strong, strongWhy: strong.why },
+      reason: list[0]!,
+    };
+  }
   return {
     pass: false,
     red: true,
-    value: { terms },
+    value: { terms, strong: false, strongWhy: [] },
     reason: 'repo does not mention the project (name, symbol, website or X handle)',
   };
 }
@@ -282,12 +369,12 @@ export function checkRecentActivity(f: BuilderFacts, ctx: BuilderContext): Build
   return { pass: false, value, reason: 'no commits after the first push' };
 }
 
-const CODE_EXT = new Set([
+export const CODE_EXT = new Set([
   'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'rs', 'go', 'sol', 'move', 'vy', 'cairo', 'java', 'kt', 'swift', 'c', 'cc',
   'cpp', 'h', 'hpp', 'cs', 'rb', 'php', 'ex', 'exs', 'scala', 'dart', 'lua', 'sh', 'zig', 'hs', 'ml', 'clj', 'vue', 'svelte',
   'html', 'css', 'scss', 'sql', 'r', 'jl', 'nim', 'v', 'circom', 'nr', 'fc', 'func', 'tact', 'huff', 'yul',
 ]);
-const CLAIM_WORDS =
+export const CLAIM_WORDS =
   /\b(protocol|smart contracts?|contracts?|bot|agent|agents|app|dapp|sdk|api|engine|platform|terminal|dashboard|launchpad|exchange|swap|bridge|wallet|tool|scanner|indexer|oracle|vault|trading|game)\b/i;
 
 export function checkReadmeVsTree(f: BuilderFacts): BuilderCheck {
@@ -339,8 +426,81 @@ export function checkPopularity(f: BuilderFacts): BuilderCheck {
   return { pass: false, value, reason };
 }
 
-export function evaluateBuilder(f: BuilderFacts, ctx: BuilderContext): BuilderChecks {
+// ---------------------------------------------------------------------------
+// deeper evidence (2026-12-07): owner account, commit authors, signatures,
+// issues and pull requests, releases. Never red flags on their own.
+
+export function checkOwner(f: BuilderFacts, ctx: BuilderContext): BuilderCheck {
+  const o = f.owner;
+  if (!o) return na('owner account unknown');
+  const created = ts(o.createdAt);
+  if (created === null) return na('owner account age unknown', { login: o.login, type: o.type });
+  const ageSec = ctx.nowSec - created;
+  const org = o.type === 'Organization';
+  const value = { login: o.login, type: org ? 'org' : 'user', createdAt: o.createdAt, ageSec, publicRepos: o.publicRepos, followers: o.followers };
+  const who = org ? 'organisation' : 'account';
+  if (ageSec < BUILDER_RULES.ownerYoungDays * DAY) return { pass: false, value, reason: `GitHub owner ${who} only ${fmtDuration(ageSec)} old` };
+  const q = clamp(ageSec / (BUILDER_RULES.ownerMatureDays * DAY), 0.5, 1);
+  return { pass: true, quality: org ? Math.max(q, 0.8) : q, value, reason: `GitHub owner ${who} ${fmtDuration(ageSec)} old` };
+}
+
+export function checkCommitAuthors(f: BuilderFacts): BuilderCheck {
+  if (!f.commits || !f.contributors) return na('commit authors unknown');
+  const items = f.commits.items.filter((c) => !isBotLogin(c.authorLogin, c.authorType));
+  if (!items.length) return na('no human commits sampled');
+  const contributors = new Set(f.contributors.map((c) => c.login.toLowerCase()));
+  const linked = items.filter((c) => c.authorLogin);
+  const byContributor = linked.filter((c) => contributors.has(c.authorLogin!.toLowerCase()));
+  const authors = new Set(linked.map((c) => c.authorLogin!.toLowerCase()));
+  const share = byContributor.length / items.length;
+  const value = { sampled: items.length, linked: linked.length, byContributors: byContributor.length, authors: authors.size, share: Number(share.toFixed(2)) };
+  if (!linked.length) return { pass: false, value, reason: 'no sampled commit is linked to a GitHub account' };
+  const pct = Math.round(share * 100);
+  if (share >= 0.5) return { pass: true, quality: clamp(share, 0.5, 1), value, reason: `${pct}% of commits by listed contributors` };
+  return { pass: false, value, reason: `only ${pct}% of commits by listed contributors` };
+}
+
+export function checkSignedCommits(f: BuilderFacts): BuilderCheck {
+  if (!f.commits) return na('commit signatures unknown');
+  const known = f.commits.items.filter((c) => typeof c.verified === 'boolean');
+  if (!known.length) return na('commit signatures unknown');
+  const signed = known.filter((c) => c.verified).length;
+  const share = signed / known.length;
+  const value = { sampled: known.length, signed, share: Number(share.toFixed(2)) };
+  const pct = Math.round(share * 100);
+  if (share >= 0.5) return { pass: true, quality: clamp(share, 0.5, 1), value, reason: `${pct}% of commits signed` };
+  return { pass: false, value, reason: signed ? `only ${pct}% of commits signed` : 'no signed commits' };
+}
+
+export function checkCommunity(f: BuilderFacts): BuilderCheck {
+  if (!f.issues) return na('issues and pull requests unknown');
+  const humans = f.issues.filter((i) => !isBotLogin(i.authorLogin, i.authorType));
+  const prs = humans.filter((i) => i.pr);
+  const merged = prs.filter((i) => i.merged).length;
+  const issues = humans.length - prs.length;
+  const people = new Set(humans.map((i) => (i.authorLogin ?? '').toLowerCase()).filter(Boolean)).size;
+  const value = { issues, prs: prs.length, merged, people };
+  if (!humans.length) return { pass: false, value, reason: 'no issues or pull requests' };
+  const label = `${issues} issue${issues === 1 ? '' : 's'}, ${prs.length} pull request${prs.length === 1 ? '' : 's'} (${merged} merged)`;
+  return { pass: true, quality: clamp(0.4 + 0.15 * merged + 0.1 * (people - 1), 0.4, 1), value, reason: label };
+}
+
+export function checkReleases(f: BuilderFacts): BuilderCheck {
+  if (!f.releases) return na('releases unknown');
+  const real = f.releases.filter((r) => !r.draft);
+  if (!real.length) return na('no releases yet', { releases: 0 });
+  const latest = real[0]!;
   return {
+    pass: true,
+    quality: clamp(0.6 + 0.1 * real.length, 0.6, 1),
+    value: { releases: real.length, latest: latest.tag, latestAt: latest.publishedAt },
+    reason: `${real.length}${real.length >= 10 ? '+' : ''} release${real.length === 1 ? '' : 's'}, latest ${latest.tag.slice(0, 40)}`,
+  };
+}
+
+export function evaluateBuilder(f: BuilderFacts, ctx: BuilderContext, larp: LarpFacts | null = null): BuilderChecks {
+  return {
+    larp: checkLarp(f, ctx, larp),
     exists: checkExists(f),
     matches: checkMatchesProject(f, ctx),
     fork: checkFork(f, ctx),
@@ -352,6 +512,11 @@ export function evaluateBuilder(f: BuilderFacts, ctx: BuilderContext): BuilderCh
     ci: checkCi(f),
     license: checkLicense(f),
     popularity: checkPopularity(f),
+    owner: checkOwner(f, ctx),
+    authors: checkCommitAuthors(f),
+    signed: checkSignedCommits(f),
+    community: checkCommunity(f),
+    releases: checkReleases(f),
   };
 }
 

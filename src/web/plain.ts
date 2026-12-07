@@ -58,6 +58,11 @@ type Rule = [RegExp, (m: RegExpExecArray, r: string) => string];
  * send function, exit loop) into a short plain sentence.
  */
 const RULES: Rule[] = [
+  // --- the Builders List and the real-builder gate (before the generic rules: their reasons quote other words)
+  [/^builders list: now (active|flagged|removed)(?::\s*(.+))?$/i, (m) => `now ${m[1]!.toLowerCase()}${m[2] ? `: ${scrub(m[2])}` : ''}`],
+  [/^not bought: (.+)$/i, (m) => scrub(m[1]!)],
+  [/^verified real builder(?::\s*(.+))?$/i, (m) => `verified real builder${m[1] ? `, ${scrub(m[1])}` : ''}`],
+
   // --- copy trading (src/agent/copy.ts): first, its reasons quote other rules' words
   [/^copy buy: following (\d+) top wallets?/i, (m) => `copy buy: following ${m[1]} top wallet${m[1] === '1' ? '' : 's'}`],
   [/^copy skip: (.+)$/i, (m) => `copy trade skipped, ${scrub(m[1]!)}`],
@@ -244,7 +249,19 @@ export interface JournalRow {
   data_json: string | null;
 }
 
-export type JournalKind = 'bought' | 'buy_sent' | 'planned' | 'not_bought' | 'waiting' | 'buy_failed' | 'sold' | 'holding' | 'parked' | 'sale_not_sent' | 'stopped';
+export type JournalKind =
+  | 'bought'
+  | 'buy_sent'
+  | 'planned'
+  | 'not_bought'
+  | 'waiting'
+  | 'buy_failed'
+  | 'sold'
+  | 'holding'
+  | 'parked'
+  | 'sale_not_sent'
+  | 'stopped'
+  | 'builders';
 
 export interface JournalEntry {
   /** The newest journal id of this line (pagination: ask for before = minId). */
@@ -299,6 +316,8 @@ function journalEntryOf(steps: JournalRow[]): JournalEntry {
   };
   const plain = plainReason(final.reason);
 
+  // A Builders List status change (src/builder/list.ts): its own plain line.
+  if (final.stage === 'builders') return { ...base, kind: 'builders', label: 'Builders List', text: plain };
   if (final.token === null) return { ...base, kind: 'stopped', label: 'Agent', text: plain };
 
   if (final.stage === 'exit') {
@@ -336,7 +355,7 @@ export function collapseJournal(rows: JournalRow[]): JournalEntry[] {
   const out: JournalEntry[] = [];
   let group: JournalRow[] = [];
   const same = (a: JournalRow, b: JournalRow): boolean =>
-    a.stage !== 'exit' && b.stage !== 'exit' && a.token !== null && a.token === b.token && a.at === b.at && a.dry_run === b.dry_run;
+    a.stage !== 'exit' && b.stage !== 'exit' && a.stage !== 'builders' && b.stage !== 'builders' && a.token !== null && a.token === b.token && a.at === b.at && a.dry_run === b.dry_run;
   for (const r of rows) {
     if (group.length && !same(group[group.length - 1]!, r)) {
       out.push(entryOf(group));

@@ -9,7 +9,9 @@
  *   (b) builder: the GitHub / builder verdict must be stored on the signal
  *       row. Missing means wait: never buy before it is stored (the scanner
  *       runs phase 1b).
- *   (c) gate: src/agent/gate.ts.
+ *   (c) gate: src/agent/gate.ts, the verdict gate, then the real-builder
+ *       gate (score, strong repo match, account age, no bare fork, not
+ *       flagged or removed on the Builders List).
  *   (d) sizing: src/agent/sizing.ts, then the risk limits sendTx enforces
  *       (src/agent/risk-check.ts), so no call goes out for a refused buy.
  *   (e) publish('call') FIRST, then sendTx trade_buy (buildBuy, minOut from a
@@ -31,7 +33,10 @@ import { sendTx, type TxOutcome } from '../sender.js';
 import { tripKillAndAlert } from './alerts.js';
 import type { TickContext } from './context.js';
 import { gasFeeWei, gasHeadroomWei, tokensReceived } from './fills.js';
-import { builderGate } from './gate.js';
+import { listStatus } from '../builder/list.js';
+import { storedRepoLines } from '../posting/builders-update.js';
+import { buildersConfig } from '../risk.js';
+import { builderGate, realBuilderGate } from './gate.js';
 import { insertTrade, recordBuy, TOKENS_UNKNOWN, type Action, type SignalMeta, type Stage, type Step } from './journal.js';
 import { AGENT_PARAMS } from './params.js';
 import { isRiskRefusal } from './reasons.js';
@@ -244,7 +249,19 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext, opts: { c
   if (!gate.buy) {
     return stop('gate', 'skip', gate.reason, { stable: !gate.wait, data: { verdict: sig.builder_verdict, sizePct: 0, cut: false } });
   }
-  steps.push({ stage: 'gate', action: 'buy', reason: gate.reason, data: { verdict: gate.verdict, sizePct: gate.sizePct, cut: gate.cut } });
+  // (c2) the real-builder gate: a verified real builder only, never a flagged or removed one.
+  const real = realBuilderGate(
+    { verdict: sig.builder_verdict, score: sig.builder_score, facts: sig.builder_facts ?? null, list: listStatus(token) },
+    buildersConfig(risk),
+    ctx.now,
+  );
+  if (!real.ok) return stop('gate', 'skip', real.reason, { stable: true, data: { verdict: sig.builder_verdict, sizePct: 0, cut: false, realBuilder: false } });
+  steps.push({
+    stage: 'gate',
+    action: 'buy',
+    reason: `${gate.reason}; ${real.reason}`,
+    data: { verdict: gate.verdict, sizePct: gate.sizePct, cut: gate.cut, realBuilder: true },
+  });
 
   // (d) size the trade, then the risk limits.
   if (!ctx.price) return stop('sizing', 'skip', 'HYPE/USD price unknown: cannot size in USD');
@@ -308,6 +325,7 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext, opts: { c
     builderReason: facts.builderReason,
     launchAgeSec: launchAgeSec(facts.launchedAt, ctx.now),
     copyWallets: copy ? copy.wallets.length : null,
+    repoLines: storedRepoLines(token, ctx.now),
     facts: {
       holders: facts.numbers.holders,
       top10Pct: facts.numbers.top10Pct,

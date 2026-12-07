@@ -33,6 +33,6 @@ export function scoreBuilder(checks: BuilderChecks): { verdict: 'ok' | 'weak' | 
   const positives = LEAD.filter((n) => checks[n].pass === true && !(n === 'fork' && checks[n].reason === 'not a fork')).map(
     (n) => checks[n].reason,
   );
-  const negatives = BUILDER_ORDER.filter((n) => checks[n].pass === false && n !== 'popularity').map((n) => checks[n].reason);
+  const negatives = BUILDER_ORDER.filter((n) => checks[n].pass === false && n !== 'popularity' && n !== 'signed').map((n) => checks[n].reason);
   return { verdict: raw >= BUILDER_SCORE.ok ? 'ok' : 'weak', score: raw, reasons: [...positives.slice(0, 3), ...negatives].slice(0, 6) };
 }

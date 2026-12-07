@@ -16,11 +16,13 @@ export interface SignalRow {
   builder_verdict: string | null;
   builder_reasons: string | null;
   builder_checked_at: number | null;
+  /** JSON builder facts; `evidence` feeds the real-builder gate. Optional for older callers. */
+  builder_facts?: string | null;
   updated_at: number;
 }
 
 const COLUMNS = `s.token, s.name, s.symbol, s.scanned_at, s.onchain_status, s.onchain_score, s.onchain_reasons, s.github_url,
-  s.builder_score, s.builder_verdict, s.builder_reasons, s.builder_checked_at, s.updated_at`;
+  s.builder_score, s.builder_verdict, s.builder_reasons, s.builder_checked_at, s.builder_facts, s.updated_at`;
 
 /**
  * Fresh on-chain passes the agent has not traded in this mode yet, newest first.

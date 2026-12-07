@@ -1,8 +1,10 @@
 /**
  * What the public pages and the README say about buying and selling must match
- * what the agent does (config/risk.json). Owner rule 2026-12-07: only fresh
- * on-chain passes with a confirmed GitHub builder (verdict ok) are bought, $10
- * each; never without GitHub, never a weak builder, never a builder red flag.
+ * what the agent does (config/risk.json). Owner rules 2026-12-07: only fresh
+ * on-chain passes with a confirmed GitHub builder (verdict ok) that is a
+ * verified real builder (score 70+, repo matches the project, account 30+
+ * days) are bought, $10 each; never without GitHub, never a weak builder,
+ * never a flagged or removed builder, never a builder red flag.
  * Exits never sell at a loss and take out the initial + 10% at 3x. No page may
  * still promise a buy without GitHub or a smaller no-GitHub size.
  */
@@ -26,6 +28,7 @@ interface RiskFile {
   weakBuilderSizePct: number;
   buyMaxSignalAgeSec: number;
   minOnchainScore: number;
+  builders: { buyMinScore: number; buyRequireStrongMatch: boolean; buyMinAccountAgeDays: number; recheckHours: number; quietDays: number };
   exits: {
     stopLossPct: number | null;
     trailingStopPct: number | null;
@@ -39,6 +42,7 @@ interface RiskFile {
 const risk = JSON.parse(read('config', 'risk.json')) as RiskFile;
 const max = `$${risk.maxTradeUsd}`;
 const minutes = `${risk.buyMaxSignalAgeSec / 60} minutes`;
+const REAL = `verified real builder (score ${risk.builders.buyMinScore}+, repo matches the project, account ${risk.builders.buyMinAccountAgeDays}+ days)`;
 
 const PAGES = ['index.html', 'terminal.html', 'signals.html', 'builders.html', 'home.js', 'terminal.js', 'signals.js', 'builders.js', 'common.js'];
 
@@ -46,6 +50,7 @@ describe('the site says what the agent really does', () => {
   it('the config is the one these texts describe', () => {
     expect(risk.buyWithoutGithub).toBe(false);
     expect(risk.weakBuilderSizePct).toBe(0);
+    expect(risk.builders).toMatchObject({ buyMinScore: 70, buyRequireStrongMatch: true, buyMinAccountAgeDays: 30, recheckHours: 6, quietDays: 14 });
     expect(risk.exits).toMatchObject({ stopLossPct: null, trailingStopPct: null, liquidityBreakPct: null, timeStopHours: null, neverSellAtLoss: true });
     expect(risk.exits.takeProfit).toEqual([{ atMultiple: 3, sellCostMultiple: 1.1 }]);
     expect(risk.exits.moonbagPct).toBeGreaterThan(0);
@@ -65,16 +70,25 @@ describe('the site says what the agent really does', () => {
     }
   });
 
-  it('the generated rules line (common.js, from the real config) says GitHub builders only, $10 each', () => {
+  it('the generated rules line (common.js, from the real config) says verified real builders only, $10 each', () => {
     const ctx: { window: { Ely?: { buyRulesText: (l: unknown) => string } } } = { window: {} };
     runInNewContext(pub('common.js'), ctx);
     const line = ctx.window.Ely!.buyRulesText(risk);
     expect(line).toBe(
-      `Buys: only fresh on-chain passes with a confirmed GitHub builder (ok), ${max} each. Never without GitHub, never a weak builder, never with a builder red flag. ` +
+      `Buys: only fresh on-chain passes with a ${REAL}, ${max} each. Never without GitHub, never a flagged or removed builder, never with a builder red flag. ` +
         `Only passes at most ${minutes} old, at most ${risk.maxOpenPositions} open positions, no daily limit on buys.`,
     );
     // Were the owner to switch sizes back on, the line would name them instead of hiding them.
-    const older = ctx.window.Ely!.buyRulesText({ ...risk, buyWithoutGithub: true, noGithubSizePct: 50, weakBuilderSizePct: 100 });
+    // The real-builder gate leaves no room for the older sizes, even when they are switched on.
+    expect(ctx.window.Ely!.buyRulesText({ ...risk, buyWithoutGithub: true, noGithubSizePct: 50, weakBuilderSizePct: 100 })).toBe(line);
+    // Were the owner to switch the real-builder gate and the sizes back on, the line would name them instead of hiding them.
+    const older = ctx.window.Ely!.buyRulesText({
+      ...risk,
+      buyWithoutGithub: true,
+      noGithubSizePct: 50,
+      weakBuilderSizePct: 100,
+      builders: { ...risk.builders, buyMinScore: 0, buyRequireStrongMatch: false, buyMinAccountAgeDays: 0 },
+    });
     expect(older).toContain('$10 when the GitHub check confirms a builder (ok), $10 for a weak builder, $5 for any other fresh on-chain pass');
   });
 
@@ -85,7 +99,7 @@ describe('the site says what the agent really does', () => {
       ['README.md', read('README.md')],
     ] as const) {
       expect(text, name).toContain(max);
-      expect(text, name).toMatch(/confirmed (GitHub )?builder/i);
+      expect(text, name).toContain(REAL);
       expect(text, name).toMatch(/never without GitHub|nothing without a GitHub link|never a pass without GitHub/i);
       expect(text, name).toMatch(/red flag/);
       expect(text, name).toMatch(new RegExp(`\\b${risk.maxOpenPositions} (open )?positions`));
@@ -133,8 +147,21 @@ describe('the site says what the agent really does', () => {
     expect(pub('common.js')).toContain('is parked: it frees its slot');
   });
 
-  it('the Builders List does not promise re-checks that do not exist yet', () => {
-    for (const f of ['builders.html', 'builders.js']) expect(pub(f), f).not.toMatch(/flagged|removed/i);
+  it('the Builders List describes the re-checks that now run: statuses, the schedule, the thresholds', () => {
+    const html = pub('builders.html');
+    expect(html).not.toMatch(/not re-checked yet|are not re-checked/i);
+    expect(html).toContain(`re-checked every ${risk.builders.recheckHours} hours`);
+    expect(html).toContain(`Re-checks every ${risk.builders.recheckHours} hours`);
+    expect(html).toContain(`no commit for ${risk.builders.quietDays} days after the listing`);
+    for (const f of ['data-filter="active"', 'data-filter="flagged"', 'data-filter="removed"']) expect(html).toContain(f);
+    expect(html).toContain('Removed is final unless a human resets it');
+    const js = pub('builders.js');
+    expect(js).toContain("What's in the repo");
+    expect(js).toContain('Status history');
+    expect(js).toMatch(/flagged: \{ label: 'Flagged'/);
+    expect(js).toMatch(/removed: \{ label: 'Removed'/);
+    // Repo text is untrusted: the page never builds HTML from it.
+    expect(js).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/);
   });
 
   it('a project X link is labelled as coming from the token metadata', () => {

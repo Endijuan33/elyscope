@@ -60,3 +60,88 @@ export function builderGate(verdict: string | null | undefined, risk: GateRisk):
       return { buy: true, verdict, sizePct: 100, cut: false, reason: 'builder ok: full size' };
   }
 }
+
+// ---------------------------------------------------------------------------
+// The real-builder gate (owner rule 2026-12-07: "just buy real builder tokens").
+// On top of the verdict gate above: the agent buys only when the builder score
+// is at least builders.buyMinScore, the repo clearly belongs to the project
+// (strong match), the GitHub owner account is at least buyMinAccountAgeDays
+// old, it is not a fork without real own work, and the builder is not flagged
+// or removed on the Builders List, and shows no LARP sign (src/builder/larp.ts).
+// Pure; the send function checks it again.
+
+export interface RealBuilderInput {
+  verdict: string | null;
+  score: number | null;
+  /** signals.builder_facts (JSON); its `evidence` is written by src/builder/index.ts. */
+  facts: string | null;
+  /** The Builders List status, null when the token is not listed. */
+  list: { status: string; reason: string | null } | null;
+}
+
+export interface RealBuilderRules {
+  buyMinScore: number;
+  buyRequireStrongMatch: boolean;
+  buyMinAccountAgeDays: number;
+}
+
+export type RealBuilderDecision = { ok: true; reason: string } | { ok: false; reason: string };
+
+interface StoredEvidence {
+  strongMatch?: unknown;
+  strongWhy?: unknown;
+  ownerCreatedAt?: unknown;
+  ownerType?: unknown;
+  forkOk?: unknown;
+  larp?: unknown;
+}
+
+function storedEvidence(facts: string | null): StoredEvidence | null {
+  try {
+    const v = JSON.parse(facts ?? 'null') as { evidence?: unknown } | null;
+    return v && typeof v.evidence === 'object' && v.evidence !== null ? (v.evidence as StoredEvidence) : null;
+  } catch {
+    return null;
+  }
+}
+
+const DAY = 86_400;
+
+/** "12 days", "5 months", "2 years". */
+function age(sec: number): string {
+  const d = Math.floor(sec / DAY);
+  if (d < 60) return `${d} day${d === 1 ? '' : 's'}`;
+  if (d < 730) return `${Math.floor(d / 30)} months`;
+  return `${Math.floor(d / 365)} years`;
+}
+
+export function realBuilderGate(i: RealBuilderInput, rules: RealBuilderRules, nowSec: number): RealBuilderDecision {
+  const no = (why: string): RealBuilderDecision => ({ ok: false, reason: `Not bought: ${why}` });
+  if (i.list && (i.list.status === 'flagged' || i.list.status === 'removed')) {
+    return no(`builder ${i.list.status} on the Builders List${i.list.reason ? ` (${i.list.reason})` : ''}`);
+  }
+  const ev0 = storedEvidence(i.facts);
+  // A LARP is never bought (it is a red flag too; said here in its own words).
+  if (ev0 && typeof ev0.larp === 'string' && ev0.larp) return no(ev0.larp);
+  const parts: string[] = [];
+  if (rules.buyMinScore > 0) {
+    if (i.score === null || !Number.isFinite(i.score)) return no('no verified builder score');
+    if (i.score < rules.buyMinScore) return no(`builder score ${i.score} is under ${rules.buyMinScore}`);
+    parts.push(`score ${i.score}`);
+  }
+  const ev = storedEvidence(i.facts);
+  if (rules.buyRequireStrongMatch) {
+    if (!ev || ev.strongMatch !== true) return no('repo does not name the project');
+    const why = Array.isArray(ev.strongWhy) && typeof ev.strongWhy[0] === 'string' ? ev.strongWhy[0] : 'the repo matches the project';
+    parts.push(why);
+  }
+  if (rules.buyMinAccountAgeDays > 0) {
+    const created = ev && typeof ev.ownerCreatedAt === 'string' ? Date.parse(ev.ownerCreatedAt) : NaN;
+    if (!Number.isFinite(created)) return no('GitHub account age unknown');
+    const sec = nowSec - Math.floor(created / 1000);
+    if (sec < rules.buyMinAccountAgeDays * DAY) return no(`GitHub account only ${age(Math.max(0, sec))} old (needs ${rules.buyMinAccountAgeDays} days)`);
+    parts.push(`GitHub ${ev?.ownerType === 'org' ? 'organisation' : 'account'} ${age(sec)} old`);
+  }
+  if (ev && ev.forkOk === false) return no('a fork without real own work');
+  return { ok: true, reason: `verified real builder${parts.length ? `: ${parts.join(', ')}` : ''}` };
+}

@@ -12,7 +12,7 @@
  */
 import type { Address } from '../config.js';
 
-export type PostKind = 'signal' | 'call' | 'exit' | 'buyback' | 'settlement' | 'recap' | 'alert';
+export type PostKind = 'signal' | 'call' | 'exit' | 'buyback' | 'settlement' | 'recap' | 'alert' | 'builders';
 
 /** The poster loads the signals row itself. */
 export interface SignalPayload {
@@ -45,6 +45,8 @@ export interface CallPayload {
   facts?: TokenFactsPayload | null;
   /** A copy buy: how many followed top wallets bought it (src/agent/copy.ts). Null or missing: a signal buy. */
   copyWallets?: number | null;
+  /** What the repo contains, 2 to 3 short plain lines (src/builder/snapshot.ts repoLines). Untrusted repo text: escaped by the formatter. */
+  repoLines?: string[] | null;
 }
 
 export interface TokenFactsPayload {
@@ -131,6 +133,19 @@ export interface RecapPayload {
   nextSettlement: string;
 }
 
+/** A Builders List status change (src/builder/recheck.ts): bot subscribers only, never X. */
+export interface BuildersUpdatePayload {
+  token: Address;
+  name: string | null;
+  symbol: string | null;
+  /** The status before ('active' | 'flagged' | 'removed'), null for a new listing. */
+  from: string | null;
+  to: 'active' | 'flagged' | 'removed';
+  /** The plain reason of the change. */
+  reason: string;
+  githubUrl: string | null;
+}
+
 export interface AlertPayload {
   level: 'info' | 'warn' | 'error';
   message: string;
@@ -144,6 +159,7 @@ export interface PayloadByKind {
   settlement: SettlementPayload;
   recap: RecapPayload;
   alert: AlertPayload;
+  builders: BuildersUpdatePayload;
 }
 
 export interface PublishResult {

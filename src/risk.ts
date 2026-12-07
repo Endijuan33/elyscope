@@ -113,6 +113,34 @@ export const riskSchema = z.object({
       topN: z.number().int().min(1).max(100).default(20),
     })
     .optional(),
+  /**
+   * The Elysium Builders List (src/builder/list.ts, src/builder/recheck.ts) and the
+   * agent's real-builder buy gate (src/agent/gate.ts realBuilderGate). Owner rules
+   * 2026-12-07: listed builders are re-checked every recheckHours; the agent buys
+   * only a verified real builder.
+   */
+  builders: z
+    .object({
+      /** Hours between two re-checks of one listed builder. */
+      recheckHours: z.number().positive().max(168).default(6),
+      /** Flagged when the repo has no commit for this many days after the listing. */
+      quietDays: z.number().positive().default(14),
+      /** Flagged when the dev (creator) wallet sold or moved more than this % of its tokens. */
+      devSellFlagPct: z.number().min(0).max(100).default(50),
+      /** Removed when the dev wallet sold more than this %. */
+      devSellRemovePct: z.number().min(0).max(100).default(90),
+      /** Flagged when the market cap fell more than this % from the listing. */
+      mcapDropFlagPct: z.number().min(0).max(100).default(80),
+      /** Removed when the market cap fell more than this %. */
+      mcapDropRemovePct: z.number().min(0).max(100).default(95),
+      /** The agent buys only a builder score at least this high. */
+      buyMinScore: z.number().min(0).max(100).default(70),
+      /** The agent buys only when the repo clearly belongs to the project (strong match). */
+      buyRequireStrongMatch: z.boolean().default(true),
+      /** The agent buys only when the GitHub owner account is at least this many days old. */
+      buyMinAccountAgeDays: z.number().min(0).default(30),
+    })
+    .optional(),
   launch: z.object({ maxFirstBuyHype: z.number().nonnegative() }),
   testTrade: z.object({ maxHype: z.number().positive() }),
   timezone: z.string().min(1),
@@ -120,6 +148,12 @@ export const riskSchema = z.object({
 
 export type Risk = z.infer<typeof riskSchema>;
 export type CopyTradeConfig = NonNullable<Risk['copyTrade']>;
+export type BuildersConfig = NonNullable<Risk['builders']>;
+
+/** The Builders List settings with their defaults, also when risk.json has no builders block. */
+export function buildersConfig(risk: Partial<Pick<Risk, 'builders'>>): BuildersConfig {
+  return riskSchema.shape.builders.unwrap().parse(risk.builders ?? {});
+}
 
 /** The copy-trade settings with their defaults; disabled when risk.json has no copyTrade block. */
 export function copyTradeConfig(risk: Pick<Risk, 'copyTrade'>): CopyTradeConfig {

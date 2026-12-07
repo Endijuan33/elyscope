@@ -19,7 +19,9 @@
  *   5. trade_buy: signal gate (on-chain PASS, min score, builder verdict
  *      stored, red_flag never, none/unknown only with buyWithoutGithub and a
  *      smaller size, weak at weakBuilderSizePct, a 0% size never buys; owner
- *      rule 2026-12-07: only 'ok' buys), one buy per token (no open or parked
+ *      rule 2026-12-07: only 'ok' buys; and the real-builder gate of
+ *      src/agent/gate.ts: builder score, strong repo match, owner account
+ *      age, no bare fork, not flagged or removed on the Builders List), one buy per token (no open or parked
  *      position, no earlier trade_buy that was not refused or failed), the call
  *      posted first, open positions (parked ones excluded), trades per day,
  *      daily loss stop, drawdown stop (trips KILL), the absolute
@@ -81,7 +83,8 @@ import { feeSplitterAbi, launchFactoryAbi, launchRouterAbi, launchTokenAbi } fro
 import { MONTRA } from './montra/addresses.js';
 import { decodeSwap, isKnownHook, montraAddresses, NATIVE, quoteExactIn, type SwapArgs } from './montra/core.js';
 import { hypeUsd, insaneHypeUsd, type UsdPrice } from './price.js';
-import { loadRisk, type Risk } from './risk.js';
+import { realBuilderGate } from './agent/gate.js';
+import { buildersConfig, loadRisk, type Risk } from './risk.js';
 import { isKilled, isPaused, tripKill } from './state.js';
 import { startOfDay } from './time.js';
 import { txFate } from './tx-status.js';
@@ -453,12 +456,14 @@ interface SignalRow {
   onchain_status: string;
   onchain_score: number;
   builder_verdict: string | null;
+  builder_score: number | null;
+  builder_facts: string | null;
 }
 
 async function checkTradeBuy(swap: SwapArgs, value: bigint, risk: Risk, dryRun: boolean): Promise<Verdict> {
   const token = swap.key.currency1.toLowerCase();
   const sig = db()
-    .prepare('select onchain_status, onchain_score, builder_verdict from signals where token = ?')
+    .prepare('select onchain_status, onchain_score, builder_verdict, builder_score, builder_facts from signals where token = ?')
     .get(token) as SignalRow | undefined;
   if (!sig) return no('no stored signal for this token');
   if (sig.onchain_status !== 'pass') return no(`on-chain status is ${sig.onchain_status}, not pass`);
@@ -485,6 +490,15 @@ async function checkTradeBuy(swap: SwapArgs, value: bigint, risk: Risk, dryRun: 
       return no(`unknown builder verdict ${sig.builder_verdict}`);
   }
   if (!(sizePct > 0)) return no(`builder ${sig.builder_verdict}: size is 0%, no buy`);
+  const listed = db().prepare('select status, status_reason reason from builders_list where token = ?').get(token) as
+    | { status: string; reason: string | null }
+    | undefined;
+  const real = realBuilderGate(
+    { verdict: sig.builder_verdict, score: sig.builder_score, facts: sig.builder_facts, list: listed ?? null },
+    buildersConfig(risk),
+    now(),
+  );
+  if (!real.ok) return no(real.reason);
 
   const call = db()
     .prepare(

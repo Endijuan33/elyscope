@@ -33,7 +33,8 @@
     "liquidate-old": "ELYSCOPE_KEY_ROLES=AGENT_OLD tsx scripts/liquidate-old.ts",
     "reset-ledger": "tsx scripts/reset-ledger.ts",
     "copy-discover": "tsx scripts/copy-discover.ts",
-    "copy-backtest": "tsx scripts/copy-backtest.ts"
+    "copy-backtest": "tsx scripts/copy-backtest.ts",
+    "builders-reset": "tsx scripts/builders-reset.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",

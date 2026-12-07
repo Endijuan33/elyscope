@@ -4,6 +4,11 @@
  * bodies kept whole). manifest.json maps each request path to its file,
  * status, ETag and Link header.
  *
+ * Three answers are synthetic, written by hand in the GitHub response shape:
+ * legit/issues.json, legit/languages.json and legit/package_json.json (the
+ * deeper evidence, the repo snapshot and the LARP check). Every other path
+ * of a case answers 404, as a missing resource.
+ *
  *   legit       SocialsRising/proofofreal       EARLY's repo (montra_token.json): 100+ commits, 2 contributors
  *   fork        s1reyash/solana-pnl-tracker     forked 2026-12-06, identical to its parent
  *   dump        mikeandreassian/sol-algorithm   one "Initial commit" of 69 files, pushed at creation

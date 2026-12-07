@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Elysium Builders List</title>
-<meta name="description" content="Every Montra token on Elysium that passed the on-chain checks and has a verified builder on GitHub. Public, so anyone can see who is legit.">
+<meta name="description" content="Every Montra token on Elysium that passed the on-chain checks and has a verified builder on GitHub, re-checked every 6 hours: active, flagged or removed. Public, so anyone can see who is legit.">
 <meta name="theme-color" content="#050a14">
 <meta name="color-scheme" content="dark">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -34,7 +34,7 @@
     <section class="t-head" aria-labelledby="h-builders">
       <div class="t-head-text">
         <h1 id="h-builders">Elysium Builders List</h1>
-        <p class="t-lead">Every token that passed the on-chain checks and has a verified builder on GitHub. The list is public, so anyone can see who is legit.</p>
+        <p class="t-lead">Every token that passed the on-chain checks and has a verified builder on GitHub. Each builder is re-checked every 6 hours and is active, flagged or removed. The list is public, so anyone can see who is legit.</p>
         <p class="hero-status"><span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span><span class="badges" id="badges"></span></p>
       </div>
       <dl class="t-head-counts" id="head-counts"></dl>
@@ -44,11 +44,17 @@
       <div class="p-head">
         <div>
           <h2 class="p-label" id="h-list">Verified builders</h2>
-          <p class="p-sub">Passed every check, with a real builder on GitHub.</p>
+          <p class="p-sub">Passed every check when listed, with a real builder on GitHub. The status shows what the latest re-check found.</p>
         </div>
         <span class="p-count num" id="list-count"></span>
       </div>
       <div class="t-tools hidden" id="list-tools">
+        <div class="t-tabs" role="group" aria-label="Show builders by status">
+          <button type="button" class="t-tab" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="t-tab" data-filter="active" aria-pressed="false">Active</button>
+          <button type="button" class="t-tab" data-filter="flagged" aria-pressed="false">Flagged</button>
+          <button type="button" class="t-tab" data-filter="removed" aria-pressed="false">Removed</button>
+        </div>
         <div class="t-tabs" role="group" aria-label="Sort the list">
           <button type="button" class="t-tab" data-sort="newest" aria-pressed="true">Newest</button>
           <button type="button" class="t-tab" data-sort="builder" aria-pressed="false">Builder score</button>
@@ -117,8 +123,16 @@
             <li>Still active after the first push, with more commits or releases</li>
             <li>Real code in the repo, not only a README that describes a product</li>
             <li>A passing CI run and a license help a little; stars and forks count very little</li>
+            <li>Not a LARP: not a README or template with no own work, not a copy of another repo (also without GitHub's fork button), not all code pushed in one burst right before launch by a brand-new account, no commits dated before the author's account existed, not a famous repo that does not mention the project, and code that matches what the token claims</li>
           </ul>
-          <p class="b-note">A builder needs a score of at least <span class="num">60</span> of 100 and no red flag. A single dump commit or a burst of commits just before launch, a repo that does not mention the project, or brand-new accounts are red flags. Elyscope only reads the code, it never runs it.</p>
+          <p class="b-note">A builder needs a score of at least <span class="num">60</span> of 100 and no red flag. A single dump commit or a burst of commits just before launch, a repo that does not mention the project, brand-new accounts or any LARP sign are red flags. The owner account's age, commits by the listed contributors, issues and pull requests, releases and signed commits add a little. Elyscope only reads the code, it never runs it.</p>
+          <p class="b-note">The agent buys only a verified real builder: a builder score of at least <span class="num">70</span>, a repo that clearly belongs to the project (it names the token address, the website or the X handle, or the token's own links point to it and it names the project), a GitHub account at least <span class="num">30</span> days old, not a fork without real work of its own, no LARP sign, and not flagged or removed here.</p>
+          <h3 class="p-mini">Re-checks every 6 hours</h3>
+          <ul class="b-rules" id="rules-recheck">
+            <li>Flagged: the repo went quiet (no commit for 14 days after the listing), contributors dropped, the repo was made private or deleted, the builder score fell under 60, the dev wallet sold more than 50% of its tokens, or the market cap fell more than 80% from the listing</li>
+            <li>Removed: the repo was deleted or its history rewritten to hide code, the dev wallet sold more than 90%, the liquidity was pulled, or the market cap fell more than 95%</li>
+            <li>A flagged builder goes back to active when the reasons clear. Removed is final unless a human resets it.</li>
+          </ul>
         </div>
       </section>
 
@@ -136,7 +150,7 @@
 
     <section class="panel t-about" aria-labelledby="h-about">
       <h2 class="p-label" id="h-about">How this list works</h2>
-      <p>A launch lands here only after it passes every on-chain check and the GitHub check finds a real builder behind it. Each entry shows what the checks found at the time of its check; listed builders are not re-checked yet. Numbers that are not known show as unknown, never as zero. Automated checks, not a guarantee.</p>
+      <p>A launch lands here only after it passes every on-chain check and the GitHub check finds a real builder behind it. Each entry shows what the checks found when it was listed, and every 6 hours a re-check reads the repo and the chain again: the status, its reason and the time of the last re-check are shown, with every status change in the history and on the Telegram bot. "What's in the repo" is read from the GitHub API and shown as text, as its owner wrote it. Numbers that are not known show as unknown, never as zero. The agent never buys a flagged or removed builder, and a position it already holds is not sold for it (it never sells at a loss). Automated checks, not a guarantee.</p>
     </section>
   </main>
 

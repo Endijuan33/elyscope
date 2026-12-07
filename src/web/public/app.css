@@ -570,6 +570,17 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .b-rules li::before { content: ""; position: absolute; left: 2px; top: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .b-note { font-size: 12px; color: var(--sub); margin-top: var(--s2); line-height: 1.5; }
 .b-why-label { font-weight: 650; }
+/* Builders List: status reason, last re-check, the repo snapshot and the history */
+.b-table .b-st-in { display: flex; flex-direction: column; gap: 2px; white-space: normal; min-width: 120px; max-width: 240px; }
+.b-table .b-st-why { color: #c9d8e0; overflow-wrap: anywhere; }
+.b-table .b-st-when { color: var(--sub); }
+.b-table tr.b-more td { padding-top: 0; border-top: 0; }
+.b-more-in { display: flex; flex-wrap: wrap; gap: 0 var(--s5); }
+.b-more-in .b-fold { min-width: 0; flex: 1 1 280px; }
+.b-repo { font-size: var(--fs-small); }
+.b-repo-top, .b-repo-readme { margin-top: var(--s2); color: #c9d8e0; overflow-wrap: anywhere; }
+.b-hist { margin: var(--s2) 0 0; padding: 0; list-style: none; font-size: var(--fs-small); }
+.b-hist li { padding: 2px 0; color: #c9d8e0; overflow-wrap: anywhere; }
 
 /* phones: each builder becomes a stacked card */
 @media (max-width: 759px) {
@@ -590,6 +601,9 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
   .b-table .r.b-links { grid-area: links; text-align: left; }
   .b-table .b-gh-in { flex-direction: row; flex-wrap: wrap; gap: 0 var(--s3); }
   .b-empty { padding: var(--s4) 14px; }
+  .b-table tbody tr.b-more { display: block; padding: 0 14px 12px; }
+  .b-table tr.b-more td { display: block; padding: 0; }
+  .b-table .b-st-in { align-items: flex-end; text-align: right; max-width: none; }
 }
 
 /* narrow phones: four nav links and the brand word do not fit side by side, the logo stays */

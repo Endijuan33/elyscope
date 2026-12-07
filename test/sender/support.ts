@@ -373,7 +373,35 @@ export interface SignalFixture {
   verdict: string | null;
   builderScore: number | null;
   githubUrl: string | null;
+  /** builder_facts JSON; by default a verified real builder (strong repo match, a 3-year-old account) for verdict ok. */
+  facts: string | null;
 }
+
+/** The real-builder buy gate switched off, to test the older verdict sizes on their own. */
+export const RELAXED_BUILDERS = {
+  recheckHours: 6,
+  quietDays: 14,
+  devSellFlagPct: 50,
+  devSellRemovePct: 90,
+  mcapDropFlagPct: 80,
+  mcapDropRemovePct: 95,
+  buyMinScore: 0,
+  buyRequireStrongMatch: false,
+  buyMinAccountAgeDays: 0,
+};
+
+/** builder_facts of a verified real builder: what the real-builder buy gate reads (evidence). */
+export const REAL_BUILDER_FACTS = JSON.stringify({
+  evidence: {
+    strongMatch: true,
+    strongWhy: ['the repo names the token address'],
+    ownerLogin: 'example',
+    ownerType: 'user',
+    ownerCreatedAt: '2023-01-01T00:00:00Z',
+    fork: false,
+    forkOk: true,
+  },
+});
 
 export function insertSignal(token: string, over: Partial<SignalFixture> = {}): void {
   const t = now();
@@ -386,16 +414,17 @@ export function insertSignal(token: string, over: Partial<SignalFixture> = {}): 
     verdict: 'ok',
     builderScore: 72,
     githubUrl: 'https://github.com/example/project',
+    facts: over.verdict === undefined || over.verdict === 'ok' ? REAL_BUILDER_FACTS : null,
     ...over,
   };
   db()
     .prepare(
       `insert into signals (token, name, symbol, scanned_at, onchain_status, onchain_score, onchain_reasons, checks_json, raw_json,
-         github_url, builder_score, builder_verdict, builder_reasons, builder_checked_at, updated_at)
-       values (?, ?, ?, ?, ?, ?, ?, '{}', '{}', ?, ?, ?, ?, ?, ?)
+         github_url, builder_score, builder_verdict, builder_reasons, builder_facts, builder_checked_at, updated_at)
+       values (?, ?, ?, ?, ?, ?, ?, '{}', '{}', ?, ?, ?, ?, ?, ?, ?)
        on conflict(token) do update set scanned_at = excluded.scanned_at, onchain_status = excluded.onchain_status,
          onchain_score = excluded.onchain_score, builder_verdict = excluded.builder_verdict, builder_score = excluded.builder_score,
-         builder_checked_at = excluded.builder_checked_at, updated_at = excluded.updated_at`,
+         builder_facts = excluded.builder_facts, builder_checked_at = excluded.builder_checked_at, updated_at = excluded.updated_at`,
     )
     .run(
       token.toLowerCase(),
@@ -409,6 +438,7 @@ export function insertSignal(token: string, over: Partial<SignalFixture> = {}): 
       s.verdict === null ? null : s.builderScore,
       s.verdict,
       s.verdict === null ? null : JSON.stringify(['4 contributors', 'commits over 3 months']),
+      s.verdict === null ? null : s.facts,
       s.verdict === null ? null : t,
       t,
     );

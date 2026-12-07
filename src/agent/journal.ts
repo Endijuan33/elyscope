@@ -81,7 +81,8 @@ interface DecisionKeyRow {
 
 export function lastDecision(token: string, dryRun: boolean): DecisionKeyRow | undefined {
   return db()
-    .prepare('select stage, action, reason from decisions where token = ? and dry_run = ? order by id desc limit 1')
+    // Builders List status lines (stage 'builders') are not agent decisions.
+    .prepare(`select stage, action, reason from decisions where token = ? and dry_run = ? and stage <> 'builders' order by id desc limit 1`)
     .get(token.toLowerCase(), flag(dryRun)) as DecisionKeyRow | undefined;
 }
 

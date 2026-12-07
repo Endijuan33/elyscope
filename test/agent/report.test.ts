@@ -152,6 +152,8 @@ describe('journal written by the agent loop', () => {
   it('the report matches direct SQL over what the loop wrote', async () => {
     const tokens = [S.TOKEN_A, S.TOKEN_B, S.TOKEN_C, S.TOKEN_D, S.TOKEN_E];
     for (const tk of tokens) S.market.add(tk);
+    // The verdict sizes on their own (the real-builder gate would refuse the weak builder).
+    S.setRisk({ builders: S.RELAXED_BUILDERS });
     S.insertSignal(S.TOKEN_A, { verdict: 'ok' });
     S.insertSignal(S.TOKEN_B, { verdict: 'red_flag' });
     S.insertSignal(S.TOKEN_C, { verdict: 'none', githubUrl: null });

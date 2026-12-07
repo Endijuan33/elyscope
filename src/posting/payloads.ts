@@ -44,6 +44,7 @@ const schemas: Record<PostKind, z.ZodTypeAny> = {
     builderReason: soft(text(500)),
     launchAgeSec: soft(finite),
     copyWallets: soft(z.number().int().positive()),
+    repoLines: soft(z.array(text(400)).max(3)),
     facts: soft(
       z.object({
         holders: finite.nullable().catch(null),
@@ -116,6 +117,15 @@ const schemas: Record<PostKind, z.ZodTypeAny> = {
   alert: z.object({
     level: z.enum(['info', 'warn', 'error']),
     message: text(4000).min(1),
+  }),
+  builders: z.object({
+    token: address,
+    name: text(400).nullable(),
+    symbol: text(200).nullable(),
+    from: z.enum(['active', 'flagged', 'removed']).nullable(),
+    to: z.enum(['active', 'flagged', 'removed']),
+    reason: text(600),
+    githubUrl: text(500).nullable(),
   }),
 };
 

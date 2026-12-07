@@ -55,7 +55,7 @@ export function dryrunStats(from: number, to: number): DryrunStats {
   }
 
   const evaluatedTokens = (
-    d.prepare(`select count(distinct token) n from decisions where ${WIN} and token is not null`).get(from, to) as { n: number }
+    d.prepare(`select count(distinct token) n from decisions where ${WIN} and token is not null and stage <> 'builders'`).get(from, to) as { n: number }
   ).n;
   const waitingForBuilderTokens = (
     d

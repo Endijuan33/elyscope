@@ -13,12 +13,13 @@
  *      then the copy-trade candidates (src/agent/copy.ts; off unless risk.copyTrade.enabled).
  */
 import { formatEther } from 'viem';
+import { listStatus } from '../builder/list.js';
 import { config } from '../config.js';
 import { kvSet, now } from '../db.js';
 import { capitalInWei, openPositionCount, parkedPositionCount, realizedPnlWeiSince, walletBalanceWei } from '../ledger.js';
 import { errMsg, logger, redact } from '../log.js';
 import { hypeUsd } from '../price.js';
-import { loadRisk, type Risk } from '../risk.js';
+import { buildersConfig, loadRisk, type Risk } from '../risk.js';
 import { liveAllowedNow } from '../sender.js';
 import { isKilled, isPaused } from '../state.js';
 import { startOfDay } from '../time.js';
@@ -79,6 +80,9 @@ function inputsKey(sig: SignalRow, risk: Risk, dryRun: boolean): string {
     risk.buyWithoutGithub,
     risk.noGithubSizePct,
     risk.weakBuilderSizePct,
+    JSON.stringify(buildersConfig(risk)),
+    // A Builders List status change (flagged, removed, back to active) re-opens the decision.
+    listStatus(sig.token)?.status ?? '',
   ].join('|');
 }
 

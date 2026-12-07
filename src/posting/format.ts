@@ -302,6 +302,18 @@ function builderTelegram(b: SignalView['builder']): string[] {
 export interface SignalExtras {
   xUrl?: string | null;
   launchAgeSec?: number | null;
+  /** What the repo contains (src/builder/snapshot.ts repoLines): untrusted repo text, escaped here. */
+  repoLines?: string[] | null;
+}
+
+/** The repo snapshot lines (untrusted repo text): cleaned, defanged, escaped, at most 3. */
+function repoSnapshotLines(lines: string[] | null | undefined): string[] {
+  return (Array.isArray(lines) ? lines : [])
+    .filter((l): l is string => typeof l === 'string')
+    .map((l) => cleanText(l, 200))
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((l) => `<i>${t(l)}</i>`);
 }
 
 export function formatSignal(v: SignalView, ctx: FormatContext, extra: SignalExtras = {}): Formatted {
@@ -322,6 +334,7 @@ export function formatSignal(v: SignalView, ctx: FormatContext, extra: SignalExt
     [mcap, launchLine(extra.launchAgeSec), ...factLines(v.numbers)],
     [`<b>On-chain: ${e(v.onchain.status)}, score ${e(score)}</b>`, ...onchainReasons.map((r) => `${BULLET} ${t(r)}`)],
     builderTelegram(v.builder),
+    repoSnapshotLines(extra.repoLines),
     [`<i>${TG_FOOTER}</i>`],
   );
 
@@ -385,7 +398,7 @@ export function formatCall(p: CallPayload, ctx: FormatContext): Formatted {
     [`${MARK.call} <b>Call: the agent is buying ${e(label)}</b>`, `<code>${e(token)}</code>`],
     [copied ? `<b>${e(copied)}</b>` : null, `Size: ${e(hype(p.sizeHype))} HYPE${e(usd)}`, entry ? `Entry market cap: ${e(entry)}` : null, launchLine(p.launchAgeSec)],
     [`<b>On-chain score: ${e(String(p.onchainScore))}/100</b>`, ...factLines(p.facts)],
-    [builderHead, reason ? `${BULLET} ${t(reason)}` : null, repoLine(github)],
+    [builderHead, reason ? `${BULLET} ${t(reason)}` : null, repoLine(github), ...repoSnapshotLines(p.repoLines)],
     [p.dryRun ? '<i>Dry run: simulated trade, no transaction is sent.</i>' : null],
     [`<i>${TG_FOOTER}</i>`],
   );

@@ -21,7 +21,10 @@ import { collectFacts, listOwnerRepos, type BuilderFacts } from './collect.js';
 import { discoverRepo, projectWebsite, type Discovery, type PageFetcher } from './discover.js';
 import { GithubError, githubState, githubToken } from './github.js';
 import { pickBest, type RepoRef } from './links.js';
+import { collectLarpFacts } from './larp.js';
+import { listBuilder } from './list.js';
 import { scoreBuilder, type BuilderVerdict } from './score.js';
+import { buildSnapshot } from './snapshot.js';
 
 const log = logger('builder');
 
@@ -62,7 +65,9 @@ function factsSummary(f: BuilderFacts): Record<string, unknown> {
   return {
     repoStatus: f.repoStatus,
     repo: f.repo,
-    commits: f.commits ? { sampled: f.commits.items.length, lastPage: f.commits.lastPage, newest: f.commits.items[0]?.committerDate ?? null } : null,
+    commits: f.commits
+      ? { sampled: f.commits.items.length, lastPage: f.commits.lastPage, newest: f.commits.items[0]?.committerDate ?? null, headSha: f.commits.items[0]?.sha ?? null }
+      : null,
     contributors: f.contributors?.slice(0, 10) ?? null,
     users: f.users,
     readme: f.readme ? { size: f.readme.size } : null,
@@ -72,7 +77,44 @@ function factsSummary(f: BuilderFacts): Record<string, unknown> {
     releases: f.releases?.length ?? null,
     ci: f.ci,
     compare: f.compare,
+    owner: f.owner ? { login: f.owner.login, type: f.owner.type, createdAt: f.owner.createdAt } : null,
+    issues: f.issues ? f.issues.length : null,
+    languages: f.languages ? Object.keys(f.languages).length : null,
     failed: f.failed,
+  };
+}
+
+/**
+ * What the agent's real-builder buy gate reads (src/agent/gate.ts realBuilderGate),
+ * stored as builder_facts.evidence: the strong match, the owner account and
+ * whether a fork has real work of its own.
+ */
+export interface BuyEvidence {
+  strongMatch: boolean;
+  strongWhy: string[];
+  ownerLogin: string | null;
+  ownerType: 'user' | 'org' | null;
+  /** ISO time the GitHub owner account was created, null when unknown. */
+  ownerCreatedAt: string | null;
+  fork: boolean;
+  /** False for a fork without enough own commits (fewer than 10). */
+  forkOk: boolean;
+  /** The first LARP reason ("LARP: README only, no code"), null when the repo shows no LARP sign. */
+  larp: string | null;
+}
+
+export function buyEvidence(f: BuilderFacts, checks: ReturnType<typeof evaluateBuilder>): BuyEvidence {
+  const m = checks.matches.value as { strong?: unknown; strongWhy?: unknown } | null;
+  const o = f.owner ?? null;
+  return {
+    strongMatch: checks.matches.pass === true && !!m && m.strong === true,
+    strongWhy: m && Array.isArray(m.strongWhy) ? m.strongWhy.map(String) : [],
+    ownerLogin: o?.login ?? null,
+    ownerType: o ? (o.type === 'Organization' ? 'org' : 'user') : null,
+    ownerCreatedAt: o?.createdAt || null,
+    fork: f.repo?.fork === true,
+    forkOk: !(f.repo?.fork === true && checks.fork.pass !== true),
+    larp: checks.larp.red ? checks.larp.reason : null,
   };
 }
 
@@ -95,6 +137,8 @@ export interface BuilderInput {
   links: ApiLinks | null;
   /** Unix seconds of the launch, null when unknown. */
   launchedAt: number | null;
+  /** The token contract address, when it has one (a repo that names it is a strong match). */
+  token?: string | null;
 }
 
 /** A builder outcome with the facts to store next to it. */
@@ -121,6 +165,9 @@ export async function checkBuilderLinks(input: BuilderInput, opts: { fetchPage?:
     launchedAt: input.launchedAt,
     nowSec: at,
     websiteHost: site ? site.hostname.replace(/^www\./, '') : null,
+    tokenAddress: input.token ? input.token.toLowerCase() : null,
+    linkSource: null,
+    claims: input.links?.description ? input.links.description.slice(0, 2000) : null,
   };
 
   if (!d.chosen && !d.owner) {
@@ -159,6 +206,7 @@ export async function checkBuilderLinks(input: BuilderInput, opts: { fetchPage?:
       }
     }
     const ref = repoRef!;
+    ctx.linkSource = ref.source;
     const facts = await collectFacts(ref.owner, ref.repo!);
     const out = { githubUrl: ref.url, githubSource: ref.source, githubOthers: d.others };
     const core = facts.repo && (facts.commits === null || facts.contributors === null || facts.tree === null) && facts.failed.length;
@@ -168,13 +216,18 @@ export async function checkBuilderLinks(input: BuilderInput, opts: { fetchPage?:
         { discovery, facts: factsSummary(facts) },
       );
     }
-    const checks = evaluateBuilder(facts, ctx);
+    // LARP: the obvious upstream (package.json, README) compared file by file; unknown on any failure.
+    const larp = await collectLarpFacts(facts).catch(() => null);
+    const checks = evaluateBuilder(facts, ctx, larp);
     const s = scoreBuilder(checks);
     return done({ ...out, verdict: s.verdict, score: s.score, reasons: s.reasons, retryable: false }, {
       discovery,
       context: ctx,
       facts: factsSummary(facts),
       checks,
+      evidence: buyEvidence(facts, checks),
+      larp: { hits: (checks.larp.value as { hits?: unknown } | null)?.hits ?? [], upstream: larp?.upstream?.fullName ?? null, packageName: larp?.packageName ?? null },
+      snapshot: buildSnapshot(facts, at),
       github: githubState(),
     });
   } catch (e) {
@@ -207,6 +260,14 @@ export async function runBuilderCheck(tokenIn: Address | string, opts: BuilderOp
       at,
     };
     saveBuilder(token, rec);
+    // A verified builder (on-chain pass, verdict ok, GitHub link) enters the Builders List once.
+    if (o.verdict === 'ok' && o.githubUrl) {
+      try {
+        listBuilder(token, at);
+      } catch (e) {
+        log.error('builders list insert failed', { token, error: errMsg(e) });
+      }
+    }
     return o;
   };
 
@@ -226,7 +287,7 @@ export async function runBuilderCheck(tokenIn: Address | string, opts: BuilderOp
   }
 
   const r = await checkBuilderLinks(
-    { name: card.name, symbol: card.symbol, links: card.links, launchedAt: launch?.launched_at ?? card.launchedAt ?? null },
+    { name: card.name, symbol: card.symbol, links: card.links, launchedAt: launch?.launched_at ?? card.launchedAt ?? null, token },
     { fetchPage: opts.fetchPage, nowSec: at },
   );
   return finish(r.outcome, r.facts);

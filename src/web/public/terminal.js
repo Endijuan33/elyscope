@@ -358,6 +358,11 @@
     const when = 'bought ' + E.ago(p.openedAt);
     const notes = [];
     if (p.status === 'parked') notes.push(h('p', { class: 'hc-note tone-warn', text: 'Parked, waits for 3x. It takes no slot and is never sold at a loss.' }));
+    if (p.builderStatus === 'removed' || p.builderStatus === 'flagged') {
+      const why = p.builderStatusReason ? ': ' + E.plain(p.builderStatusReason) : '';
+      const head = p.builderStatus === 'removed' ? 'Builder removed from the Builders List' : 'Builder flagged on the Builders List';
+      notes.push(h('p', { class: 'hc-note ' + (p.builderStatus === 'removed' ? 'tone-bad' : 'tone-warn'), text: E.WARN_SIGN + ' ' + head + why + '. Not sold for it: the agent never sells at a loss and still waits for 3x.' }));
+    }
     if (p.status === 'moonbag') {
       notes.push(h('p', { class: 'hc-note', text: 'Sold enough at 3x to take out the initial + 10%' + (known(p.proceedsHype) ? ' (' + E.hype(p.proceedsHype, 3) + ' back)' : '') + '. Kept ' + E.fmtDec(p.tokensLeft, 0) + ' tokens.' }));
     }
@@ -382,7 +387,7 @@
     const held = (st.positions && st.positions.held) || [];
     $('pos-count').textContent = held.length ? String(held.length) : '';
     if (!held.length) {
-      box.appendChild(h('p', { class: 'p-empty hold-empty', text: 'The agent holds nothing right now. It buys only fresh on-chain passes with a confirmed GitHub builder, $10 each, never without GitHub and never with a builder red flag.' }));
+      box.appendChild(h('p', { class: 'p-empty hold-empty', text: 'The agent holds nothing right now. It buys only tokens with a verified real builder (score 70+, repo matches the project, account 30+ days), $10 each, never without GitHub and never with a builder red flag.' }));
       return;
     }
     for (const p of held) box.appendChild(holdingCard(p));
@@ -811,7 +816,7 @@
     const box = E.clear($('trades'));
     const list = (data && data.trades) || [];
     $('trades-count').textContent = String(list.length);
-    if (!list.length) return empty(box, 'No trades yet. The agent buys only fresh on-chain passes with a confirmed GitHub builder, $10 each within hard limits, after the call is posted.');
+    if (!list.length) return empty(box, 'No trades yet. The agent buys only tokens with a verified real builder (score 70+, repo matches the project, account 30+ days), $10 each within hard limits, after the call is posted.');
     for (const t of list) {
       const buy = t.side === 'buy';
       const title = [h('span', { class: 'side ' + (buy ? 'buy' : 'sell'), text: buy ? 'Buy' : 'Sell' }), ' ', E.tokenLabel(t.name, t.symbol, t.token)];
@@ -898,7 +903,7 @@
 
   // ---- journal, burns, settlements, capital, addresses
 
-  const JOURNAL_TONE = { bought: 'tone-good', buy_sent: 'tone-good', sold: 'tone-eye', holding: 'tone-accent', planned: 'tone-warn', not_bought: 'tone-muted', waiting: 'tone-muted', buy_failed: 'tone-bad', sale_not_sent: 'tone-bad', stopped: 'tone-bad' };
+  const JOURNAL_TONE = { bought: 'tone-good', buy_sent: 'tone-good', sold: 'tone-eye', holding: 'tone-accent', planned: 'tone-warn', not_bought: 'tone-muted', waiting: 'tone-muted', buy_failed: 'tone-bad', sale_not_sent: 'tone-bad', stopped: 'tone-bad', builders: 'tone-warn' };
 
   /** One line per buy attempt (and per exit): only a sent buy reads Bought. */
   function renderDecisions(data) {

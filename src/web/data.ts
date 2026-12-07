@@ -15,7 +15,9 @@ import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
 import { asVerdict, extractNumbers, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
 import { cleanText, defang, isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
 import { hypeUsd } from '../price.js';
-import { loadRisk } from '../risk.js';
+import { buildersConfig, loadRisk } from '../risk.js';
+import { builderListStatuses, statusHistory, type BuilderListRow } from '../builder/list.js';
+import { ciWord, parseSnapshot } from '../builder/snapshot.js';
 import { isKilled, isPaused } from '../state.js';
 import { liveMarket, marketMultiple, safeXUrl, type FeedToken } from './live-market.js';
 import { copyWalletsByPosition } from './copy-data.js';
@@ -670,49 +672,100 @@ function recentlyNotListed(limit: number): NotListedRow[] {
   });
 }
 
+/** A stored repo snapshot for the public page: every string re-cleaned (repo text is untrusted). */
+function snapshotJson(raw: string | null): Record<string, unknown> | null {
+  const snap = parseSnapshot(raw);
+  if (!snap) return null;
+  const str = (v: unknown, max: number): string | null => (typeof v === 'string' ? publicText(v, max) : null);
+  const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return {
+    repo: str(snap.repo, 140),
+    at: n(snap.at),
+    languages: Array.isArray(snap.languages)
+      ? snap.languages.slice(0, 6).map((l) => ({ name: str(l.name, 30), pct: n(l.pct) })).filter((l) => l.name && l.pct !== null)
+      : null,
+    top: Array.isArray(snap.top) ? snap.top.slice(0, 24).map((x) => ({ name: str(x.name, 60), dir: x.dir === true })).filter((x) => x.name) : null,
+    topMore: n(snap.topMore) ?? 0,
+    sizeKb: n(snap.sizeKb),
+    readme: str(snap.readme, 400),
+    commits: snap.commits.slice(0, 5).map((c) => ({ message: str(c.message, 90), date: typeof c.date === 'string' && Number.isFinite(Date.parse(c.date)) ? Math.floor(Date.parse(c.date) / 1000) : null, author: str(c.author, 40) })),
+    commitsTotal: snap.commitsTotal && n(snap.commitsTotal.n) !== null ? { n: snap.commitsTotal.n, exact: snap.commitsTotal.exact === true } : null,
+    lastCommitAt: n(snap.lastCommitAt),
+    stars: n(snap.stars),
+    forks: n(snap.forks),
+    openIssues: n(snap.openIssues),
+    license: str(snap.license, 40),
+    latestRelease: snap.latestRelease ? { tag: str(snap.latestRelease.tag, 40), at: snap.latestRelease.at && Number.isFinite(Date.parse(snap.latestRelease.at)) ? Math.floor(Date.parse(snap.latestRelease.at) / 1000) : null } : null,
+    ci: ciWord(snap.ci),
+  };
+}
+
+/**
+ * /builders.json: the Elysium Builders List (builders_list, src/builder/list.ts) with each
+ * builder's status from the scheduled re-checks, its status history and what its repo
+ * contains. Statuses: active, flagged (a warning sign, can clear), removed (final).
+ */
 export function buildersJson(limit = 100, notListedLimit = 6) {
-  const rows = (
-    db()
-      .prepare(
-        `select * from signals where onchain_status = 'pass' and builder_verdict = 'ok' and coalesce(github_url, '') <> ''
-         order by coalesce(builder_checked_at, scanned_at) desc, token asc`,
-      )
-      .all() as SignalRow[]
-  ).filter(isVerifiedBuilder);
+  const listed = db()
+    .prepare(`select * from builders_list order by case status when 'active' then 0 when 'flagged' then 1 else 2 end, listed_at desc, token asc`)
+    .all() as BuilderListRow[];
+  const rows = listed.filter((r) => safeGithubUrl(r.github_url) !== null);
   const c = signalCounts();
-  const counters: Counters = {
+  const byStatus = (st: string): number => rows.filter((r) => r.status === st).length;
+  const counters: Counters & { active: number; flagged: number; removed: number } = {
     scanned: c.scanned,
     passed: c.passed,
     didNotPass: c.refused + c.skipped,
     buildersVerified: rows.length,
     signals: c.signals,
+    active: byStatus('active'),
+    flagged: byStatus('flagged'),
+    removed: byStatus('removed'),
   };
-  const pools = dexscreenerLinks(rows.slice(0, limit).map((r) => r.token));
-  const xLinks = storedXLinks(rows.slice(0, limit).map((r) => r.token));
-  const calls = callMarketCaps(rows.slice(0, limit).map((r) => r.token));
-  const builders = rows.slice(0, limit).map((row) => {
-    const v = signalView(row);
-    const m = marketNow(v.token, v.numbers.marketCapUsd, calls.get(v.token) ?? null);
+  const shown = rows.slice(0, limit);
+  const tokens = shown.map((r) => r.token);
+  const sigs = new Map(
+    (db().prepare('select * from signals where token in (select value from json_each(?))').all(JSON.stringify(tokens)) as SignalRow[]).map((r) => [r.token, r]),
+  );
+  const pools = dexscreenerLinks(tokens);
+  const xLinks = storedXLinks(tokens);
+  const calls = callMarketCaps(tokens);
+  const history = statusHistory(tokens, 10);
+  const builders = shown.map((row) => {
+    const sig = sigs.get(row.token);
+    const v = sig ? signalView(sig) : null;
+    const scanCap = v?.numbers.marketCapUsd ?? row.base_mcap_usd ?? null;
+    const m = marketNow(row.token, scanCap, calls.get(row.token) ?? null);
+    const name = safeName(row.name, 60);
+    const symbol = safeName(row.symbol?.replace(/^\$+/, ''), 20);
     return {
-      token: v.token,
-      name: v.name,
-      symbol: v.symbol,
-      githubUrl: v.builder.githubUrl,
-      xUrl: xProfileUrl(row.builder_facts) ?? xUrlOf(v.token, xLinks),
-      marketCapUsd: v.numbers.marketCapUsd ?? UNKNOWN,
+      token: row.token,
+      name,
+      symbol,
+      githubUrl: safeGithubUrl(row.github_url),
+      xUrl: safeXUrl(row.x_url) ?? (sig ? xProfileUrl(sig.builder_facts) : null) ?? xUrlOf(row.token, xLinks),
+      marketCapUsd: scanCap ?? UNKNOWN,
       marketCapNowUsd: m.marketCapNowUsd,
       callMarketCapUsd: m.callMarketCapUsd,
       multipleBase: m.multipleBase,
       multiple: m.multiple,
       mcapNowAt: m.mcapNowAt,
       peakMultiple: m.peakMultiple,
-      onchainScore: v.onchain.score ?? UNKNOWN,
-      builderScore: v.builder.score ?? UNKNOWN,
-      checkedAt: v.builder.checkedAt ?? UNKNOWN,
-      evidence: publicText(v.builder.reasons[0], 160) ?? UNKNOWN,
-      status: 'active' as const,
-      montraUrl: montraTokenUrl(v.token),
-      dexscreenerUrl: pools.get(v.token) ?? null,
+      onchainScore: row.onchain_score ?? UNKNOWN,
+      builderScore: row.builder_score ?? UNKNOWN,
+      currentBuilderScore: row.current_score ?? UNKNOWN,
+      checkedAt: row.checked_at ?? row.listed_at,
+      listedAt: row.listed_at,
+      evidence: publicText(row.evidence, 160) ?? UNKNOWN,
+      status: row.status,
+      statusReason: publicText(row.status_reason, 300),
+      statusAt: row.status_at,
+      lastRecheckedAt: row.rechecked_at ?? UNKNOWN,
+      nextCheckAt: row.status === 'removed' ? null : row.next_check_at,
+      history: (history.get(row.token) ?? []).map((h) => ({ at: h.at, from: h.from_status, to: h.to_status, reason: publicText(h.reason, 300) ?? UNKNOWN })),
+      repo: snapshotJson(row.snapshot_json),
+      montraUrl: montraTokenUrl(row.token),
+      dexscreenerUrl: pools.get(row.token) ?? null,
     };
   });
   return {
@@ -720,9 +773,19 @@ export function buildersJson(limit = 100, notListedLimit = 6) {
     count: builders.length,
     counters,
     liveMarket: liveMarketInfo(),
+    recheckHours: recheckHoursOrNull(),
     builders,
     notListed: recentlyNotListed(notListedLimit),
   };
+}
+
+/** How often listed builders are re-checked (risk.builders.recheckHours), null when the config is unreadable. */
+function recheckHoursOrNull(): number | null {
+  try {
+    return buildersConfig(loadRisk()).recheckHours;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1722,6 +1785,8 @@ function limitsJson() {
       weakBuilderSizePct: r.weakBuilderSizePct,
       maxSellImpactPct: r.maxSellImpactPct,
       buyMaxSignalAgeSec: r.buyMaxSignalAgeSec,
+      /** The real-builder buy gate and the Builders List re-checks (risk.builders, with defaults). */
+      builders: buildersConfig(r),
       exits: r.exits,
       /** Exits before this time (unix seconds) followed the older rules: stop loss -35%, trailing stop, liquidity break. */
       exitRulesSince: EXIT_RULES_SINCE,
@@ -1792,7 +1857,13 @@ export async function stateJson() {
   const quoteById = new Map(held.map((p, i) => [p.id, quotes[i] ?? null]));
 
   const ctx = holdingContext([...held, ...closedRows], mode);
-  const heldJson = held.map((p) => holdingJson(p, quoteById.get(p.id) ?? null, usdNow, ctx));
+  // A builder flagged or removed on the Builders List: shown with a warning, never sold for it (never at a loss).
+  const listed = builderListStatuses(held.map((p) => p.token));
+  const heldJson = held.map((p) => {
+    const j = holdingJson(p, quoteById.get(p.id) ?? null, usdNow, ctx);
+    const ls = listed.get(p.token.toLowerCase());
+    return ls && ls.status !== 'active' ? { ...j, builderStatus: ls.status, builderStatusReason: publicText(ls.reason, 200) } : j;
+  });
   // Open and parked positions: both still hold their tokens and wait for the take-profit.
   const positions = heldJson.filter((p) => p.status === 'open' || p.status === 'parked');
   const moonbags = heldJson.filter((p) => p.status === 'moonbag');

@@ -47,6 +47,7 @@ vi.mock('../../src/chain.js', async (importOriginal) => {
   return { ...actual, publicClient: chain };
 });
 
+import { syncBuildersList } from '../../src/builder/list.js';
 import { db, now, useTestDb } from '../../src/db.js';
 import { setHypeUsdForTest } from '../../src/price.js';
 import { isSiteSignal, isVerifiedBuilder, notListedReason, plainReason, positionPnl, pulseJson, shownOnchainScore } from '../../src/web/data.js';
@@ -277,6 +278,7 @@ describe('JSON endpoints', () => {
     const own = await start({ cacheTtlMs: 0 });
     const facts = db().prepare('select builder_facts from signals where token = ?').get(T.good) as { builder_facts: string | null };
     db().prepare('update signals set builder_facts = ? where token = ?').run(JSON.stringify({ context: { handle: 'zelysium_labs' } }), T.good);
+    syncBuildersList();
     try {
       const j = JSON.parse((await call(own.port, '/builders.json')).body);
       // nasty is 'ok' but its link is javascript:, redFlag/unknown/noGithub are not 'ok'.
@@ -295,7 +297,7 @@ describe('JSON endpoints', () => {
       });
       expect(typeof j.builders[0].checkedAt).toBe('number');
       // didNotPass = refused + skipped on chain only: a pass without GitHub may be bought, it is not a skip.
-      expect(j.counters).toEqual({ scanned: 7, passed: 6, didNotPass: 1, buildersVerified: 1, signals: 2 });
+      expect(j.counters).toEqual({ scanned: 7, passed: 6, didNotPass: 1, buildersVerified: 1, signals: 2, active: 1, flagged: 0, removed: 0 });
       // Recently checked, not listed: every pass whose builder check is stored but did not make the list.
       expect(j.notListed.map((r: { token: string; verdict: string; why: string }) => [r.token, r.verdict, r.why])).toEqual([
         [T.noGithub, 'none', 'no GitHub link found'],
@@ -319,6 +321,8 @@ describe('JSON endpoints', () => {
       expect(JSON.stringify(j.notListed)).not.toMatch(/github api failed|javascript:/);
       // A stored handle that is not a plain X handle never becomes a link.
       db().prepare('update signals set builder_facts = ? where token = ?').run(JSON.stringify({ context: { handle: 'evil.example/x' } }), T.good);
+      db().prepare('delete from builders_list where token = ?').run(T.good);
+      syncBuildersList();
       expect(JSON.parse((await call(own.port, '/builders.json')).body).builders[0].xUrl).toBeNull();
       expectNoSecrets(await call(own.port, '/builders.json'), '/builders.json');
     } finally {

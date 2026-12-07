@@ -9,6 +9,8 @@
  *   a reply) when X_ENABLED.
  * - exit, buyback, settlement: the bot subscribers and the optional extra chat.
  * - alert: the owner's private chat (TELEGRAM_OWNER_ID) only, never a subscriber.
+ * - builders (a Builders List status change): the bot subscribers and the optional
+ *   extra chat, never X; at most posting.maxPostsPerHour an hour, deduped per ref.
  *
  * Gates, in order: payload check, PAUSED (signal, call, recap), KILL (call: no buy
  * can follow), the stored-row gate for signals (on-chain pass, min score, builder
@@ -41,6 +43,7 @@ import {
   htmlToPlain,
   type Formatted,
 } from './format.js';
+import { formatBuildersUpdate, storedRepoLines } from './builders-update.js';
 import { validatePayload } from './payloads.js';
 import { signalView, type SignalRow } from './signal-view.js';
 import { countPostsSince, findPost, recordPost, type Channel } from './store.js';
@@ -182,7 +185,7 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
       if (!v.builder.githubUrl) return refuse(kind, ref, 'no GitHub link: signals need one');
       if (v.builder.verdict === 'red_flag') return refuse(kind, ref, 'builder red flag: never posted as a signal');
       const facts = storedTokenFacts(ref);
-      msg = formatSignal(v, ctx, { xUrl: facts.xUrl, launchAgeSec: launchAgeSec(facts.launchedAt, now()) });
+      msg = formatSignal(v, ctx, { xUrl: facts.xUrl, launchAgeSec: launchAgeSec(facts.launchedAt, now()), repoLines: storedRepoLines(ref, now()) });
       break;
     }
     case 'call':
@@ -211,6 +214,9 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
     case 'alert':
       msg = formatAlert(payload as PayloadByKind['alert']);
       break;
+    case 'builders':
+      msg = formatBuildersUpdate(payload as PayloadByKind['builders'], ctx);
+      break;
     default:
       return refuse(kind, ref, `unknown kind ${String(kind)}`, 'warn');
   }
@@ -231,15 +237,16 @@ async function deliverFormatted(kind: PostKind, ref: string, msg: Formatted, dry
   const xDone = !wantX || !!findPost(kind, ref, 'x', dryRun);
   if (tgDone && xDone) return refuse(kind, ref, 'duplicate');
 
-  if (kind === 'signal' && !tgDone) {
+  if ((kind === 'signal' || kind === 'builders') && !tgDone) {
     let maxPerHour: number;
     try {
       maxPerHour = loadRisk().posting.maxPostsPerHour;
     } catch (err) {
       return refuse(kind, ref, `risk config invalid: ${errMsg(err)}`, 'warn');
     }
-    if (countPostsSince('signal', 'telegram', dryRun, now() - 3600) >= maxPerHour) {
-      return refuse(kind, ref, `rate limited: ${maxPerHour} signal posts per hour`);
+    // Builders List updates have their own hourly budget, the same size as the signals'.
+    if (countPostsSince(kind, 'telegram', dryRun, now() - 3600) >= maxPerHour) {
+      return refuse(kind, ref, `rate limited: ${maxPerHour} ${kind === 'signal' ? 'signal' : 'Builders List'} posts per hour`);
     }
   }
 

@@ -1,0 +1,7 @@
+{
+ "name": "package.json",
+ "path": "package.json",
+ "type": "file",
+ "encoding": "base64",
+ "content": "ewogICJuYW1lIjogInByb29mb2ZyZWFsIiwKICAidmVyc2lvbiI6ICIwLjEuMCIsCiAgInByaXZhdGUiOiB0cnVlLAogICJzY3JpcHRzIjogewogICAgImRldiI6ICJuZXh0IGRldiIKICB9Cn0="
+}

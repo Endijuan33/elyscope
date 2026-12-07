@@ -38,11 +38,11 @@
    "etag": "W/\"b74db0dce6b1885ad454b0b88f18af57e4893e1f9bc67040220804229e0d9fdd\"",
    "link": "<https://api.github.com/repositories/621468200/releases?per_page=10&page=2>; rel=\"next\", <https://api.github.com/repositories/621468200/releases?per_page=10&page=5>; rel=\"last\""
   },
-  "/repos/hyperliquid-dex/hyperliquid-python-sdk/actions/runs?branch=master&per_page=1": {
+  "/repos/hyperliquid-dex/hyperliquid-python-sdk/actions/runs?branch=master&per_page=5": {
    "file": "runs.json",
    "status": 200,
    "etag": "W/\"4d0eafee47627aaf0dc08d613bb3e19d8aea7e0366776d74fc03c85427f592a3\"",
-   "link": "<https://api.github.com/repositories/621468200/actions/runs?branch=master&per_page=1&page=2>; rel=\"next\", <https://api.github.com/repositories/621468200/actions/runs?branch=master&per_page=1&page=16>; rel=\"last\""
+   "link": "<https://api.github.com/repositories/621468200/actions/runs?branch=master&per_page=5&page=2>; rel=\"next\", <https://api.github.com/repositories/621468200/actions/runs?branch=master&per_page=5&page=16>; rel=\"last\""
   },
   "/users/dbast": {
    "file": "user_dbast.json",

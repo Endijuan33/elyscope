@@ -38,7 +38,7 @@
    "etag": "\"74d1db57f0fec3481bb6b4d9bcdc020d656635ec6c53ee589d27a8831cbbe280\"",
    "link": null
   },
-  "/repos/s1reyash/solana-pnl-tracker/actions/runs?branch=main&per_page=1": {
+  "/repos/s1reyash/solana-pnl-tracker/actions/runs?branch=main&per_page=5": {
    "file": "runs.json",
    "status": 200,
    "etag": "W/\"dc5864ef80e55fb50acc1a5184a45b709e3072cd6fa8ca26336e7d643eb57a2c\"",

@@ -299,19 +299,30 @@
   }
 
   /** What the agent buys and how much, from the live limits. */
+  /** "a verified real builder (score 70+, repo matches the project, account 30+ days)" from the live limits. */
+  function realBuilderText(b) {
+    const parts = [];
+    if (b.buyMinScore > 0) parts.push('score ' + b.buyMinScore + '+');
+    if (b.buyRequireStrongMatch) parts.push('repo matches the project');
+    if (b.buyMinAccountAgeDays > 0) parts.push('account ' + b.buyMinAccountAgeDays + '+ days');
+    return 'a verified real builder' + (parts.length ? ' (' + parts.join(', ') + ')' : '');
+  }
+
   function buyRulesText(lim) {
     if (!lim || isUnknown(lim)) return '';
     const max = dollars(lim.maxTradeUsd);
+    const b = lim.builders && typeof lim.builders === 'object' ? lim.builders : { buyMinScore: 70, buyRequireStrongMatch: true, buyMinAccountAgeDays: 30 };
     const noGh = lim.buyWithoutGithub && lim.noGithubSizePct > 0 ? dollars((lim.maxTradeUsd * lim.noGithubSizePct) / 100) : null;
     const weak = lim.weakBuilderSizePct > 0 ? dollars((lim.maxTradeUsd * Math.min(lim.weakBuilderSizePct, 100)) / 100) : null;
     const mins = typeof lim.buyMaxSignalAgeSec === 'number' ? Math.round(lim.buyMaxSignalAgeSec / 60) : null;
-    const what =
-      !noGh && !weak
-        ? 'only fresh on-chain passes with a confirmed GitHub builder (ok), ' + max + ' each. Never without GitHub, never a weak builder'
-        : max +
-          ' when the GitHub check confirms a builder (ok)' +
-          (weak ? ', ' + weak + ' for a weak builder' : ', nothing for a weak builder') +
-          (noGh ? ', ' + noGh + ' for any other fresh on-chain pass' : ', nothing without GitHub');
+    // A minimum builder score above the ok line leaves no buy for a weak builder or a pass without GitHub.
+    const strict = b.buyMinScore >= 60 || (!noGh && !weak);
+    const what = strict
+      ? 'only fresh on-chain passes with ' + realBuilderText(b) + ', ' + max + ' each. Never without GitHub, never a flagged or removed builder'
+      : max +
+        ' when the GitHub check confirms a builder (ok)' +
+        (weak ? ', ' + weak + ' for a weak builder' : ', nothing for a weak builder') +
+        (noGh ? ', ' + noGh + ' for any other fresh on-chain pass' : ', nothing without GitHub');
     return (
       'Buys: ' +
       what +
@@ -530,6 +541,7 @@
     exitRulesText,
     oldRulesNote,
     X_TITLE,
+    WARN_SIGN: WARN,
     activityRow,
     scannerLine,
     getJson,

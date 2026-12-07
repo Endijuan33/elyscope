@@ -49,6 +49,17 @@
     "sizeUsd": 5,
     "topN": 20
   },
+  "builders": {
+    "recheckHours": 6,
+    "quietDays": 14,
+    "devSellFlagPct": 50,
+    "devSellRemovePct": 90,
+    "mcapDropFlagPct": 80,
+    "mcapDropRemovePct": 95,
+    "buyMinScore": 70,
+    "buyRequireStrongMatch": true,
+    "buyMinAccountAgeDays": 30
+  },
   "launch": { "maxFirstBuyHype": 0 },
   "testTrade": { "maxHype": 0.05 },
   "timezone": "Africa/Tunis"

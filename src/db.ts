@@ -435,6 +435,73 @@ create table if not exists copy_buys (
 );
 `;
 
+/**
+ * The Elysium Builders List (src/builder/list.ts), added 2026-12-07: every token
+ * that passed on chain with builder verdict ok, its status (active, flagged,
+ * removed) from the scheduled re-checks (src/builder/recheck.ts), and every
+ * status change. A token enters once and is never deleted; 'removed' is final
+ * unless a human resets it.
+ */
+const BUILDERS_TABLES = `
+create table if not exists builders_list (
+  token text primary key,
+  name text,
+  symbol text,
+  github_url text not null,
+  x_url text,
+  onchain_score integer,
+  builder_score integer,                 -- at listing
+  evidence text,                         -- the main evidence at listing (first builder reason)
+  checked_at integer,                    -- the builder check that listed it ("date checked")
+  listed_at integer not null,
+  status text not null default 'active', -- 'active' | 'flagged' | 'removed'
+  status_reason text,                    -- plain reason of the current status (null while active)
+  status_at integer not null,
+  rechecked_at integer,                  -- last completed re-check
+  next_check_at integer not null,
+  recheck_error text,                    -- last transient failure (GitHub or API unreadable), null when fine
+  current_score integer,                 -- builder score of the last re-check
+  base_head_sha text,                    -- newest commit at listing: history rewrites are measured against it
+  base_contributors integer,             -- human contributors at listing
+  base_mcap_usd real,                    -- market cap at listing (from the scan)
+  base_liq_hype real,                    -- HYPE in the pool at listing
+  creator text,                          -- the dev (creator) wallet
+  creator_peak text,                     -- most tokens the dev wallet held (base units), first buy included
+  repo_missing_since integer,            -- first re-check that found the repo missing
+  last_json text,                        -- the last re-check: facts and reasons
+  snapshot_json text,                    -- what the repo contains (src/builder/snapshot.ts), refreshed by each re-check
+  updated_at integer not null
+);
+create index if not exists builders_list_due on builders_list(status, next_check_at);
+
+create table if not exists builders_status (
+  id integer primary key autoincrement,
+  token text not null,
+  at integer not null,
+  from_status text,                      -- null for the listing itself
+  to_status text not null,
+  reason text not null,
+  posted_at integer,                     -- the Telegram "Builders List update" went out (or was skipped, see post_note)
+  post_note text
+);
+create index if not exists builders_status_token on builders_status(token, id);
+create index if not exists builders_status_post on builders_status(posted_at, id);
+`;
+
+/** Lists every stored verified builder that is not on the list yet (idempotent; the baselines fill in on the first re-check). */
+const BUILDERS_BACKFILL = `
+insert or ignore into builders_list (token, name, symbol, github_url, onchain_score, builder_score, evidence, checked_at,
+  listed_at, status, status_at, next_check_at, current_score, base_head_sha, updated_at)
+select token, name, symbol, github_url, onchain_score, builder_score,
+  case when json_valid(builder_reasons) then json_extract(builder_reasons, '$[0]') end,
+  builder_checked_at, coalesce(builder_checked_at, scanned_at), 'active', coalesce(builder_checked_at, scanned_at),
+  0, builder_score,
+  case when json_valid(builder_facts) then json_extract(builder_facts, '$.facts.commits.headSha') end,
+  coalesce(builder_checked_at, scanned_at)
+from signals
+where onchain_status = 'pass' and builder_verdict = 'ok' and coalesce(github_url, '') <> '';
+`;
+
 /** Adds the COLUMNS a database lacks (idempotent), then the triggers and indexes. Exported for tests. */
 export function migrate(d: DB): void {
   for (const c of COLUMNS) {
@@ -445,6 +512,12 @@ export function migrate(d: DB): void {
   }
   d.exec(TRIGGERS);
   d.exec(COPY_TABLES);
+  d.exec(BUILDERS_TABLES);
+  // Only on a full signals table (a test may migrate a minimal old one).
+  const sigCols = new Set((d.pragma('table_info(signals)') as Array<{ name: string }>).map((c) => c.name));
+  if (['github_url', 'builder_verdict', 'builder_reasons', 'builder_facts', 'builder_score', 'name', 'symbol', 'onchain_score'].every((c) => sigCols.has(c))) {
+    d.exec(BUILDERS_BACKFILL);
+  }
 }
 
 let instance: DB | null = null;
