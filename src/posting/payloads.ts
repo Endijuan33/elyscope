@@ -43,6 +43,7 @@ const schemas: Record<PostKind, z.ZodTypeAny> = {
     xUrl: soft(text(500)),
     builderReason: soft(text(500)),
     launchAgeSec: soft(finite),
+    copyWallets: soft(z.number().int().positive()),
     facts: soft(
       z.object({
         holders: finite.nullable().catch(null),

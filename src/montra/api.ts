@@ -381,16 +381,96 @@ function tokenPath(token: Address): string | null {
 // ---------------------------------------------------------------------------
 // Readers (never throw)
 
-/** A page of token cards, newest first by default (`sort=new`, 100 cards, the API's most). `page` counts from 1. */
+/**
+ * A page of token cards, newest first by default (`sort=new`, 100 cards, the API's most). `page` counts from 1.
+ * `quote` keeps one quote asset (a lowercase address; the zero address is native HYPE). The API answers
+ * at most 24 pages of 100 for any sort (checked 2026-12-07): page 25 is an error, read here as null.
+ */
 export async function listTokens(
-  opts: { sort?: 'new' | 'trending' | 'progress' | 'graduated'; limit?: number; page?: number } = {},
+  opts: {
+    sort?: 'new' | 'trending' | 'progress' | 'graduated' | 'volume' | 'holders' | 'mcap';
+    limit?: number;
+    page?: number;
+    quote?: Address;
+  } = {},
 ): Promise<ApiToken[] | null> {
   const sort = opts.sort ?? 'new';
   const limit = Math.min(Math.max(Math.floor(opts.limit ?? 100), 1), 100);
   const page = Math.min(Math.max(Math.floor(opts.page ?? 1), 1), 1_000);
-  const json = await getJson(`/api/tokens?sort=${sort}&limit=${limit}${page > 1 ? `&page=${page}` : ''}`);
+  const quote = opts.quote && ADDRESS_RE.test(opts.quote) ? `&quote=${opts.quote.toLowerCase()}` : '';
+  const json = await getJson(`/api/tokens?sort=${sort}&limit=${limit}${page > 1 ? `&page=${page}` : ''}${quote}`);
   if (!isObj(json) || !Array.isArray(json.tokens)) return null;
   return json.tokens.map((t) => mapToken(t)).filter((t): t is ApiToken => t !== null);
+}
+
+/**
+ * One page of the token's trades, newest first: up to 200 with ids below `before`
+ * (all when null). Null when the page fails. The row id, the pool price after the
+ * swap and the hook fee stay in `raw` (see src/copy/montra.ts).
+ */
+export async function getTradesPage(token: Address, before: number | null, limit = TRADES_PAGE_MAX): Promise<ApiTrade[] | null> {
+  const t = tokenPath(token);
+  if (!t) return null;
+  const size = Math.min(Math.max(Math.floor(limit), 1), TRADES_PAGE_MAX);
+  const json = await getJson(`/api/tokens/${t}/trades?limit=${size}${before !== null ? `&before=${before}` : ''}`);
+  if (!isObj(json) || !Array.isArray(json.trades)) return null;
+  return json.trades.map((row) => mapTrade(row, null, t as Address)).filter((x): x is ApiTrade => x !== null);
+}
+
+/** How many tokens the wallet launched on Montra (`total` of /launches), null when unknown. */
+export async function getWalletLaunchCount(wallet: Address): Promise<number | null> {
+  const w = tokenPath(wallet);
+  if (!w) return null;
+  const json = await getJson(`/api/wallets/${w}/launches?limit=1`);
+  return isObj(json) ? int(json.total) : null;
+}
+
+/** One swap of a wallet from /api/wallets/{w}/swaps (Montra's pools and plain Uniswap pools). */
+export interface ApiWalletSwap {
+  kind: string | null;
+  txHash: Hex32;
+  blockNumber: number | null;
+  /** Unix seconds. */
+  timestamp: number | null;
+  trader: Address | null;
+  inToken: Address | null;
+  inAmount: string | null;
+  outToken: Address | null;
+  outAmount: string | null;
+}
+
+/** A page of the wallet's swaps, newest first (up to 100), with the cursor of the next page (null at the end). */
+export async function getWalletSwaps(
+  wallet: Address,
+  cursor: string | null = null,
+  limit = 100,
+): Promise<{ swaps: ApiWalletSwap[]; next: string | null } | null> {
+  const w = tokenPath(wallet);
+  if (!w) return null;
+  const size = Math.min(Math.max(Math.floor(limit), 1), 100);
+  const c = cursor !== null && /^[\d:]{1,80}$/.test(cursor) ? `&cursor=${encodeURIComponent(cursor)}` : '';
+  const json = await getJson(`/api/wallets/${w}/swaps?limit=${size}${c}`);
+  if (!isObj(json) || !Array.isArray(json.swaps)) return null;
+  const swaps: ApiWalletSwap[] = [];
+  for (const s of json.swaps) {
+    if (!isObj(s)) continue;
+    const txHash = hash32(s.txHash);
+    if (!txHash) continue;
+    const i = isObj(s.in) ? s.in : {};
+    const o = isObj(s.out) ? s.out : {};
+    swaps.push({
+      kind: text(s.kind),
+      txHash,
+      blockNumber: int(s.block),
+      timestamp: unixSeconds(s.at),
+      trader: addr(s.trader),
+      inToken: addr(i.address),
+      inAmount: uintStr(i.amount),
+      outToken: addr(o.address),
+      outAmount: uintStr(o.amount),
+    });
+  }
+  return { swaps, next: typeof json.next === 'string' && json.next ? json.next : null };
 }
 
 /** One token in full (card + metadata + pool + splitter), or null if unknown or on failure. */

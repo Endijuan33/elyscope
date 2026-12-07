@@ -43,6 +43,8 @@ export interface CallPayload {
   launchAgeSec?: number | null;
   /** Key on-chain numbers from the stored scan; each null when unknown (left out of the post). */
   facts?: TokenFactsPayload | null;
+  /** A copy buy: how many followed top wallets bought it (src/agent/copy.ts). Null or missing: a signal buy. */
+  copyWallets?: number | null;
 }
 
 export interface TokenFactsPayload {

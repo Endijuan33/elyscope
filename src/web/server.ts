@@ -4,7 +4,7 @@
  * - GET and HEAD only; any other method answers 405. There is no write endpoint.
  * - JSON: /signals.json /state.json /trades.json /decisions.json /burns.json /settlements.json
  *   /builders.json (the Builders List) /activity.json (latest decisions in plain words)
- *   /pulse.json (new launches per hour)
+ *   /pulse.json (new launches per hour) /wallets.json (copy trading: the followed top wallets)
  * - Live market caps (the launch feed's "MCap now" and multiple) come from an
  *   in-memory cache refreshed in the background by startWebServer (src/web/live-market.ts):
  *   a request never waits on the Montra API.
@@ -42,6 +42,7 @@ import {
   type ModeFilter,
   type PageQuery,
 } from './data.js';
+import { topWalletsJson } from './copy-data.js';
 import { LiveMarket, setLiveMarket } from './live-market.js';
 
 const log = logger('web');
@@ -258,11 +259,13 @@ type ApiRoute =
   | '/settlements.json'
   | '/builders.json'
   | '/activity.json'
-  | '/pulse.json';
+  | '/pulse.json'
+  | '/wallets.json';
 const API_ROUTES: ReadonlySet<string> = new Set<ApiRoute>([
   '/builders.json',
   '/activity.json',
   '/pulse.json',
+  '/wallets.json',
   '/signals.json',
   '/state.json',
   '/trades.json',
@@ -304,6 +307,8 @@ function apiRequest(path: ApiRoute, params: URLSearchParams): { key: string; bui
     }
     case '/pulse.json':
       return { key: path, build: () => pulseJson() };
+    case '/wallets.json':
+      return { key: path, build: () => topWalletsJson(20) };
     case '/activity.json': {
       const limit = intParam(params.get('limit'), 10, 1, 25);
       return { key: `${path}?limit=${limit}`, build: () => activityJson(limit) };

@@ -330,6 +330,7 @@
     if (p.status === 'moonbag') {
       notes.push(h('p', { class: 'hc-note', text: 'Sold enough at 3x to take out the initial + 10%' + (known(p.proceedsHype) ? ' (' + E.hype(p.proceedsHype, 3) + ' back)' : '') + '. Kept ' + E.fmtDec(p.tokensLeft, 0) + ' tokens.' }));
     }
+    if (typeof p.copyWallets === 'number' && p.copyWallets > 0) notes.push(h('p', { class: 'hc-note', text: 'Copy buy: following ' + p.copyWallets + ' top wallet' + (p.copyWallets === 1 ? '' : 's') + '.' }));
     if (p.partlySold) notes.push(h('p', { class: 'hc-note', text: 'Partly sold already: ' + E.hype(p.proceedsHype, 3) + ' back, counted in the result.' }));
     const links = [E.ext(p.dexscreenerUrl, 'DexScreener'), E.ext(p.montraUrl, 'Montra'), E.ext(p.buyTxUrl, 'Buy tx'), p.status === 'moonbag' ? E.ext(p.sellTxUrl, 'Sale tx') : null].filter(Boolean);
     return h(
@@ -734,6 +735,25 @@
     if (scanner) box.appendChild(scanner);
   }
 
+  // ---- copy trading: the followed top wallets (/wallets.json)
+
+  function renderTopWallets(data) {
+    const box = E.clear($('top-wallets'));
+    const list = (data && data.wallets) || [];
+    const ct = data && data.copyTrade;
+    $('topw-count').textContent = list.length ? String(list.length) : '';
+    const sub = $('topw-sub');
+    if (sub && ct) {
+      sub.textContent = (ct.enabled ? 'Copy buys on: ' + ct.sizeUsd + ' USD when ' + ct.minWallets + (ct.minWallets === 1 ? ' of them buys' : ' of them buy') + ' a passing launch, under the same limits.' : 'Copy buys are off: tracked only, nothing is bought from this list.') + ' Ranked on 7 days of Montra trades; creators, snipers and bots left out.';
+    }
+    if (!list.length) return empty(box, 'No ranking yet. It is rebuilt every hour from the last 7 days of Montra trades.');
+    for (const w of list.slice(0, 10)) {
+      const pnl = typeof w.pnlHype === 'number' ? (w.pnlHype >= 0 ? '+' : '') + w.pnlHype.toFixed(2) + ' HYPE' : E.UNKNOWN;
+      const sub2 = dots(w.winRatePct + '% wins of ' + w.closedTrips, w.tokens + ' tokens', w.x3Entries + ' early 3x');
+      box.appendChild(item(['#' + w.rank + ' ', h('span', { class: 'wallet-addr', title: w.wallet, text: E.shortHex(w.wallet, 6, 4) })], sub2, pnl, 'score ' + w.score, [E.ext(w.url, 'Explorer')]));
+    }
+  }
+
   function renderBuilders(data) {
     const box = E.clear($('builders'));
     const list = (data && data.builders) || [];
@@ -958,6 +978,7 @@
         load('/trades.json?limit=30', renderTrades),
         load('/activity.json?limit=10', renderActivity),
         load('/builders.json', renderBuilders),
+        load('/wallets.json', renderTopWallets),
         load('/decisions.json?limit=25', renderDecisions),
         load('/burns.json?limit=20', renderBurns),
         load('/settlements.json?limit=12', renderSettlements),

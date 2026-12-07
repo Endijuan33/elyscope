@@ -18,6 +18,7 @@ import { hypeUsd } from '../price.js';
 import { loadRisk } from '../risk.js';
 import { isKilled, isPaused } from '../state.js';
 import { liveMarket, marketMultiple, safeXUrl, type FeedToken } from './live-market.js';
+import { copyWalletsByPosition } from './copy-data.js';
 import { collapseJournal, EXIT_RULES_SINCE, plainExitReason, plainNote, plainReason, type JournalEntry, type JournalRow } from './plain.js';
 import { publicText } from './sanitize.js';
 
@@ -1572,6 +1573,7 @@ function holdingContext(rows: HoldingRow[], mode: Mode) {
     pools: dexscreenerLinks(tokens),
     trades: tradeFacts(rows.map((r) => r.id)),
     targets: takeProfitTargets(),
+    copies: copyWalletsByPosition(rows.map((r) => r.id)),
   };
 }
 
@@ -1623,6 +1625,8 @@ function holdingJson(p: HoldingRow, quote: bigint | null, usdPerHype: number | n
     ...f,
     valueSource: quote !== null && left > 0n ? 'LaunchRouter.quoteExactIn (sell side)' : f.valueEstimated ? 'estimate: market cap now against the entry price' : left === 0n ? 'nothing left' : UNKNOWN,
     onchainScore: numOr(p.onchain_score),
+    /** A copy buy: how many followed top wallets it followed; null for a signal buy. */
+    copyWallets: ctx.copies.get(p.id) ?? null,
     builder: builderJson(p.builder_verdict ?? p.s_verdict, p.builder_score, p.builder_reasons, p.github_url),
     /** Market cap at scan, the base of the multiple when there was no call. */
     marketCapUsd: atScan ?? UNKNOWN,

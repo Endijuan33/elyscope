@@ -93,12 +93,38 @@ export const riskSchema = z.object({
     .refine((s) => s.buybackPct + s.costsPct + s.staysPct === 100, {
       message: 'settlement split must sum to 100',
     }),
+  /**
+   * Copy trading (a second, separate buy source): follow the buys of the top
+   * wallets found by src/copy/discover.ts. Off unless enabled; every copy buy
+   * goes through the same buy path and sendTx() guards as a signal buy.
+   */
+  copyTrade: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** Distinct top wallets that must have bought the token within maxAgeSec. */
+      minWallets: z.number().int().min(1).max(20).default(1),
+      /** A top wallet's buy older than this (seconds) is not followed. */
+      maxAgeSec: z.number().int().positive().max(3600).default(120),
+      /** No copy when the pool price is more than this % above the wallet's entry. */
+      maxRunUpPct: z.number().nonnegative().max(1000).default(30),
+      /** USD per copy buy (never above maxTradeUsd). */
+      sizeUsd: z.number().positive().default(5),
+      /** How many of the ranked wallets are followed. */
+      topN: z.number().int().min(1).max(100).default(20),
+    })
+    .optional(),
   launch: z.object({ maxFirstBuyHype: z.number().nonnegative() }),
   testTrade: z.object({ maxHype: z.number().positive() }),
   timezone: z.string().min(1),
 });
 
 export type Risk = z.infer<typeof riskSchema>;
+export type CopyTradeConfig = NonNullable<Risk['copyTrade']>;
+
+/** The copy-trade settings with their defaults; disabled when risk.json has no copyTrade block. */
+export function copyTradeConfig(risk: Pick<Risk, 'copyTrade'>): CopyTradeConfig {
+  return risk.copyTrade ?? { enabled: false, minWallets: 1, maxAgeSec: 120, maxRunUpPct: 30, sizeUsd: 5, topN: 20 };
+}
 
 let cached: { risk: Risk; mtimeMs: number; path: string } | null = null;
 let override: Risk | null = null;

@@ -39,6 +39,16 @@ import { preBuyRisk } from './risk-check.js';
 import { metaOf, parseReasons, type SignalRow } from './signals.js';
 import { sizeBuy, usdToWei } from './sizing.js';
 
+/** A copy buy (src/agent/copy.ts): the followed wallets and the journal line that says so. */
+export interface CopyContext {
+  wallets: string[];
+  /** USD per copy buy (risk.copyTrade.sizeUsd), never above risk.maxTradeUsd. */
+  sizeUsd: number;
+  /** "Copy buy: following N top wallets (...)": the first journal step. */
+  reason: string;
+  data?: Record<string, unknown>;
+}
+
 export interface EvalResult {
   token: Address;
   meta: SignalMeta;
@@ -182,11 +192,14 @@ async function ensureCallPost(token: Address, payload: CallPayload, ctx: TickCon
   return { ok: false, reason: `call not posted (${res.reason ?? 'no reason given'}): no buy without the call`, stable: false };
 }
 
-export async function evaluateSignal(sig: SignalRow, ctx: TickContext): Promise<EvalResult> {
+export async function evaluateSignal(sig: SignalRow, ctx: TickContext, opts: { copy?: CopyContext } = {}): Promise<EvalResult> {
   const token = sig.token.toLowerCase() as Address;
   const meta = metaOf(sig);
   const steps: Step[] = [];
   const { risk } = ctx;
+  const copy = opts.copy ?? null;
+  // A copy buy says so first, then runs every step of a signal buy unchanged.
+  if (copy) steps.push({ stage: 'copy', action: 'hold', reason: copy.reason, data: { wallets: copy.wallets, ...(copy.data ?? {}) } });
   const stop = (
     stage: Stage,
     action: Action,
@@ -240,7 +253,8 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext): Promise<
   const headroom = await gasHeadroomWei(ctx.dryRun);
   if (headroom === null) return stop('sizing', 'skip', 'gas price unknown: cannot keep gas for the exits');
   const sizing = sizeBuy({
-    maxTradeUsd: risk.maxTradeUsd,
+    // A copy buy is sized from copyTrade.sizeUsd, never above the max per trade.
+    maxTradeUsd: copy ? Math.min(copy.sizeUsd, risk.maxTradeUsd) : risk.maxTradeUsd,
     sizePct: gate.sizePct,
     usdPerHype: ctx.price.usd,
     balanceWei: balance,
@@ -261,7 +275,7 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext): Promise<
   steps.push({
     stage: 'sizing',
     action: 'buy',
-    reason: `${sizing.reason}; price ${ctx.price.usd} USD/HYPE from ${ctx.price.source}`,
+    reason: `${copy ? sizing.reason.replace('USD max per trade', 'USD copy size') : sizing.reason}; price ${ctx.price.usd} USD/HYPE from ${ctx.price.source}`,
     sizeWei,
     sizeUsd,
     data: { ...priceData, capUsd: sizing.capUsd, capWei: sizing.capWei.toString(), cappedBy: sizing.cappedBy, sizePct: gate.sizePct },
@@ -293,6 +307,7 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext): Promise<
     xUrl: facts.xUrl,
     builderReason: facts.builderReason,
     launchAgeSec: launchAgeSec(facts.launchedAt, ctx.now),
+    copyWallets: copy ? copy.wallets.length : null,
     facts: {
       holders: facts.numbers.holders,
       top10Pct: facts.numbers.top10Pct,

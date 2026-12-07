@@ -360,6 +360,11 @@ export function formatSignal(v: SignalView, ctx: FormatContext, extra: SignalExt
 // ---------------------------------------------------------------------------
 // call
 
+/** "Copy buy: following 2 top wallets" for a copy buy, null for a signal buy. */
+function copyLine(n: number | null | undefined): string | null {
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? `Copy buy: following ${n} top wallet${n === 1 ? '' : 's'}` : null;
+}
+
 export function formatCall(p: CallPayload, ctx: FormatContext): Formatted {
   const token = p.token.toLowerCase();
   const label = tokenLabel(p.name, p.symbol, token);
@@ -375,9 +380,10 @@ export function formatCall(p: CallPayload, ctx: FormatContext): Formatted {
   else if (verdict === 'red_flag') builderHead = `${WARN} <b>Builder red flag${e(builderScore(p.builderScore))}</b>`;
   else builderHead = `<b>Builder: ${e(verdict)}${e(builderScore(p.builderScore))}</b>`;
 
+  const copied = copyLine(p.copyWallets);
   const tg = blocks(
     [`${MARK.call} <b>Call: the agent is buying ${e(label)}</b>`, `<code>${e(token)}</code>`],
-    [`Size: ${e(hype(p.sizeHype))} HYPE${e(usd)}`, entry ? `Entry market cap: ${e(entry)}` : null, launchLine(p.launchAgeSec)],
+    [copied ? `<b>${e(copied)}</b>` : null, `Size: ${e(hype(p.sizeHype))} HYPE${e(usd)}`, entry ? `Entry market cap: ${e(entry)}` : null, launchLine(p.launchAgeSec)],
     [`<b>On-chain score: ${e(String(p.onchainScore))}/100</b>`, ...factLines(p.facts)],
     [builderHead, reason ? `${BULLET} ${t(reason)}` : null, repoLine(github)],
     [p.dryRun ? '<i>Dry run: simulated trade, no transaction is sent.</i>' : null],
@@ -386,6 +392,7 @@ export function formatCall(p: CallPayload, ctx: FormatContext): Formatted {
 
   const x = fitX([
     { text: `Call: the agent is buying ${label}`, drop: 0 },
+    { text: copied ?? '', drop: 0 },
     { text: `Size: ${hype(p.sizeHype)} HYPE${usd}`, drop: 0 },
     { text: entry ? `Entry market cap: ${entry}` : '', drop: 1 },
     { text: `On-chain ${p.onchainScore}/100, ${builderShort(verdict, p.builderScore)}`, drop: 0 },

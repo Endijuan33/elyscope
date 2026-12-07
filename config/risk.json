@@ -41,6 +41,14 @@
     "staysPct": 30,
     "liveApprovalsRequired": 2
   },
+  "copyTrade": {
+    "enabled": false,
+    "minWallets": 1,
+    "maxAgeSec": 120,
+    "maxRunUpPct": 30,
+    "sizeUsd": 5,
+    "topN": 20
+  },
   "launch": { "maxFirstBuyHype": 0 },
   "testTrade": { "maxHype": 0.05 },
   "timezone": "Africa/Tunis"

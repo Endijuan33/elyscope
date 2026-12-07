@@ -347,6 +347,55 @@ create index if not exists sends_purpose_ref on sends(purpose, ref);
 create index if not exists sends_tx_hash on sends(tx_hash);
 `;
 
+/**
+ * Copy trading (src/copy/*), added 2026-12-07. A separate buy source with its own
+ * tables; the raw Montra trade cache it scores from lives in its own file
+ * (src/copy/cache.ts), never in this database.
+ */
+const COPY_TABLES = `
+-- the ranked smart wallets of the last discovery run (replaced every run)
+create table if not exists smart_wallets (
+  wallet text primary key,
+  rank integer not null,
+  score real not null,
+  pnl_hype real not null,                -- realized PnL in HYPE over the lookback, sells with a known cost only
+  win_rate real not null,                -- wins / closed round trips
+  closed_trips integer not null,
+  wins integer not null,
+  tokens integer not null,               -- distinct tokens traded
+  x3_entries integer not null,           -- first buys the token later traded 3x above
+  trades integer not null,
+  stats_json text not null,              -- every number the score used
+  updated_at integer not null
+);
+create index if not exists smart_wallets_rank on smart_wallets(rank);
+
+-- buys of tracked wallets seen by the copy watcher (one row per wallet, token and transaction)
+create table if not exists copy_signals (
+  id integer primary key autoincrement,
+  wallet text not null,
+  token text not null,
+  tx_hash text not null,
+  bought_at integer not null,            -- the wallet's buy, block time
+  quote_wei text,                        -- HYPE it paid, the hook fee included
+  token_amount text,
+  price real,                            -- pool price after its swap, HYPE per token (null when unknown)
+  seen_at integer not null,
+  unique (wallet, token, tx_hash)
+);
+create index if not exists copy_signals_at on copy_signals(bought_at);
+
+-- positions opened by a copy buy: the wallets followed
+create table if not exists copy_buys (
+  position_id integer primary key,       -- positions.id
+  token text not null,
+  wallets_json text not null,            -- JSON string[] of the wallets followed
+  n_wallets integer not null,
+  at integer not null,
+  dry_run integer not null
+);
+`;
+
 /** Adds the COLUMNS a database lacks (idempotent), then the triggers and indexes. Exported for tests. */
 export function migrate(d: DB): void {
   for (const c of COLUMNS) {
@@ -356,6 +405,7 @@ export function migrate(d: DB): void {
     if (c.backfill) d.exec(c.backfill);
   }
   d.exec(TRIGGERS);
+  d.exec(COPY_TABLES);
 }
 
 let instance: DB | null = null;

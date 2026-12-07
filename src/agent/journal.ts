@@ -13,7 +13,7 @@ import { stableReason } from './reasons.js';
 
 const log = logger('agent');
 
-export type Stage = 'onchain' | 'builder' | 'gate' | 'sizing' | 'risk' | 'post' | 'send' | 'exit';
+export type Stage = 'copy' | 'onchain' | 'builder' | 'gate' | 'sizing' | 'risk' | 'post' | 'send' | 'exit';
 export type Action = 'buy' | 'skip' | 'sell' | 'hold' | 'refused';
 
 export interface Step {

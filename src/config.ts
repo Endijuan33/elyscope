@@ -67,6 +67,8 @@ const schema = z.object({
   X_ACCESS_TOKEN: optional,
   X_ACCESS_SECRET: optional,
   GITHUB_TOKEN: optional,
+  // SQD (Subsquid) portal key, read-only data. Elysium is not an SQD dataset (2026-12-07): copy trading reads Montra.
+  SQD_API_KEY: optional,
 
   AGENT_ADDRESS: optionalAddress,
   AGENT_OLD_ADDRESS: optionalAddress,
@@ -144,6 +146,7 @@ export const secrets = {
   telegramBotToken: e.TELEGRAM_BOT_TOKEN,
   githubToken: e.GITHUB_TOKEN,
   alchemyKey: e.ALCHEMY_KEY,
+  sqdApiKey: e.SQD_API_KEY,
   x: {
     apiKey: e.X_API_KEY,
     apiSecret: e.X_API_SECRET,
@@ -156,6 +159,7 @@ for (const name of [
   'TELEGRAM_BOT_TOKEN',
   'GITHUB_TOKEN',
   'ALCHEMY_KEY',
+  'SQD_API_KEY',
   'X_API_KEY',
   'X_API_SECRET',
   'X_ACCESS_TOKEN',

@@ -9,7 +9,8 @@
  *      exits for every open and parked position (also while PAUSED).
  *   4. Drawdown stop: (equity + taken out) / capital - 1 at or under
  *      risk.totalDrawdownStopPct trips KILL.
- *   5. PAUSED: no new buys. Otherwise the buy decision for each candidate signal.
+ *   5. PAUSED: no new buys. Otherwise the buy decision for each candidate signal,
+ *      then the copy-trade candidates (src/agent/copy.ts; off unless risk.copyTrade.enabled).
  */
 import { formatEther } from 'viem';
 import { config } from '../config.js';
@@ -24,6 +25,7 @@ import { startOfDay } from '../time.js';
 import { tripKillAndAlert } from './alerts.js';
 import { evaluateSignal } from './buy.js';
 import { ensurePaperCapital } from './capital.js';
+import { copyPass, resetCopyCacheForTest } from './copy.js';
 import type { TickContext } from './context.js';
 import { manageOpenPositions, type ExitPassResult } from './exit-loop.js';
 import { NO_META, insertDecision, journalSteps } from './journal.js';
@@ -48,6 +50,8 @@ export interface TickResult {
   dryRun?: boolean;
   exits?: ExitPassResult;
   buys?: BuyPassResult;
+  /** The copy-trade buy source (zeros while risk.copyTrade is off). */
+  copy?: BuyPassResult;
   note?: string;
   /** The last error caught in this tick (redacted), null when there was none. */
   lastError: string | null;
@@ -59,6 +63,7 @@ const evalCache = new Map<string, { key: string; at: number; stable: boolean }>(
 /** Tests only. */
 export function resetAgentCachesForTest(): void {
   evalCache.clear();
+  resetCopyCacheForTest();
 }
 
 function inputsKey(sig: SignalRow, risk: Risk, dryRun: boolean): string {
@@ -157,7 +162,8 @@ export async function tick(nowSec: number = now()): Promise<TickResult> {
   if (await drawdownMonitor(ctx)) return { state: 'killed', dryRun, exits, note: 'drawdown stop tripped KILL', lastError: exitError };
   if (isPaused()) return { state: 'paused', dryRun, exits, lastError: exitError };
   const buys = await buyPass(ctx);
-  return { state: 'ok', dryRun, exits, buys, lastError: buys.errors.at(-1) ?? exitError };
+  const copy = await copyPass(ctx);
+  return { state: 'ok', dryRun, exits, buys, copy, lastError: copy.errors.at(-1) ?? buys.errors.at(-1) ?? exitError };
 }
 
 export interface Heartbeat {

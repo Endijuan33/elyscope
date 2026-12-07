@@ -1,7 +1,7 @@
 /**
  * Minimal JSON-lines logger. Every line goes through redact(), which removes
  * the exact values of known secrets (bot token, GitHub token, X keys, the
- * Alchemy key) and any wallet key this process holds. Use errMsg() to turn an
+ * Alchemy key, the SQD key) and any wallet key this process holds. Use errMsg() to turn an
  * error into a safe string: viem errors include RPC URLs, which can carry a key.
  */
 import { redactHeldKeys } from './env.js';
@@ -11,6 +11,7 @@ const SECRET_VALUES = [
   secrets.telegramBotToken,
   secrets.githubToken,
   secrets.alchemyKey,
+  secrets.sqdApiKey,
   secrets.x.apiKey,
   secrets.x.apiSecret,
   secrets.x.accessToken,

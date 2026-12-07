@@ -14,6 +14,7 @@
 import { clearDisabledExits } from '../agent/exit-loop.js';
 import { agentStatus, tick, writeHeartbeat } from '../agent/loop.js';
 import { AGENT_PARAMS } from '../agent/params.js';
+import { startCopyBackground } from '../copy/background.js';
 import { config } from '../config.js';
 import { heldRoles } from '../env.js';
 import { errMsg, logger } from '../log.js';
@@ -75,6 +76,9 @@ async function main(): Promise<void> {
   } catch (e) {
     log.error('clearing unfinished exits failed', { error: errMsg(e) });
   }
+  // Copy trading: hourly smart wallet discovery and, while copyTrade is on, the wallet watcher.
+  // Read-only background work; it never sends and never blocks this loop.
+  const copyBg = startCopyBackground(() => stopping);
   let lastStatus = 0;
   let lastState = '';
   while (!stopping) {
@@ -87,7 +91,7 @@ async function main(): Promise<void> {
         log.info('agent state', { state: r.state, note: r.note ?? null });
         lastState = r.state;
       }
-      if (r.buys?.bought || r.exits?.sold) log.info('agent loop', { ...r });
+      if (r.buys?.bought || r.copy?.bought || r.exits?.sold) log.info('agent loop', { ...r });
     } catch (e) {
       lastError = errMsg(e);
       log.error('agent loop failed', { error: lastError });
@@ -105,6 +109,7 @@ async function main(): Promise<void> {
     if (stopping) break;
     await sleep(Math.max(0, AGENT_PARAMS.loopMs - (Date.now() - started)));
   }
+  await copyBg.stopped;
   log.info('agent stopped');
 }
 

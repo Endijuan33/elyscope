@@ -58,6 +58,10 @@ type Rule = [RegExp, (m: RegExpExecArray, r: string) => string];
  * send function, exit loop) into a short plain sentence.
  */
 const RULES: Rule[] = [
+  // --- copy trading (src/agent/copy.ts): first, its reasons quote other rules' words
+  [/^copy buy: following (\d+) top wallets?/i, (m) => `copy buy: following ${m[1]} top wallet${m[1] === '1' ? '' : 's'}`],
+  [/^copy skip: (.+)$/i, (m) => `copy trade skipped, ${scrub(m[1]!)}`],
+
   // --- exits (sales and holds of open positions)
   [
     /^(?:pending sale confirmed \((.+?)\)|([^:;]+?)): (?:[^;]*; )?sold ([\d,.]+) tokens for ([\d,.]+|unknown) HYPE[^;]*(?:; closed, realized (-?[\d,.]+) HYPE)?/i,
@@ -263,7 +267,21 @@ export interface JournalEntry {
 
 const BOUGHT_RE = /^(pending )?buy confirmed|^buy simulated/i;
 
+/** "Copy buy, following 2 top wallets: " when the evaluation was a copy buy (src/agent/copy.ts), else "". */
+function copyPrefix(steps: JournalRow[]): string {
+  const step = steps.find((s) => s.stage === 'copy');
+  const m = step ? /^copy buy: following (\d+) top wallets?/i.exec(step.reason) : null;
+  if (!m || steps[0]!.stage === 'copy') return '';
+  return `Copy buy, following ${m[1]} top wallet${m[1] === '1' ? '' : 's'}: `;
+}
+
 function entryOf(steps: JournalRow[]): JournalEntry {
+  const e = journalEntryOf(steps);
+  const prefix = copyPrefix(steps);
+  return prefix ? { ...e, text: `${prefix}${e.text}` } : e;
+}
+
+function journalEntryOf(steps: JournalRow[]): JournalEntry {
   // steps are newest first; the final step decides the line.
   const final = steps[0]!;
   const first = steps[steps.length - 1]!;
