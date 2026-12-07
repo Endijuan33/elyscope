@@ -273,7 +273,7 @@
       ', an exit when liquidity drops ',
       n(l.exits.liquidityBreakPct + '%'),
       ' and a time limit of ',
-      n(l.exits.timeStopHours + ' h'),
+      n(l.exits.timeStopHours + ' hours'),
       '.',
     );
     li('Token fees are split at launch, for good: 50% buys $ESCOPE back and burns it, 50% goes to the agent as trading capital. No dev share.');
@@ -281,9 +281,7 @@
       'Profit is counted once a week, ',
       sched(l.settlement.schedule),
       tz ? ' (' + tz + ' time)' : '',
-      '. Fees and the starting ',
-      n('$' + l.startingUsd),
-      ' are capital, never profit. Only closed trades count, and only profit above the previous best (the high-water mark).',
+      '. Fees and the starting capital are capital, never profit. Only closed trades count, and only profit above the previous best (the high-water mark).',
     );
     li(
       'Weekly profit splits ',
