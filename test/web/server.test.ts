@@ -49,7 +49,7 @@ vi.mock('../../src/chain.js', async (importOriginal) => {
 
 import { db, now, useTestDb } from '../../src/db.js';
 import { setHypeUsdForTest } from '../../src/price.js';
-import { isSiteSignal, isVerifiedBuilder, notListedReason, plainReason } from '../../src/web/data.js';
+import { isSiteSignal, isVerifiedBuilder, notListedReason, plainReason, positionPnl, pulseJson, shownOnchainScore } from '../../src/web/data.js';
 import { createWebServer, type WebOptions } from '../../src/web/server.js';
 import { insertAll, POOL, T } from '../posting/fixtures.js';
 
@@ -294,8 +294,8 @@ describe('JSON endpoints', () => {
         dexscreenerUrl: `https://dexscreener.com/elysium/${POOL.good}`,
       });
       expect(typeof j.builders[0].checkedAt).toBe('number');
-      // skipped = refused + skipped on chain + passes without GitHub + red flags
-      expect(j.counters).toEqual({ scanned: 7, skipped: 5, buildersVerified: 1, signals: 2 });
+      // didNotPass = refused + skipped on chain only: a pass without GitHub may be bought, it is not a skip.
+      expect(j.counters).toEqual({ scanned: 7, passed: 6, didNotPass: 1, buildersVerified: 1, signals: 2 });
       // Recently checked, not listed: every pass whose builder check is stored but did not make the list.
       expect(j.notListed.map((r: { token: string; verdict: string; why: string }) => [r.token, r.verdict, r.why])).toEqual([
         [T.noGithub, 'none', 'no GitHub link found'],
@@ -368,40 +368,38 @@ describe('JSON endpoints', () => {
     expect(isVerifiedBuilder({ onchain_status: 'refused', builder_verdict: 'ok', github_url: gh })).toBe(false);
   });
 
-  it('/activity.json: the latest decisions in plain words, newest first, one row per token', async () => {
+  it('/activity.json: the agent\'s latest actions in plain words, the scanner as one summary line', async () => {
     const own = await start({ cacheTtlMs: 0 });
+    const ins = db().prepare(
+      `insert into decisions (at, token, action, stage, reason, onchain_score, builder_score, builder_verdict, github_url, size_wei, size_usd, data_json, dry_run)
+       values (?, ?, ?, ?, ?, 84, null, 'none', null, ?, ?, ?, 1)`,
+    );
+    const t = now();
+    const first = Number(ins.run(t + 3, T.noGithub, 'hold', 'onchain', 'on-chain pass, score 84; scan 2 s old (fresh), pool facts re-read', null, null, null).lastInsertRowid);
+    ins.run(t + 3, T.noGithub, 'buy', 'gate', 'builder none: size cut to 50% (buyWithoutGithub is on, noGithubSizePct)', null, null, null);
+    ins.run(t + 3, T.noGithub, 'buy', 'sizing', '0.08 HYPE (4.95 USD): 50% of the 10 USD max per trade; price 60.5 USD/HYPE from montra api (hypercore)', '80000000000000000', 4.95, null);
+    ins.run(t + 3, T.noGithub, 'buy', 'post', 'call posted before the buy (post 9)', '80000000000000000', 4.95, null);
+    ins.run(t + 3, T.noGithub, 'buy', 'send', 'buy simulated (dry-run, nothing sent): 0.08 HYPE for 1,000 tokens, min 985', '80000000000000000', 4.95, null);
+    ins.run(t + 4, T.lowScore, 'buy', 'gate', 'builder none: size cut to 50% (buyWithoutGithub is on, noGithubSizePct)', null, null, null);
+    ins.run(t + 4, T.lowScore, 'refused', 'risk', 'max open positions (3) reached', '80000000000000000', 4.95, null);
     try {
       const j = JSON.parse((await call(own.port, '/activity.json')).body);
-      const by = (t: string) => j.activity.find((x: { token: string }) => x.token === t);
-      expect(new Set(j.activity.map((x: { token: string }) => x.token))).toEqual(new Set([T.refused, T.noGithub, T.redFlag, T.lowScore, T.nasty]));
-      expect(by(T.refused)).toMatchObject({ kind: 'refused', why: 'bundled buys 41%', symbol: 'BNDL' });
-      expect(by(T.noGithub)).toMatchObject({ kind: 'skip', why: 'no GitHub' });
-      expect(by(T.redFlag)).toMatchObject({ kind: 'skip', why: 'builder red flag', dexscreenerUrl: `https://dexscreener.com/elysium/${POOL.redFlag}` });
-      for (const a of j.activity) expect(a.why).not.toMatch(/_|buyWithoutGithub|dry/);
-      for (let i = 1; i < j.activity.length; i++) expect(j.activity[i - 1].at).toBeGreaterThanOrEqual(j.activity[i].at);
-
-      // The agent's own newer decision replaces the scanner's row for that token.
-      const id = Number(
-        db()
-          .prepare(
-            `insert into decisions (at, token, action, stage, reason, onchain_score, builder_score, builder_verdict, github_url, size_wei, size_usd, data_json, dry_run)
-             values (?, ?, 'buy', 'send', 'bought at full size', 84, 72, 'ok', null, '160000000000000000', 10, null, 1)`,
-          )
-          .run(now() + 5, T.good).lastInsertRowid,
-      );
-      db()
-        .prepare(
-          `insert into decisions (at, token, action, stage, reason, onchain_score, builder_score, builder_verdict, github_url, size_wei, size_usd, data_json, dry_run)
-           values (?, ?, 'skip', 'gate', 'builder none: no buy while buyWithoutGithub is off', 76, null, 'none', null, null, null, null, 1)`,
-        )
-        .run(now() + 4, T.noGithub);
-      const k = JSON.parse((await call(own.port, '/activity.json?limit=3')).body);
-      expect(k.activity).toHaveLength(3);
-      expect(k.activity[0]).toMatchObject({ token: T.good, kind: 'buy', why: '', sizeHype: '0.16' });
-      expect(k.activity[1]).toMatchObject({ token: T.noGithub, kind: 'skip', why: 'no GitHub' });
-      expect(k.activity.filter((x: { token: string }) => x.token === T.noGithub)).toHaveLength(1);
-      db().prepare('delete from decisions where id >= ?').run(id);
+      // Agent actions only: the scanner's refused and skipped launches are counted, not listed.
+      expect(j.activity.map((x: { token: string; kind: string; label: string }) => [x.token, x.kind, x.label])).toEqual([
+        [T.lowScore, 'planned', 'Planned, not bought'],
+        [T.noGithub, 'bought', 'Bought'],
+        [T.redFlag, 'not_bought', 'Not bought'],
+      ]);
+      expect(j.activity[0].text).toBe('already 3 open positions, the most allowed');
+      expect(j.activity[0].sizeHype).toBeNull();
+      // A bought pass without GitHub reads Bought, never "skipped, no GitHub".
+      expect(j.activity[1]).toMatchObject({ text: 'test buy, nothing sent: 0.08 HYPE for 1,000 tokens, half size, no GitHub link', sizeHype: '0.08', dexscreenerUrl: null });
+      expect(j.activity[2]).toMatchObject({ text: 'builder red flag', dexscreenerUrl: `https://dexscreener.com/elysium/${POOL.redFlag}` });
+      expect(JSON.stringify(j.activity)).not.toMatch(/buyWithoutGithub|noGithubSizePct|montra api|\(post \d+\)|skipped/);
+      expect(j.scanner).toMatchObject({ windowSec: 3600, scanned: 7, passed: 6, refused: 1, skipped: 0 });
+      expect(j.scanner.topReasons).toEqual([{ why: 'bundled buys 41%', count: 1 }]);
     } finally {
+      db().prepare('delete from decisions where id >= ?').run(first);
       await own.close();
     }
   });
@@ -415,6 +413,7 @@ describe('JSON endpoints', () => {
     expect(plainReason('not in the Montra API yet')).toBe('not listed on Montra yet');
     expect(plainReason('refused: bundles 41% (3 wallets)')).toBe('bundled buys 41%');
     expect(plainReason('take profit 2x (50%)')).toBe('take profit 2x (50%)');
+    expect(plainReason('size cap 50% (none), price 60.53 from montra api (hypercore)')).toBe('half size, no GitHub link');
     expect(plainReason(null)).toBe('unknown');
   });
 
@@ -470,15 +469,155 @@ describe('JSON endpoints', () => {
     }
   });
 
-  it('/decisions.json: reasons with scores and verdicts, server details scrubbed', async () => {
+  it('/trades.json: the buy at the time of its send (sends table), the call at its own time, plain notes', async () => {
+    const own = await start({ cacheTtlMs: 0 });
+    const t = now();
+    const ins = db().prepare(
+      `insert into sends (at, role, purpose, to_addr, value_wei, value_usd, usd_source, dry_run, status, reason, tx_hash, gas_used, ref)
+       values (?, 'AGENT', ?, '0x0000000000000000000000000000000000000001', '1', null, null, ?, ?, null, ?, null, ?)`,
+    );
+    const first = Number(ins.run(t - 93, 'trade_buy', 0, 'confirmed', TX(7), T.good).lastInsertRowid);
+    ins.run(t - 7190, 'trade_buy', 1, 'refused', null, T.good);
+    ins.run(t - 7188, 'trade_buy', 1, 'simulated', null, T.good);
+    db().prepare(`update trades set reason = ? where tx_hash = ?`).run('size cap 50% (none), price 60.53 from montra api (hypercore)', TX(7));
+    try {
+      const all = JSON.parse((await call(own.port, '/trades.json?mode=all')).body);
+      const live = all.trades.find((x: { mode: string }) => x.mode === 'live');
+      expect(live.at).toBe(t - 100);
+      expect(live.sentAt).toBe(t - 93);
+      expect(live.reason).toBe('half size, no GitHub link');
+      const dry = all.trades.find((x: { mode: string; side: string }) => x.mode === 'dry_run' && x.side === 'buy');
+      expect(dry.sentAt).toBe(t - 7188); // the refused attempt is not the send
+      expect(dry.callAt).toBe(dry.call.at);
+      const sell = all.trades.find((x: { side: string }) => x.side === 'sell');
+      expect(sell).toMatchObject({ callAt: 'unknown', sentAt: 'unknown', reason: 'take profit 2x' });
+    } finally {
+      db().prepare('delete from sends where id >= ?').run(first);
+      db().prepare(`update trades set reason = null where tx_hash = ?`).run(TX(7));
+      await own.close();
+    }
+  });
+
+  it('/pulse.json: hours before the watcher started are unknown, not 0, and the window says how long it really is', () => {
+    const firstSeen = (db().prepare('select min(first_seen_at) t from launches').get() as { t: number }).t;
+    const at = firstSeen + 5 * 3600 + 1800;
+    const p = pulseJson(at);
+    expect(p.watchingSince).toBe(firstSeen);
+    expect(p.windowSec).toBe(at - firstSeen);
+    const known = p.hourly.filter((x) => typeof x.launches === 'number');
+    expect(known.length).toBeGreaterThanOrEqual(6);
+    expect(known.length).toBeLessThanOrEqual(7);
+    for (const x of p.hourly) {
+      if (x.start + 3600 <= firstSeen) expect(x.launches).toBe('unknown');
+      else expect(typeof x.launches).toBe('number');
+    }
+    // The launch Montra dated before the watcher started is outside the window.
+    expect(p.launches24h).toBe(0);
+    // A watcher older than a day covers the full 24 hours.
+    const now24 = pulseJson();
+    expect(now24.windowSec).toBe(86_400);
+    expect(now24.hourly.every((x) => typeof x.launches === 'number')).toBe(true);
+  });
+
+  it('/signals.json: newest launch first (launch time, else first seen), never by the latest re-scan', async () => {
+    const own = await start({ cacheTtlMs: 0 });
+    const t = now();
+    db().prepare('update signals set scanned_at = ? where token = ?').run(t + 500, T.lowScore);
+    try {
+      const j = JSON.parse((await call(own.port, '/signals.json?status=all')).body);
+      const order = j.signals.map((x: { token: string }) => x.token);
+      expect(order.indexOf(T.good)).toBeLessThan(order.indexOf(T.refused));
+      expect(order.indexOf(T.refused)).toBeLessThan(order.indexOf(T.lowScore));
+      expect(order[order.length - 1]).toBe(T.lowScore);
+    } finally {
+      db().prepare('update signals set scanned_at = ? where token = ?').run(t, T.lowScore);
+      await own.close();
+    }
+  });
+
+  it('a launch the checks did not reach yet shows its score as unknown, never 0', async () => {
+    expect(shownOnchainScore('skip', 0, 'not in the Montra API yet')).toBe('unknown');
+    expect(shownOnchainScore('skip', 0, '0 holders (< 20)')).toBe('unknown');
+    expect(shownOnchainScore('skip', 12, 'not in the Montra API yet')).toBe('unknown');
+    expect(shownOnchainScore('skip', 35, '3 holders (< 20)')).toBe(35);
+    expect(shownOnchainScore('refused', 0, 'bundles 41%')).toBe(0);
+    expect(shownOnchainScore('pass', 84, '34 holders')).toBe(84);
+    const own = await start({ cacheTtlMs: 0 });
+    const tok = '0x1234123412341234123412341234123412341234';
+    db()
+      .prepare(
+        `insert into signals (token, name, symbol, scanned_at, onchain_status, onchain_score, onchain_reasons, checks_json, raw_json, updated_at)
+         values (?, 'Fresh', 'FRSH', ?, 'skip', 0, ?, '{}', '{}', ?)`,
+      )
+      .run(tok, now(), JSON.stringify(['not in the Montra API yet']), now());
+    try {
+      const j = JSON.parse((await call(own.port, '/signals.json?status=all')).body);
+      const row = j.signals.find((x: { token: string }) => x.token === tok);
+      expect(row.onchain.score).toBe('unknown');
+      expect(row.why).toBe('not listed on Montra yet');
+    } finally {
+      db().prepare('delete from signals where token = ?').run(tok);
+      await own.close();
+    }
+  });
+
+  it('positions: their own result against cost, apart from the market cap multiple', async () => {
+    expect(positionPnl(90n, '0', '100')).toEqual({ wei: -10n, pct: -10 });
+    expect(positionPnl(80n, '40', '100')).toEqual({ wei: 20n, pct: 20 });
+    expect(positionPnl(null, '0', '100')).toBeNull();
+    expect(positionPnl(10n, '0', '0')).toBeNull();
+    const s = JSON.parse((await call(srv.port, '/state.json')).body);
+    // The open position cannot be valued (no chain in tests): its result is unknown, never 0.
+    expect(s.positions.open[0]).toMatchObject({ pnlHype: 'unknown', pnlPct: 'unknown' });
+    expect(s.positions.open[0]).toHaveProperty('marketCapUsd');
+    expect(s.limits).toMatchObject({ buyMaxSignalAgeSec: 300, exits: { stopLossPct: null, neverSellAtLoss: true } });
+    expect(typeof s.limits.exitRulesSince).toBe('number');
+  });
+
+  it('/decisions.json: one plain line per attempt with scores and verdicts, server details scrubbed', async () => {
     const j = JSON.parse((await call(srv.port, '/decisions.json')).body);
     const d = j.decisions[0];
-    expect(d).toMatchObject({ action: 'skip', stage: 'gate', onchainScore: 71, builder: { verdict: 'red_flag', score: 12 } });
+    expect(d).toMatchObject({ kind: 'not_bought', label: 'Not bought', text: 'builder red flag', onchainScore: 71, builder: { verdict: 'red_flag', score: 12 }, txUrl: null });
     expect(d.builder.githubUrl).toBe('https://github.com/neet-dev/neet');
-    expect(d.reason).toContain('builder red_flag: never buy');
-    expect(d.reason).not.toContain('10.1.2.3');
-    expect(d.reason).not.toContain('alchemy');
+    expect(j.nextBefore).toBe(d.id);
+    expect(typeof j.exitRulesSince).toBe('number');
+    const body = JSON.stringify(j);
+    expect(body).not.toContain('10.1.2.3');
+    expect(body).not.toContain('alchemy');
+    expect(body).not.toContain('red_flag: never buy');
     expect(d).not.toHaveProperty('data_json');
+    expect(d).not.toHaveProperty('reason');
+  });
+
+  it('/decisions.json: a planned buy that was refused is never Bought, and pages never cut a line', async () => {
+    const own = await start({ cacheTtlMs: 0 });
+    const ins = db().prepare(
+      `insert into decisions (at, token, action, stage, reason, onchain_score, builder_score, builder_verdict, github_url, size_wei, size_usd, data_json, dry_run)
+       values (?, ?, ?, ?, ?, 80, null, 'none', null, ?, ?, ?, 1)`,
+    );
+    const t = now() + 50;
+    const tx = TX(9);
+    const first = Number(ins.run(t, T.unknown, 'hold', 'onchain', 'on-chain pass, score 80; scan 1 s old (fresh), pool facts re-read', null, null, null).lastInsertRowid);
+    ins.run(t, T.unknown, 'buy', 'gate', 'builder unknown: size cut to 50% (buyWithoutGithub is on, noGithubSizePct)', null, null, null);
+    ins.run(t, T.unknown, 'buy', 'sizing', '0.08 HYPE (4.95 USD): 50% of the 10 USD max per trade; price 60.5 USD/HYPE from montra api (hypercore)', '80000000000000000', 4.95, null);
+    ins.run(t, T.unknown, 'buy', 'post', 'call posted before the buy (post 10)', '80000000000000000', 4.95, null);
+    ins.run(t, T.unknown, 'refused', 'send', 'simulation reverted: Execution reverted for an unknown reason.', '80000000000000000', 4.95, JSON.stringify({ txHash: null }));
+    ins.run(t + 1, T.good, 'sell', 'exit', `take profit 3x (the initial + 10%): price 3.2x reached 3x: sell the initial + 10%, keep the rest as a moonbag; sold 10 tokens for 0.2 HYPE (tx ${tx})`, null, null, JSON.stringify({ txHash: tx }));
+    try {
+      const j = JSON.parse((await call(own.port, '/decisions.json?limit=2')).body);
+      expect(j.decisions.map((x: { kind: string }) => x.kind)).toEqual(['sold', 'planned']);
+      expect(j.decisions[0]).toMatchObject({ label: 'Sold', text: 'take profit 3x (the initial + 10%): sold 10 tokens for 0.2 HYPE', oldRules: false, txUrl: `https://elysium.kinetiq.xyz/explorer/tx/${tx}` });
+      expect(j.decisions[1]).toMatchObject({ label: 'Planned, not bought', text: 'the transaction would have failed on chain, so it was not sent', sizeHype: '0.08' });
+      // Hashes only as explorer links, never inside the text.
+      expect(j.decisions.map((x: { text: string }) => x.text).join(' ')).not.toMatch(/0x[0-9a-f]{64}|\(post \d+\)|simulation reverted|noGithubSizePct/);
+      // The next page starts below the whole attempt: none of its steps shows up again.
+      const next = JSON.parse((await call(own.port, `/decisions.json?limit=5&before=${j.nextBefore}`)).body);
+      expect(next.decisions.map((x: { token: string }) => x.token)).not.toContain(T.unknown);
+      expect(next.decisions[0]).toMatchObject({ token: T.redFlag, kind: 'not_bought' });
+    } finally {
+      db().prepare('delete from decisions where id >= ?').run(first);
+      await own.close();
+    }
   });
 
   it('/burns.json and /settlements.json: amounts and tx hashes, nothing private', async () => {
@@ -549,6 +688,29 @@ describe('pages and static files', () => {
     expect(head.status).toBe(200);
     expect(head.body).toBe('');
     expect(Number(head.headers['content-length'])).toBeGreaterThan(100);
+  });
+
+  it('unknown paths: a friendly HTML page for browsers, JSON for .json paths and JSON clients', async () => {
+    const page = await call(srv.port, '/no-such-page', { headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' } });
+    expect(page.status).toBe(404);
+    expect(page.headers['content-type']).toBe('text/html; charset=utf-8');
+    expect(page.headers['cache-control']).toBe('no-store');
+    expect(page.body).toContain('Page not found');
+    expect(page.body).toContain('href="/terminal"');
+    expect(page.body).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>|\sstyle=|\son[a-z]+=/);
+    expect(String(page.headers['content-security-policy'])).toContain("default-src 'none'");
+    const plain = await call(srv.port, '/missing');
+    expect(plain.status).toBe(404);
+    expect(plain.headers['content-type']).toBe('text/html; charset=utf-8');
+    for (const [path, accept] of [['/nope.json', 'text/html'], ['/missing', 'application/json']] as const) {
+      const r = await call(srv.port, path, { headers: { accept } });
+      expect(r.status, path).toBe(404);
+      expect(r.headers['content-type'], path).toBe('application/json; charset=utf-8');
+      expect(JSON.parse(r.body)).toEqual({ error: 'not found' });
+    }
+    const head = await call(srv.port, '/missing', { method: 'HEAD' });
+    expect(head.status).toBe(404);
+    expect(head.body).toBe('');
   });
 
   it('serves the fixed list of assets with the right types', async () => {

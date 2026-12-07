@@ -389,6 +389,7 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .t-bars .bar { fill: var(--line); }
 .t-bars .bar.peak { fill: rgba(23, 164, 178, 0.5); }
 .t-bars .bar.now { fill: var(--accent); }
+.t-bars .bar.unknown { fill: transparent; stroke: var(--line); stroke-dasharray: 2 2; stroke-width: 1; }
 .t-bars-axis { display: flex; justify-content: space-between; font-size: 10px; color: var(--sub); margin-top: 4px; }
 
 /* key numbers strip */
@@ -401,6 +402,13 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .kpi-value { font-size: 22px; font-weight: 750; line-height: 1.25; margin-top: 6px; overflow-wrap: anywhere; }
 .kpi-value.small { font-size: 15px; font-weight: 600; font-family: var(--font); }
 .kpi-note { font-size: 12px; color: var(--sub); margin-top: 2px; line-height: 1.35; }
+/* phones: two tiles a row, the last tile spans the row when it would sit alone, values never break */
+@media (max-width: 759px) {
+  .t-kpi-grid > .kpi:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .kpi-value { font-size: 17px; white-space: nowrap; overflow-wrap: normal; overflow: hidden; text-overflow: ellipsis; }
+  .kpi { padding: 12px; }
+  .kpi-value.small { white-space: normal; }
+}
 
 /* main grids */
 .t-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); margin-top: var(--s4); align-items: start; }
@@ -476,7 +484,17 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .t-side .act { padding: 9px 14px; font-size: 13px; border-bottom-color: rgba(27, 51, 84, 0.4); }
 .t-scroll { max-height: 520px; overflow-y: auto; }
 .t-addr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); font-size: 13px; }
-.t-limits { font-size: 12px; margin-top: var(--s2); }
+.t-limits { font-size: 12px; margin-top: var(--s2); line-height: 1.5; }
+.t-limits + .t-limits { margin-top: 4px; }
+.old-rules { color: var(--warn); }
+.act-label { font-weight: 650; }
+.act-summary { color: var(--sub); font-size: 12px; }
+.t-side .act-summary, .act.act-summary { padding-top: 9px; }
+.nf { margin-top: var(--s6); padding: var(--s6) var(--s5); text-align: center; }
+.nf h1 { font-size: 26px; margin-top: var(--s3); }
+.nf p { margin-top: var(--s2); }
+.nf .hero-actions { justify-content: center; }
+.nf-eye { display: inline-block; width: 56px; height: 56px; }
 .t-about { padding: 14px; margin-top: var(--s4); }
 .t-about p { font-size: var(--fs-small); color: var(--sub); margin-top: var(--s2); max-width: 900px; }
 .term .chart-box.p-body { padding-bottom: 0; }

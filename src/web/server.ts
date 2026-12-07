@@ -9,7 +9,8 @@
  *   in-memory cache refreshed in the background by startWebServer (src/web/live-market.ts):
  *   a request never waits on the Montra API.
  * - Pages: / (home), /terminal, /builders (the Builders List) and /signals, plus a fixed list of static files loaded at start
- *   (no path from the URL ever reaches the filesystem).
+ *   (no path from the URL ever reaches the filesystem). Any other path answers 404: a friendly
+ *   HTML page for browsers, JSON for .json paths and JSON clients.
  * - Per-IP token bucket (about 60 requests a minute), a short in-memory cache per
  *   endpoint (and one computation at a time per endpoint), security headers with a
  *   CSP that allows no inline script or style, nosniff and frame-ancestors none.
@@ -149,6 +150,18 @@ function loadStatic(dir: string): Map<string, StaticFile> {
     files.set(route, f);
   }
   return files;
+}
+
+/** The friendly 404 page for browsers (not a route of its own), or null when it is missing. */
+function loadNotFound(dir: string): { body: Buffer; type: string } | null {
+  const path = join(dir, '404.html');
+  return existsSync(path) ? { body: readFileSync(path), type: TYPES.html! } : null;
+}
+
+/** True when the client asks for JSON and not for a page (an API client, not a browser). */
+function prefersJson(req: IncomingMessage): boolean {
+  const accept = (headerValue(req, 'accept') ?? '').toLowerCase();
+  return accept.includes('application/json') && !accept.includes('text/html');
 }
 
 // ---------------------------------------------------------------------------
@@ -346,8 +359,10 @@ export function createWebServer(opts: WebOptions = {}): WebServer {
   const perMin = opts.rateLimitPerMin ?? 60;
   const ttl = opts.cacheTtlMs ?? 8_000;
   const trustProxy = opts.trustProxy ?? true;
-  const files = loadStatic(opts.publicDir ?? defaultPublicDir());
+  const publicDir = opts.publicDir ?? defaultPublicDir();
+  const files = loadStatic(publicDir);
   if (!files.has('/')) log.warn('index.html not found: the terminal page will answer 404');
+  const notFoundPage = loadNotFound(publicDir);
   const limiter = new RateLimiter(perMin);
   const cache = new Map<string, CacheEntry>();
   const inflight = new Map<string, Promise<CacheEntry>>();
@@ -415,7 +430,13 @@ export function createWebServer(opts: WebOptions = {}): WebServer {
     }
 
     const f = files.get(path);
-    if (!f) return sendJsonError(req, res, 404, 'not found');
+    if (!f) {
+      // Browsers get a friendly page; .json paths and JSON clients keep the JSON error.
+      if (notFoundPage && !path.endsWith('.json') && !prefersJson(req)) {
+        return send(req, res, 404, { 'content-type': notFoundPage.type, 'cache-control': 'no-store' }, notFoundPage.body);
+      }
+      return sendJsonError(req, res, 404, 'not found');
+    }
     const headers = { 'content-type': f.type, 'cache-control': f.cacheControl, etag: f.etag, 'cross-origin-resource-policy': 'same-origin' };
     if (headerValue(req, 'if-none-match') === f.etag) return send(req, res, 304, headers, '');
     return send(req, res, 200, headers, f.body);

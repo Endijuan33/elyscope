@@ -16,11 +16,17 @@
   let query = '';
   let backoff = 0;
 
+  // Only 'active' exists today: builders are not re-checked after they are listed yet.
   const STATUS = {
-    active: { label: 'Active', cls: 'st-good', title: 'On the list and in good standing' },
-    flagged: { label: 'Flagged', cls: 'st-warn', title: 'A later check found a problem' },
-    removed: { label: 'Removed', cls: 'st-bad', title: 'No longer on the list' },
+    active: { label: 'Active', cls: 'st-good', title: 'Passed every check when it was checked' },
   };
+
+  /** The project's X link, labelled as coming from the token metadata. */
+  function xLink(url) {
+    const a = E.ext(url, 'X profile');
+    if (a) a.setAttribute('title', E.X_TITLE);
+    return a;
+  }
 
   function repoName(url) {
     return typeof url === 'string' ? url.replace(/^https:\/\/github\.com\//, '').replace(/\/+$/, '') : null;
@@ -81,7 +87,7 @@
       td(
         'b-gh',
         null,
-        h('div', { class: 'b-gh-in' }, repo ? E.ext(b.githubUrl, repo) : h('span', { class: 'muted', text: E.UNKNOWN }), b.xUrl ? E.ext(b.xUrl, 'X profile') : null),
+        h('div', { class: 'b-gh-in' }, repo ? E.ext(b.githubUrl, repo) : h('span', { class: 'muted', text: E.UNKNOWN }), b.xUrl ? xLink(b.xUrl) : null),
       ),
       td('r b-on num ' + scoreTone(b.onchainScore), 'On-chain', scoreText(b.onchainScore)),
       td('r b-bld num ' + scoreTone(b.builderScore), 'Builder', scoreText(b.builderScore)),

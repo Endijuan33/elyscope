@@ -69,35 +69,19 @@
 
   // ---- feeds
 
-  /** "$SOUL", or the name, or a short address. */
-  function ticker(x) {
-    if (x.symbol) return '$' + x.symbol;
-    if (x.name) return x.name;
-    return E.shortHex(x.token, 6, 4);
-  }
-
-  const VERB = { buy: 'bought', sell: 'sold', skip: 'skipped', refused: 'refused' };
-  const VERB_TONE = { buy: 'tone-good', sell: 'tone-eye', skip: 'muted', refused: 'tone-bad' };
-
   function renderActivity(data) {
     const box = E.clear($('activity'));
     const list = (data && data.activity) || [];
-    if (!list.length) return empty(box, 'No decisions yet. Elyscope is watching for the next launch.');
-    for (const a of list) {
-      const link = a.dexscreenerUrl || a.montraUrl;
-      const name = link ? E.ext(link, ticker(a)) : h('span', { text: ticker(a) });
-      if (name) name.setAttribute('title', a.name || a.token);
-      let why = a.why;
-      if (a.kind === 'buy') why = a.sizeHype ? E.hype(a.sizeHype) : '';
-      box.appendChild(
-        h(
-          'div',
-          { class: 'act' },
-          h('div', { class: 'act-text' }, h('span', { class: 'act-name' }, name), ' ', h('span', { class: VERB_TONE[a.kind] || 'muted', text: VERB[a.kind] || a.kind }), why ? ', ' + why : ''),
-          E.time(a.at),
-        ),
-      );
-    }
+    const scanner = E.scannerLine(data && data.scanner);
+    if (!list.length) empty(box, 'The agent has not acted yet. Elyscope is watching for the next launch.');
+    for (const a of list) box.appendChild(E.activityRow(a));
+    if (scanner) box.appendChild(scanner);
+  }
+
+  function xLink(url) {
+    const a = E.ext(url, 'X');
+    if (a) a.setAttribute('title', E.X_TITLE);
+    return a;
   }
 
   function renderBuilders(data) {
@@ -119,7 +103,7 @@
           h('div', { class: 'card-addr' }, E.short(b.token, b.montraUrl, 6, 4), E.copyButton(b.token)),
           h('dl', { class: 'facts grid' }, E.fact('On-chain score', String(b.onchainScore)), E.fact('Builder score', String(b.builderScore)), E.fact('Checked', checked, 'plain')),
           E.isUnknown(b.evidence) ? null : h('p', { class: 'card-note', text: E.plain(b.evidence) }),
-          h('div', { class: 'row-links' }, repo ? E.ext(b.githubUrl, 'GitHub ' + repo) : null, E.ext(b.xUrl, 'X'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')),
+          h('div', { class: 'row-links' }, repo ? E.ext(b.githubUrl, 'GitHub ' + repo) : null, xLink(b.xUrl), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')),
         ),
       );
     }
@@ -128,7 +112,7 @@
   function renderCounters(data) {
     const c = (data && data.counters) || {};
     $('c-scanned').textContent = E.int(c.scanned);
-    $('c-skipped').textContent = E.int(c.skipped);
+    $('c-skipped').textContent = E.int(c.didNotPass);
     $('c-builders').textContent = E.int(c.buildersVerified);
   }
 

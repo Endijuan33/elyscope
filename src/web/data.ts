@@ -18,7 +18,10 @@ import { hypeUsd } from '../price.js';
 import { loadRisk } from '../risk.js';
 import { isKilled, isPaused } from '../state.js';
 import { liveMarket, marketMultiple, safeXUrl } from './live-market.js';
+import { collapseJournal, EXIT_RULES_SINCE, plainNote, plainReason, type JournalEntry, type JournalRow } from './plain.js';
 import { publicText } from './sanitize.js';
+
+export { plainReason };
 
 export type Unknown = typeof UNKNOWN;
 export type Mode = 'live' | 'dry_run';
@@ -399,15 +402,31 @@ export function signalCounts(): SignalCounts {
 
 const STATUS_WHERE: Record<SignalsStatus, string> = {
   all: '',
-  pass: "where onchain_status = 'pass'",
-  signal: `where onchain_status = 'pass' and builder_verdict is not null and builder_verdict <> 'red_flag'
-             and coalesce(github_url, '') <> ''`,
+  pass: "where s.onchain_status = 'pass'",
+  signal: `where s.onchain_status = 'pass' and s.builder_verdict is not null and s.builder_verdict <> 'red_flag'
+             and coalesce(s.github_url, '') <> ''`,
 };
 
+/**
+ * The on-chain score a visitor may see: "unknown" when the checks did not run yet
+ * (a skip with nothing verified, for example a launch Montra has not listed yet),
+ * never a 0 that reads like a failed score.
+ */
+export function shownOnchainScore(status: string, score: number | null, firstReason: string | undefined): number | Unknown {
+  if (score === null) return UNKNOWN;
+  if (status === 'skip' && (score === 0 || /not in the montra api yet/i.test(firstReason ?? ''))) return UNKNOWN;
+  return score;
+}
+
 export function signalsJson(q: SignalsQuery) {
+  // Newest launch first: the launch time Montra reported, else when the watcher first saw
+  // it, else the scan. Never the time of the latest re-scan, which moves old launches up.
   const rows = (
     db()
-      .prepare(`select * from signals ${STATUS_WHERE[q.status]} order by scanned_at desc, token asc limit ?`)
+      .prepare(
+        `select s.* from signals s left join launches l on l.token = s.token ${STATUS_WHERE[q.status]}
+         order by coalesce(l.launched_at, l.first_seen_at, s.scanned_at) desc, s.token asc limit ?`,
+      )
       .all(q.limit) as SignalRow[]
   ).filter((r) => q.status !== 'signal' || isSiteSignal(r));
   const posts = postLinks(
@@ -431,7 +450,7 @@ export function signalsJson(q: SignalsQuery) {
       isSignal,
       /** The first failed check in plain words, empty for a signal or a pass with nothing against it. */
       why: isSignal || v.onchain.status === 'pass' ? '' : plainReason(v.onchain.reasons[0]),
-      onchain: { status: v.onchain.status, score: v.onchain.score ?? UNKNOWN, reasons: v.onchain.reasons.slice(0, 5) },
+      onchain: { status: v.onchain.status, score: shownOnchainScore(v.onchain.status, v.onchain.score, v.onchain.reasons[0]), reasons: v.onchain.reasons.slice(0, 5) },
       numbers: {
         holders: n.holders ?? UNKNOWN,
         top10Pct: n.top10Pct ?? UNKNOWN,
@@ -500,8 +519,10 @@ function xProfileUrl(facts: unknown): string | null {
 export interface Counters {
   /** Every launch the scanner stored. */
   scanned: number;
-  /** Launches that failed a check: refused or skipped on chain, no GitHub link, or a builder red flag. */
-  skipped: number;
+  /** On-chain passes (with or without GitHub: the agent may buy a fresh pass without GitHub at a smaller size). */
+  passed: number;
+  /** Launches that did not pass on chain: refused, or skipped (too early, too few holders, not listed yet). */
+  didNotPass: number;
   /** Entries on the Builders List. */
   buildersVerified: number;
   /** Launches the site shows as signals (see isSiteSignal). */
@@ -605,7 +626,8 @@ export function buildersJson(limit = 100, notListedLimit = 6) {
   const c = signalCounts();
   const counters: Counters = {
     scanned: c.scanned,
-    skipped: c.refused + c.skipped + c.noGithub + c.redFlag,
+    passed: c.passed,
+    didNotPass: c.refused + c.skipped,
     buildersVerified: rows.length,
     signals: c.signals,
   };
@@ -648,9 +670,44 @@ export function buildersJson(limit = 100, notListedLimit = 6) {
 }
 
 // ---------------------------------------------------------------------------
-// /activity.json: the latest decisions in plain words (agent journal plus scanner results)
+// /activity.json: the agent's latest actions in plain words, plus one summary line for the scanner
 
-export type ActivityKind = 'buy' | 'sell' | 'skip' | 'refused';
+export type ActivityKind = JournalEntry['kind'];
+
+interface JournalDbRow extends JournalRow {
+  onchain_score: number | null;
+  builder_score: number | null;
+  builder_verdict: string | null;
+  github_url: string | null;
+  name: string | null;
+  symbol: string | null;
+  builder_reasons: string | null;
+  s_github: string | null;
+}
+
+/**
+ * One page of the agent journal, collapsed to one line per buy attempt (and one per exit
+ * step), newest first. `before` is a journal id: only lines older than it. A line is never
+ * cut in half: when the fetched rows may end inside one, that line is left for the next page.
+ */
+function journalPage(mode: ModeFilter, limit: number, before: number | null): Array<{ entry: JournalEntry; row: JournalDbRow }> {
+  const m = modeClause(mode, 'd.dry_run');
+  const fetch = Math.min(6000, limit * 12 + 12);
+  const rows = db()
+    .prepare(
+      `select d.id, d.at, d.token, d.action, d.stage, d.reason, d.dry_run, d.size_wei, d.size_usd, d.data_json,
+              d.onchain_score, d.builder_score, d.builder_verdict, d.github_url,
+              s.name, s.symbol, s.builder_reasons, s.github_url s_github
+       from decisions d left join signals s on s.token = lower(d.token)
+       where ${m.sql} and (? is null or d.id < ?)
+       order by d.id desc limit ?`,
+    )
+    .all(...m.params, before, before, fetch) as JournalDbRow[];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  let entries = collapseJournal(rows.map((r) => ({ ...r, token: isAddress(r.token) ? r.token.toLowerCase() : null })));
+  if (rows.length === fetch && entries.length > 1) entries = entries.slice(0, -1);
+  return entries.slice(0, limit).map((entry) => ({ entry, row: byId.get(entry.id)! }));
+}
 
 export interface ActivityRow {
   at: number;
@@ -658,106 +715,73 @@ export interface ActivityRow {
   name: string | null;
   symbol: string | null;
   kind: ActivityKind;
-  /** Why, in a few plain words ("no GitHub", "only 3 holders"). Empty for a buy. */
-  why: string;
+  /** "Bought", "Planned, not bought", "Sold", "Holding", ... */
+  label: string;
+  /** The reason or the result in plain words. */
+  text: string;
   sizeHype: string | null;
+  txUrl: string | null;
+  /** An exit made under the older exit rules (before EXIT_RULES_SINCE). */
+  oldRules: boolean;
   montraUrl: string;
   dexscreenerUrl: string | null;
 }
 
-/** A stored reason in plain words for a visitor: no switch names, no internal codes. */
-export function plainReason(reason: unknown): string {
-  const r = publicText(reason, 200) ?? '';
-  if (!r) return UNKNOWN;
-  if (/red[_ ]flag/i.test(r)) return 'builder red flag';
-  if (/builder (verdict )?none|no github/i.test(r)) return 'no GitHub';
-  const holders = /^(\d+) holders? \(< ?\d+\)/i.exec(r);
-  if (holders) return holders[1] === '0' ? 'no holders yet' : `only ${holders[1]} holder${holders[1] === '1' ? '' : 's'}`;
-  if (/not in the montra api yet/i.test(r)) return 'not listed on Montra yet';
-  const bundles = /^bundles? (\d+(?:\.\d+)?)%/i.exec(r.replace(/^(refused|skip(ped)?):\s*/i, ''));
-  if (bundles) return `bundled buys ${bundles[1]}%`;
-  return r
-    .replace(/^(refused|skip(ped)?):\s*/i, '')
-    .replace(/\bbuyWithoutGithub\b/g, 'buying without GitHub')
-    .replace(/\bdry[_ ]run\b/gi, 'test mode')
-    .replace(/_/g, ' ');
+export interface ScannerSummary {
+  /** The window, in seconds, the counts cover (the last hour). */
+  windowSec: number;
+  scanned: number;
+  passed: number;
+  refused: number;
+  skipped: number;
+  /** The most common reasons a launch did not pass, in plain words. */
+  topReasons: Array<{ why: string; count: number }>;
+}
+
+/** What the scanner decided in the last hour, as counts: the launches it skipped are one line, not a list. */
+export function scannerSummary(at = now(), windowSec = 3600): ScannerSummary {
+  const rows = db()
+    .prepare('select onchain_status, onchain_reasons from signals where scanned_at > ?')
+    .all(at - windowSec) as Array<{ onchain_status: string; onchain_reasons: string }>;
+  const tally = new Map<string, number>();
+  let passed = 0;
+  let refused = 0;
+  let skipped = 0;
+  for (const r of rows) {
+    if (r.onchain_status === 'pass') {
+      passed += 1;
+      continue;
+    }
+    if (r.onchain_status === 'refused') refused += 1;
+    else skipped += 1;
+    const why = plainReason(parseReasons(r.onchain_reasons, 1)[0]);
+    if (why !== UNKNOWN) tally.set(why, (tally.get(why) ?? 0) + 1);
+  }
+  const topReasons = [...tally.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3)
+    .map(([why, count]) => ({ why, count }));
+  return { windowSec, scanned: rows.length, passed, refused, skipped, topReasons };
 }
 
 export function activityJson(limit = 10) {
-  const d = db();
-  const m = modeClause(currentMode(), 'd.dry_run');
-  const decisions = d
-    .prepare(
-      `select d.at, d.token, d.action, d.reason, d.builder_verdict, d.size_wei, s.name, s.symbol
-       from decisions d left join signals s on s.token = lower(d.token)
-       where ${m.sql} and d.token is not null and d.action in ('buy', 'sell', 'skip', 'refused')
-       order by d.id desc limit ?`,
-    )
-    .all(...m.params, limit * 5) as Array<{
-    at: number;
-    token: string;
-    action: string;
-    reason: string;
-    builder_verdict: string | null;
-    size_wei: string | null;
-    name: string | null;
-    symbol: string | null;
-  }>;
-  const scans = d.prepare('select * from signals order by scanned_at desc, token asc limit ?').all(limit * 5) as SignalRow[];
-
-  const out: ActivityRow[] = [];
-  for (const r of decisions) {
-    if (!isAddress(r.token)) continue;
-    const kind = r.action as ActivityKind;
-    const verdict = asVerdict(r.builder_verdict);
-    let why = kind === 'buy' ? '' : plainReason(r.reason);
-    if ((kind === 'skip' || kind === 'refused') && verdict === 'none') why = 'no GitHub';
-    if ((kind === 'skip' || kind === 'refused') && verdict === 'red_flag') why = 'builder red flag';
-    out.push({
-      at: r.at,
-      token: r.token.toLowerCase(),
-      name: safeName(r.name, 60),
-      symbol: safeName(r.symbol?.replace(/^\$+/, ''), 20),
-      kind,
-      why,
-      sizeHype: kind === 'buy' ? decOrNull(r.size_wei) : null,
-      montraUrl: montraTokenUrl(r.token.toLowerCase()),
-      dexscreenerUrl: null,
-    });
-  }
-  for (const row of scans) {
-    const v = signalView(row);
-    let kind: ActivityKind;
-    let why: string;
-    if (v.onchain.status === 'refused' || v.onchain.status === 'skip') {
-      kind = v.onchain.status === 'refused' ? 'refused' : 'skip';
-      why = plainReason(v.onchain.reasons[0]);
-    } else if (v.onchain.status === 'pass' && v.builder.verdict === 'red_flag') {
-      kind = 'skip';
-      why = 'builder red flag';
-    } else if (v.onchain.status === 'pass' && v.builder.checked && !v.builder.githubUrl) {
-      kind = 'skip';
-      why = 'no GitHub';
-    } else continue;
-    out.push({
-      at: Math.max(v.scannedAt, v.builder.checkedAt ?? 0),
-      token: v.token,
-      name: v.name,
-      symbol: v.symbol,
-      kind,
-      why,
-      sizeHype: null,
-      montraUrl: montraTokenUrl(v.token),
-      dexscreenerUrl: dexscreenerPoolUrl(v.poolId),
-    });
-  }
-  // Newest first, one row per token: the agent's own decision wins over the scanner's when both are newest.
-  out.sort((a, b) => b.at - a.at);
-  const seen = new Set<string>();
-  const rows = out.filter((r) => (seen.has(r.token) ? false : (seen.add(r.token), true))).slice(0, limit);
-  const pools = dexscreenerLinks(rows.map((r) => r.token));
-  for (const r of rows) r.dexscreenerUrl = r.dexscreenerUrl ?? pools.get(r.token) ?? null;
-  return { generatedAt: now(), count: rows.length, activity: rows };
+  const page = journalPage(currentMode(), limit, null).filter((x) => x.entry.token !== null);
+  const pools = dexscreenerLinks(page.map((x) => x.entry.token!));
+  const activity: ActivityRow[] = page.map(({ entry: e, row }) => ({
+    at: e.at,
+    token: e.token!,
+    name: safeName(row.name, 60),
+    symbol: safeName(row.symbol?.replace(/^\$+/, ''), 20),
+    kind: e.kind,
+    label: e.label,
+    text: e.text,
+    sizeHype: e.kind === 'bought' || e.kind === 'buy_sent' ? decOrNull(e.sizeWei) : null,
+    txUrl: e.txHash ? txUrl(e.txHash) : null,
+    oldRules: e.oldRules,
+    montraUrl: montraTokenUrl(e.token!),
+    dexscreenerUrl: pools.get(e.token!) ?? null,
+  }));
+  return { generatedAt: now(), count: activity.length, activity, scanner: scannerSummary() };
 }
 
 // ---------------------------------------------------------------------------
@@ -766,36 +790,57 @@ export function activityJson(limit = 10) {
 export interface PulseHour {
   /** Unix seconds where this hour starts. */
   start: number;
-  launches: number;
+  /** New launches in this hour, or "unknown" for an hour that ended before the watcher started. */
+  launches: number | Unknown;
 }
 
 /**
  * New launches in the last hour and the last 24 hours, one bar per hour (oldest first,
  * the last bar is the current hour so far), plus how many tokens passed the on-chain
- * checks in the last 24 hours. A launch counts at its launch time, else when it was first seen.
+ * checks in that window. A launch counts at its launch time, else when it was first seen.
+ * Hours that ended before the watcher stored its first launch are "unknown", never 0, and
+ * `windowSec` / `since` say how much of the 24 hours is really covered.
  */
 export function pulseJson(at = now()) {
   const d = db();
   const hourStart = at - (at % 3600);
   const from = hourStart - 23 * 3600;
+  const firstSeen = (d.prepare('select min(first_seen_at) t from launches').get() as { t: number | null }).t;
   const times = (
     d.prepare('select coalesce(launched_at, first_seen_at) t from launches where coalesce(launched_at, first_seen_at) >= ?').all(Math.min(from, at - 86_400)) as Array<{
       t: number;
     }>
   ).map((r) => r.t);
-  const hourly: PulseHour[] = Array.from({ length: 24 }, (_, i) => ({ start: from + i * 3600, launches: 0 }));
+  const known = (start: number): boolean => firstSeen !== null && start + 3600 > firstSeen;
+  const hourly: PulseHour[] = Array.from({ length: 24 }, (_, i) => {
+    const start = from + i * 3600;
+    return { start, launches: known(start) ? 0 : UNKNOWN };
+  });
   for (const t of times) {
     if (t < from || t > at) continue;
-    const i = Math.min(23, Math.floor((t - from) / 3600));
-    hourly[i]!.launches += 1;
+    const h = hourly[Math.min(23, Math.floor((t - from) / 3600))]!;
+    if (typeof h.launches === 'number') h.launches += 1;
   }
+  // The window the numbers really cover: 24 hours, or since the watcher's first stored launch.
+  const since = firstSeen !== null && firstSeen > at - 86_400 ? firstSeen : at - 86_400;
   const launches1h = times.filter((t) => t > at - 3600 && t <= at).length;
-  const launches24h = times.filter((t) => t > at - 86_400 && t <= at).length;
+  const launches24h = times.filter((t) => t > since && t <= at).length;
   const passed24h = (
-    d.prepare(`select count(distinct token) n from scan_runs where status = 'pass' and at > ?`).get(at - 86_400) as { n: number }
+    d.prepare(`select count(distinct token) n from scan_runs where status = 'pass' and at > ?`).get(since) as { n: number }
   ).n;
   const last = (d.prepare('select max(coalesce(launched_at, first_seen_at)) t from launches').get() as { t: number | null }).t;
-  return { generatedAt: at, launches1h, launches24h, passed24h, lastLaunchAt: last ?? UNKNOWN, hourly };
+  return {
+    generatedAt: at,
+    launches1h,
+    launches24h,
+    passed24h,
+    /** Seconds the 24 hour numbers really cover (less than a day while the watcher is younger than that). */
+    windowSec: firstSeen === null ? 0 : at - since,
+    /** When the watcher stored its first launch, or "unknown". */
+    watchingSince: firstSeen ?? UNKNOWN,
+    lastLaunchAt: last ?? UNKNOWN,
+    hourly,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -864,9 +909,16 @@ export function tradesJson(q: PageQuery) {
     const isBuy = r.side === 'buy';
     const hypeSide = isBuy ? r.amount_in : r.amount_out;
     const tokenSide = isBuy ? r.amount_out : r.amount_in;
+    const call = isBuy ? (calls.get(token) ?? null) : null;
+    const sentAt = sendTime(r);
     return {
       id: r.id,
+      /** When the agent's loop decided the trade (the journal's tick time). */
       at: r.at,
+      /** When the send function recorded the transaction (the sends table), or "unknown". Show this one. */
+      sentAt: sentAt ?? UNKNOWN,
+      /** When the call for this buy was posted, or "unknown" (no call stored, or a sell). */
+      callAt: call ? call.at : UNKNOWN,
       mode: modeOf(r.dry_run),
       status: r.status,
       positionId: r.position_id,
@@ -881,10 +933,10 @@ export function tradesJson(q: PageQuery) {
       usdSource: publicText(r.usd_source, 80) ?? UNKNOWN,
       txHash: isTxHash(r.tx_hash) ? r.tx_hash : null,
       txUrl: isTxHash(r.tx_hash) ? txUrl(r.tx_hash) : null,
-      call: isBuy ? (calls.get(token) ?? null) : null,
+      call,
       onchainScore: numOr(r.onchain_score),
       builder: builderJson(r.p_verdict ?? r.s_verdict, r.builder_score, r.builder_reasons, r.github_url),
-      reason: publicText(r.reason, 160),
+      reason: plainNote(r.reason),
       montraUrl: montraTokenUrl(token),
       dexscreenerUrl: pools.get(token) ?? null,
     };
@@ -892,56 +944,66 @@ export function tradesJson(q: PageQuery) {
   return { generatedAt: now(), mode: q.mode, count: trades.length, trades };
 }
 
+const SENT_OK = "('simulated', 'sent', 'confirmed')";
+
+/**
+ * When the send function recorded a trade's transaction (read-only, the sends table):
+ * by its tx hash, else (a simulated trade has none) the first matching send of the same
+ * token, side and mode at or after the trade's tick. Null when no send is found.
+ */
+function sendTime(t: { token: string; side: string; at: number; dry_run: number; tx_hash: string | null }): number | null {
+  const d = db();
+  if (isTxHash(t.tx_hash)) {
+    const r = d.prepare(`select min(at) at from sends where lower(tx_hash) = ? and status in ${SENT_OK}`).get(t.tx_hash.toLowerCase()) as { at: number | null };
+    if (typeof r.at === 'number') return r.at;
+  }
+  const r = d
+    .prepare(
+      `select min(at) at from sends where ref = ? and purpose = ? and dry_run = ? and status in ${SENT_OK} and at >= ? and at <= ?`,
+    )
+    .get(t.token.toLowerCase(), t.side === 'buy' ? 'trade_buy' : 'trade_sell', t.dry_run, t.at, t.at + 600) as { at: number | null };
+  return typeof r.at === 'number' ? r.at : null;
+}
+
 // ---------------------------------------------------------------------------
 // /decisions.json
 
-interface DecisionRow {
-  id: number;
-  at: number;
-  token: string | null;
-  action: string;
-  stage: string;
-  reason: string;
-  onchain_score: number | null;
-  builder_score: number | null;
-  builder_verdict: string | null;
-  github_url: string | null;
-  size_wei: string | null;
-  size_usd: number | null;
-  dry_run: number;
-  name: string | null;
-  symbol: string | null;
-  builder_reasons: string | null;
-  s_github: string | null;
-}
-
+/**
+ * The agent journal, one line per buy attempt: the steps of one evaluation collapse
+ * into one line, only a confirmed (or, in test mode, simulated) send reads "Bought",
+ * every other attempt "Planned, not bought" or "Not bought" with the reason in plain
+ * words. Exits are one line each, flagged when they ran under the older exit rules.
+ * Transaction hashes are served as explorer links only.
+ */
 export function decisionsJson(q: PageQuery) {
-  const m = modeClause(q.mode, 'd.dry_run');
-  const rows = db()
-    .prepare(
-      `select d.id, d.at, d.token, d.action, d.stage, d.reason, d.onchain_score, d.builder_score, d.builder_verdict,
-              d.github_url, d.size_wei, d.size_usd, d.dry_run, s.name, s.symbol, s.builder_reasons, s.github_url s_github
-       from decisions d left join signals s on s.token = lower(d.token)
-       where ${m.sql} and (? is null or d.id < ?)
-       order by d.id desc limit ?`,
-    )
-    .all(...m.params, q.before, q.before, q.limit) as DecisionRow[];
-  const decisions = rows.map((r) => ({
-    id: r.id,
-    at: r.at,
-    mode: modeOf(r.dry_run),
-    token: isAddress(r.token) ? r.token.toLowerCase() : null,
+  const page = journalPage(q.mode, q.limit, q.before);
+  const decisions = page.map(({ entry: e, row: r }) => ({
+    id: e.id,
+    at: e.at,
+    mode: modeOf(e.dryRun),
+    token: e.token,
     name: safeName(r.name, 60),
     symbol: safeName(r.symbol?.replace(/^\$+/, ''), 20),
-    action: publicText(r.action, 20) ?? UNKNOWN,
-    stage: publicText(r.stage, 20) ?? UNKNOWN,
-    reason: publicText(r.reason, 300) ?? UNKNOWN,
+    kind: e.kind,
+    label: e.label,
+    text: e.text,
+    oldRules: e.oldRules,
+    txUrl: e.txHash ? txUrl(e.txHash) : null,
     onchainScore: numOr(r.onchain_score),
     builder: builderJson(r.builder_verdict, r.builder_score, r.builder_reasons, r.github_url ?? r.s_github),
-    sizeHype: decOrNull(r.size_wei),
-    sizeUsd: num(r.size_usd),
+    sizeHype: e.kind === 'bought' || e.kind === 'buy_sent' || e.kind === 'planned' ? decOrNull(e.sizeWei) : null,
+    sizeUsd: e.kind === 'bought' || e.kind === 'buy_sent' || e.kind === 'planned' ? e.sizeUsd : null,
   }));
-  return { generatedAt: now(), mode: q.mode, count: decisions.length, decisions };
+  const last = page[page.length - 1];
+  return {
+    generatedAt: now(),
+    mode: q.mode,
+    count: decisions.length,
+    /** Pass as `before` for the next (older) page. */
+    nextBefore: last ? last.entry.minId : null,
+    exitRulesSince: EXIT_RULES_SINCE,
+    decisions,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1117,7 +1179,10 @@ function limitsJson() {
       noGithubSizePct: r.noGithubSizePct,
       weakBuilderSizePct: r.weakBuilderSizePct,
       maxSellImpactPct: r.maxSellImpactPct,
+      buyMaxSignalAgeSec: r.buyMaxSignalAgeSec,
       exits: r.exits,
+      /** Exits before this time (unix seconds) followed the older rules: stop loss -35%, trailing stop, liquidity break. */
+      exitRulesSince: EXIT_RULES_SINCE,
       posting: r.posting,
       startingUsd: r.capital.startingUsd,
       buyback: { schedule: r.buyback.schedule, maxClipHype: r.buyback.maxClipHype, maxClipImpactPct: r.buyback.maxClipImpactPct },
@@ -1152,6 +1217,15 @@ interface PositionRow {
   github_url: string | null;
   onchain_score: number | null;
   raw_json: string | null;
+}
+
+/** A position's result in HYPE and percent of its cost, or null when its value or cost is not known. */
+export function positionPnl(valueWei: bigint | null, proceedsWei: unknown, costWei: unknown): { wei: bigint; pct: number } | null {
+  const cost = big(costWei);
+  const proceeds = big(proceedsWei) ?? 0n;
+  if (valueWei === null || cost === null || cost <= 0n) return null;
+  const wei = valueWei + proceeds - cost;
+  return { wei, pct: Number((wei * 1_000_000n) / cost) / 10_000 };
 }
 
 export async function stateJson() {
@@ -1191,7 +1265,9 @@ export async function stateJson() {
   const posCalls = callMarketCaps(posRows.map((p) => p.token), mode);
   const positions = posRows.map((p, i) => {
     const value = values[i] ?? null;
-    const m = marketNow(p.token, extractNumbers(null, p.raw_json).marketCapUsd, posCalls.get(p.token.toLowerCase()) ?? null);
+    const atScan = extractNumbers(null, p.raw_json).marketCapUsd;
+    const m = marketNow(p.token, atScan, posCalls.get(p.token.toLowerCase()) ?? null);
+    const pnl = positionPnl(value, p.proceeds_wei, p.cost_wei);
     return {
       id: p.id,
       token: p.token.toLowerCase(),
@@ -1203,11 +1279,17 @@ export async function stateJson() {
       proceedsHype: dec(p.proceeds_wei),
       valueHype: value === null ? UNKNOWN : formatUnits(value, 18),
       valueSource: value === null ? UNKNOWN : 'LaunchRouter.quoteExactIn (sell side)',
+      /** The position's own result: value now plus what was already sold, less the cost. */
+      pnlHype: pnl === null ? UNKNOWN : formatUnits(pnl.wei, 18),
+      pnlPct: pnl === null ? UNKNOWN : pnl.pct,
       onchainScore: numOr(p.onchain_score),
       builder: builderJson(p.builder_verdict ?? p.s_verdict, p.builder_score, p.builder_reasons, p.github_url),
+      /** Market cap at scan, the base of the multiple when there was no call. */
+      marketCapUsd: atScan ?? UNKNOWN,
       marketCapNowUsd: m.marketCapNowUsd,
       callMarketCapUsd: m.callMarketCapUsd,
       multipleBase: m.multipleBase,
+      /** Market cap now over the base (the call, else the scan): the token's move, not the position's result. */
       multiple: m.multiple,
       peakMultiple: m.peakMultiple,
       montraUrl: montraTokenUrl(p.token),

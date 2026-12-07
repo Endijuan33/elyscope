@@ -193,6 +193,12 @@
     return n + ' ' + (n === 1 ? one : many || one + 's');
   }
 
+  /** Clock time with seconds, "13:27:14", in the visitor's time zone. */
+  function clock(sec) {
+    if (isUnknown(sec)) return UNKNOWN;
+    return new Date(Number(sec) * 1000).toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+
   function time(sec) {
     return h('time', { class: 'when', datetime: isUnknown(sec) ? null : new Date(Number(sec) * 1000).toISOString(), title: when(sec), text: ago(sec) });
   }
@@ -271,17 +277,129 @@
    */
   function countLine(c, detailed) {
     const n = (v) => (typeof v === 'number' ? v : 0);
-    const parts = [plural(n(c.scanned), 'launch', 'launches') + ' scanned so far. ' + n(c.passed) + ' passed the on-chain checks, ' + n(c.signals) + (n(c.signals) === 1 ? ' is a signal' : ' are signals') + '.'];
+    const parts = [int(n(c.scanned)) + (n(c.scanned) === 1 ? ' launch' : ' launches') + ' scanned so far. ' + int(n(c.passed)) + ' passed the on-chain checks, ' + int(n(c.signals)) + (n(c.signals) === 1 ? ' is a signal' : ' are signals') + '.'];
     if (detailed) {
       const rest = [];
-      if (n(c.noGithub)) rest.push(n(c.noGithub) + ' without a GitHub link');
-      if (n(c.redFlag)) rest.push(n(c.redFlag) + ' with a builder red flag');
-      if (n(c.pending)) rest.push(n(c.pending) + ' waiting for the builder check');
-      if (n(c.refused)) rest.push(n(c.refused) + ' refused on chain');
-      if (n(c.skipped)) rest.push(n(c.skipped) + ' skipped');
+      if (n(c.noGithub)) rest.push(int(n(c.noGithub)) + ' without a GitHub link');
+      if (n(c.redFlag)) rest.push(int(n(c.redFlag)) + ' with a builder red flag');
+      if (n(c.pending)) rest.push(int(n(c.pending)) + ' waiting for the builder check');
+      if (n(c.refused)) rest.push(int(n(c.refused)) + ' refused on chain');
+      if (n(c.skipped)) rest.push(int(n(c.skipped)) + ' skipped');
       if (rest.length) parts.push(' Not signals: ' + rest.join(', ') + '.');
     }
     return h('span', { text: parts.join('') });
+  }
+
+  // ---- the agent's rules, from /state.json limits (so the page says what the code does)
+
+  /** "$10", "$5": a whole USD amount without cents. */
+  function dollars(v) {
+    const n = Number(v);
+    return Number.isFinite(n) ? '$' + (Number.isInteger(n) ? String(n) : n.toFixed(2)) : UNKNOWN;
+  }
+
+  /** What the agent buys and how much, from the live limits. */
+  function buyRulesText(lim) {
+    if (!lim || isUnknown(lim)) return '';
+    const max = dollars(lim.maxTradeUsd);
+    const noGh = lim.buyWithoutGithub && lim.noGithubSizePct > 0 ? dollars((lim.maxTradeUsd * lim.noGithubSizePct) / 100) : null;
+    const mins = typeof lim.buyMaxSignalAgeSec === 'number' ? Math.round(lim.buyMaxSignalAgeSec / 60) : null;
+    return (
+      'Buys: ' +
+      max +
+      ' when the GitHub check finds a builder (ok or weak), ' +
+      (noGh ? noGh + ' for any other fresh on-chain pass' : 'nothing without GitHub') +
+      ', never with a builder red flag. ' +
+      (mins ? 'Only passes at most ' + plural(mins, 'minute') + ' old, at most ' : 'At most ') +
+      lim.maxOpenPositions +
+      ' open positions and ' +
+      lim.maxTradesPerDay +
+      ' buys a day.'
+    );
+  }
+
+  /** The exit rules, from the live limits: what sells, what never does. */
+  function exitRulesText(lim) {
+    const x = lim && !isUnknown(lim) ? lim.exits : null;
+    if (!x) return '';
+    const out = [];
+    if (x.neverSellAtLoss) out.push('It never sells at a loss.');
+    for (const r of x.takeProfit || []) {
+      let what = null;
+      if (typeof r.sellCostMultiple === 'number') {
+        const plus = Math.round((r.sellCostMultiple - 1) * 100);
+        what = 'enough to take out the initial' + (plus > 0 ? ' + ' + plus + '%' : '');
+      } else if (typeof r.sellPct === 'number') what = r.sellPct + '% of the tokens bought';
+      if (what) out.push('At ' + r.atMultiple + 'x it sells ' + what + (x.moonbagPct > 0 ? ' and keeps the rest as a moonbag.' : '.'));
+    }
+    const no = [];
+    if (x.stopLossPct === null) no.push('stop loss');
+    if (x.trailingStopPct === null) no.push('trailing stop');
+    if (x.timeStopHours === null) no.push('time stop');
+    if (x.liquidityBreakPct === null) no.push('liquidity break exit');
+    if (no.length) out.push('No ' + (no.length > 1 ? no.slice(0, -1).join(', no ') + ' and no ' + no[no.length - 1] : no[0]) + '.');
+    const text = out.join(' ');
+    return text ? 'Exits: ' + text.charAt(0).toLowerCase() + text.slice(1) : '';
+  }
+
+  /** The note that older exits followed the old rules. */
+  function oldRulesNote(lim) {
+    const since = lim && !isUnknown(lim) ? lim.exitRulesSince : null;
+    if (typeof since !== 'number') return '';
+    return 'Exits before ' + new Date(since * 1000).toLocaleString(LOCALE, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC followed the older rules: a stop loss at -35%, a trailing stop and a liquidity break exit.';
+  }
+
+  /** Tooltip of a project's X link: it comes from the token's own metadata, anyone can set it. */
+  const X_TITLE = 'X link from the token metadata, not checked by Elyscope';
+
+  // ---- the agent's latest actions (home and terminal)
+
+  const ACT_TONE = { bought: 'tone-good', buy_sent: 'tone-good', sold: 'tone-eye', holding: 'tone-accent', planned: 'tone-warn', not_bought: 'muted', waiting: 'muted', buy_failed: 'tone-bad', sale_not_sent: 'tone-bad', stopped: 'tone-bad' };
+
+  /** One line of /activity.json: "$QTX Bought 0.0839 HYPE for ..., half size, no GitHub link" and the time. */
+  function activityRow(a) {
+    const name = ext(a.dexscreenerUrl || a.montraUrl, a.symbol ? '$' + a.symbol : a.name || shortHex(a.token, 6, 4)) || h('span', { text: shortHex(a.token, 6, 4) });
+    name.setAttribute('title', a.name || a.token);
+    return h(
+      'div',
+      { class: 'act' },
+      h(
+        'div',
+        { class: 'act-text' },
+        h('span', { class: 'act-name' }, name),
+        ' ',
+        h('span', { class: 'act-label ' + (ACT_TONE[a.kind] || 'muted'), text: a.label || a.kind }),
+        a.text && a.text !== UNKNOWN ? ': ' + a.text : '',
+        a.oldRules ? h('span', { class: 'old-rules', text: ' (old exit rules)' }) : null,
+        a.txUrl ? [' ', ext(a.txUrl, 'tx')] : null,
+      ),
+      time(a.at),
+    );
+  }
+
+  /** The scanner's last hour as one line, so its skips do not flood the list. */
+  function scannerLine(sc) {
+    if (!sc || typeof sc.scanned !== 'number') return null;
+    const hours = Math.round((sc.windowSec || 3600) / 3600);
+    const top = (sc.topReasons || [])
+      .slice(0, 2)
+      .map((r) => r.why + ' ' + int(r.count))
+      .join(', ');
+    const notPassed = (sc.refused || 0) + (sc.skipped || 0);
+    const text =
+      'Scanner, last ' +
+      (hours === 1 ? 'hour' : hours + ' hours') +
+      ': ' +
+      int(sc.scanned) +
+      (sc.scanned === 1 ? ' launch' : ' launches') +
+      ' checked, ' +
+      int(sc.passed) +
+      ' passed on chain, ' +
+      int(notPassed) +
+      ' did not pass' +
+      (top ? ' (' + top + ')' : '') +
+      '.';
+    return h('div', { class: 'act act-summary' }, h('div', { class: 'act-text', text }));
   }
 
   // ---- data
@@ -383,6 +501,7 @@
     shortHex,
     ago,
     when,
+    clock,
     day,
     plural,
     time,
@@ -395,6 +514,13 @@
     copyButton,
     fact,
     countLine,
+    dollars,
+    buyRulesText,
+    exitRulesText,
+    oldRulesNote,
+    X_TITLE,
+    activityRow,
+    scannerLine,
     getJson,
     copy,
     renderStatus,

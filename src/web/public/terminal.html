@@ -60,7 +60,7 @@
         <div class="p-head">
           <div>
             <h2 class="p-label" id="h-feed">Launch feed</h2>
-            <p class="p-sub">Every new Montra launch the scanner checked, newest first.</p>
+            <p class="p-sub">Every new Montra launch the scanner checked, newest launch first.</p>
           </div>
           <span class="p-count num" id="feed-count"></span>
         </div>
@@ -109,7 +109,7 @@
               <button class="copy" id="copy-addr" type="button">Copy</button>
               <a id="agent-explorer" class="hidden" target="_blank" rel="noopener noreferrer">Explorer</a>
             </div>
-            <p class="t-limits muted" id="limits"></p>
+            <div id="limits"></div>
             <h3 class="p-mini">Open positions <span class="num muted" id="pos-count"></span></h3>
             <div class="t-list" id="positions"></div>
           </div>
@@ -119,7 +119,7 @@
           <div class="p-head">
             <div>
               <h2 class="p-label" id="h-act">Latest decisions</h2>
-              <p class="p-sub">What Elyscope decided about the newest launches.</p>
+              <p class="p-sub">What the agent did last, with the reason. The scanner is summed up in one line.</p>
             </div>
           </div>
           <div class="t-list" id="activity"></div>
@@ -155,7 +155,7 @@
         <div class="p-head">
           <div>
             <h2 class="p-label" id="h-journal">Agent journal</h2>
-            <p class="p-sub">Every buy, skip and refusal, with the reason.</p>
+            <p class="p-sub">One line per buy attempt and per exit, with the reason. Only a sent buy reads Bought.</p>
           </div>
         </div>
         <div class="t-list t-scroll" id="decisions"></div>
@@ -198,7 +198,9 @@
 
     <section class="panel t-about" aria-labelledby="h-about">
       <h2 class="p-label" id="h-about">How this page works</h2>
-      <p>The launch feed shows the latest 100 launches the scanner looked at. A launch becomes a signal only after it passes the on-chain checks and has a real GitHub repo behind it. The agent may buy only signals, small and within hard limits. MCap now is read from Montra about every minute, and x is MCap now divided by the lowest market cap at an Elyscope call for that token, or by the market cap at scan when there was no call. Numbers that are not known show as unknown, never as zero.</p>
+      <p>The launch feed shows the latest 100 launches the scanner looked at, newest launch first. A launch becomes a signal when it passes the on-chain checks and the GitHub check finds a builder with no red flag. The agent buys fresh on-chain passes, not only signals: $10 when the GitHub check finds a builder (ok or weak), $5 for any other pass, never with a builder red flag, and only passes at most 5 minutes old. It holds at most 3 positions at a time and buys at most 10 times a day. The call is posted before each buy.</p>
+      <p>Exits: it never sells at a loss. At 3x it sells enough to take out the initial + 10% and keeps the rest as a moonbag. There is no stop loss, no trailing stop, no time stop and no liquidity break exit. Exits before 7 Dec 2026 13:12 UTC followed the older rules: a stop loss at -35%, a trailing stop and a liquidity break exit.</p>
+      <p>MCap now is read from Montra about every minute, and x is MCap now divided by the lowest market cap at an Elyscope call for that token, or by the market cap at scan when there was no call. That is the token's move, not the position's result: an open position shows its own result against its cost. Numbers that are not known show as unknown, never as zero.</p>
     </section>
   </main>
 

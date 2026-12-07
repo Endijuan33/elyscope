@@ -96,8 +96,21 @@
     box.appendChild(headCount(E.int(c.signals), c.signals === 1 ? 'signal' : 'signals', 'tone-accent'));
   }
 
+  /** Hours the 24 hour numbers really cover: a day, or since the watcher started. */
+  function windowHours(p) {
+    return typeof p.windowSec === 'number' && p.windowSec > 0 ? Math.min(24, p.windowSec / HOUR) : 24;
+  }
+
+  /** "in 24 hours", or "in the last 9.5 hours" while the watcher is younger than a day. */
+  function windowLabel(p) {
+    const hrs = windowHours(p);
+    if (hrs >= 23.95) return 'in 24 hours';
+    const r = hrs < 10 ? Math.round(hrs * 10) / 10 : Math.round(hrs);
+    return 'in the last ' + r + (r === 1 ? ' hour' : ' hours') + ' (since the watcher started)';
+  }
+
   function heat(p) {
-    const avg = p.launches24h / 24;
+    const avg = p.launches24h / Math.max(1, windowHours(p));
     if (p.launches1h >= Math.max(3, avg * 1.4)) return { label: 'Busy', cls: 'busy' };
     if (p.launches1h >= avg * 0.6 && p.launches1h > 0) return { label: 'Steady', cls: 'steady' };
     return { label: 'Quiet', cls: 'quiet' };
@@ -112,8 +125,9 @@
     $('pulse-heat').textContent = ht.label;
     $('pulse-heat').className = 't-heat ' + ht.cls;
     $('pulse-dot').className = 'heat ' + ht.cls;
-    facts.appendChild(headCount(E.int(p.launches24h), 'in 24 hours'));
-    facts.appendChild(headCount(E.int(p.passed24h), 'passed on chain in 24 hours'));
+    const win = windowLabel(p);
+    facts.appendChild(headCount(E.int(p.launches24h), win));
+    facts.appendChild(headCount(E.int(p.passed24h), 'passed on chain ' + win));
     facts.appendChild(headCount(E.isUnknown(p.lastLaunchAt) ? E.UNKNOWN : E.ago(p.lastLaunchAt), 'last launch'));
 
     // One bar per hour, drawn as SVG (the CSP allows no inline styles).
@@ -122,13 +136,22 @@
     const H = 44;
     const gap = 3;
     const bw = (W - gap * (n - 1)) / n;
-    const max = Math.max(1, ...p.hourly.map((x) => x.launches));
+    const max = Math.max(1, ...p.hourly.map((x) => (typeof x.launches === 'number' ? x.launches : 0)));
     const svg = s('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'none', role: 'img', 'aria-label': 'New launches per hour, last 24 hours' });
     p.hourly.forEach((x, i) => {
+      const hour = new Date(x.start * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+      const t = s('title', {});
+      if (typeof x.launches !== 'number') {
+        // Before the watcher started: not known, so not drawn as a zero bar.
+        const u = s('rect', { x: (i * (bw + gap) + 0.5).toFixed(2), y: H - 3.5, width: Math.max(1, bw - 1).toFixed(2), height: 3, rx: 1.5, class: 'bar unknown' });
+        t.textContent = hour + ', unknown: before the watcher started';
+        u.appendChild(t);
+        svg.appendChild(u);
+        return;
+      }
       const bh = Math.max(2, Math.round((x.launches / max) * H));
       const r = s('rect', { x: (i * (bw + gap)).toFixed(2), y: H - bh, width: bw.toFixed(2), height: bh, rx: 1.5, class: i === n - 1 ? 'bar now' : x.launches === max && max > 1 ? 'bar peak' : 'bar' });
-      const t = s('title', {});
-      t.textContent = new Date(x.start * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ', ' + E.plural(x.launches, 'launch', 'launches');
+      t.textContent = hour + ', ' + E.plural(x.launches, 'launch', 'launches');
       r.appendChild(t);
       svg.appendChild(r);
     });
@@ -192,7 +215,7 @@
   /** The project's X profile as a short "X" link. */
   function xLink(url) {
     const a = E.ext(url, 'X');
-    if (a) a.setAttribute('title', 'The project on X');
+    if (a) a.setAttribute('title', E.X_TITLE);
     return a;
   }
 
@@ -298,13 +321,21 @@
     return h('span', { class: 'tone-' + E.builderTone(b), text: E.builderText(b) });
   }
 
-  /** "Cost 0.16 HYPE" plus the market multiple from the lowest call when it is known. */
-  function positionSub(p, st) {
+  /** "Cost 0.0840 HYPE, -6.0%": the position's own result, value now plus sold, against its cost. */
+  function positionSub(p) {
     const cost = 'Cost ' + E.hype(p.costHype);
+    if (typeof p.pnlPct !== 'number') return [cost, ', result unknown'];
+    const pct = (p.pnlPct > 0 ? '+' : '') + p.pnlPct.toFixed(1) + '%';
+    const cls = p.pnlPct > 0.05 ? 'pos' : p.pnlPct < -0.05 ? 'neg' : '';
+    return [cost, ', ', h('span', { class: cls, title: 'Value now plus anything already sold, against the cost', text: pct })];
+  }
+
+  /** "MCap 0.97x since call": how the token's market cap moved, a separate thing from the position's result. */
+  function positionMcap(p, st) {
     const m = E.multiple(p.multiple);
-    if (!m) return cost;
-    const x = h('span', { class: m.cls, title: E.multipleTitle(p, st.liveMarket), text: m.text });
-    return [cost, ', ', x];
+    if (!m) return null;
+    const since = p.multipleBase === 'call' ? 'since call' : p.multipleBase === 'scan' ? 'since scan' : '';
+    return h('span', { class: m.cls, title: E.multipleTitle(p, st.liveMarket), text: 'MCap ' + m.text + (since ? ' ' + since : '') });
   }
 
   function renderWallet(st) {
@@ -317,7 +348,13 @@
     } else ex.classList.add('hidden');
     $('copy-addr').disabled = !a.address || a.address === E.UNKNOWN;
     const lim = st.limits && st.limits !== E.UNKNOWN ? st.limits : null;
-    $('limits').textContent = lim ? 'Hard limits: up to $' + lim.maxTradeUsd + ' a trade, ' + lim.maxOpenPositions + ' open positions and ' + lim.maxTradesPerDay + ' trades a day.' : '';
+    const limits = E.clear($('limits'));
+    if (lim) {
+      limits.appendChild(h('p', { class: 't-limits muted', text: E.buyRulesText(lim) }));
+      limits.appendChild(h('p', { class: 't-limits muted', text: E.exitRulesText(lim) }));
+      const old = E.oldRulesNote(lim);
+      if (old) limits.appendChild(h('p', { class: 't-limits muted', text: old }));
+    }
 
     const box = E.clear($('positions'));
     const open = (st.positions && st.positions.open) || [];
@@ -327,37 +364,22 @@
       box.appendChild(
         item(
           E.tokenLabel(p.name, p.symbol, p.token),
-          dots('Opened ' + E.ago(p.openedAt), builderSpan(p.builder)),
+          dots('Opened ' + E.ago(p.openedAt), builderSpan(p.builder), positionMcap(p, st)),
           E.isUnknown(p.valueHype) ? 'value unknown' : E.hype(p.valueHype),
-          positionSub(p, st),
+          positionSub(p),
           [E.ext(p.dexscreenerUrl, 'DexScreener'), E.ext(p.montraUrl, 'Montra')],
         ),
       );
     }
   }
 
-  const VERB = { buy: 'bought', sell: 'sold', skip: 'skipped', refused: 'refused' };
-  const VERB_TONE = { buy: 'tone-good', sell: 'tone-eye', skip: 'tone-muted', refused: 'tone-bad' };
-
   function renderActivity(data) {
     const box = E.clear($('activity'));
     const list = (data && data.activity) || [];
-    if (!list.length) return empty(box, 'No decisions yet. Elyscope is watching for the next launch.');
-    for (const a of list) {
-      const link = a.dexscreenerUrl || a.montraUrl;
-      const name = link ? E.ext(link, ticker(a)) : h('span', { text: ticker(a) });
-      if (name) name.setAttribute('title', a.name || a.token);
-      let why = a.why;
-      if (a.kind === 'buy') why = a.sizeHype ? E.hype(a.sizeHype) : '';
-      box.appendChild(
-        h(
-          'div',
-          { class: 'act' },
-          h('div', { class: 'act-text' }, h('span', { class: 'act-name' }, name), ' ', h('span', { class: VERB_TONE[a.kind] || 'tone-muted', text: VERB[a.kind] || a.kind }), why ? ', ' + why : ''),
-          E.time(a.at),
-        ),
-      );
-    }
+    const scanner = E.scannerLine(data && data.scanner);
+    if (!list.length) empty(box, 'The agent has not acted yet. Elyscope is watching for the next launch.');
+    for (const a of list) box.appendChild(E.activityRow(a));
+    if (scanner) box.appendChild(scanner);
   }
 
   function renderBuilders(data) {
@@ -383,11 +405,14 @@
     const box = E.clear($('trades'));
     const list = (data && data.trades) || [];
     $('trades-count').textContent = String(list.length);
-    if (!list.length) return empty(box, 'No trades yet. The agent buys only signals, after the call is public.');
+    if (!list.length) return empty(box, 'No trades yet. The agent buys fresh on-chain passes, small and within hard limits, after the call is posted.');
     for (const t of list) {
       const buy = t.side === 'buy';
       const title = [h('span', { class: 'side ' + (buy ? 'buy' : 'sell'), text: buy ? 'Buy' : 'Sell' }), ' ', E.tokenLabel(t.name, t.symbol, t.token)];
-      const sub = dots(E.time(t.at), t.mode === 'dry_run' ? 'test trade' : null, t.status === 'failed' ? h('span', { class: 'tone-bad', text: 'failed' }) : null, t.reason ? E.plain(t.reason) : null);
+      // The buy at the time its transaction was sent (the sends table), after the call's own time.
+      const at = E.isUnknown(t.sentAt) ? t.at : t.sentAt;
+      const timing = buy && !E.isUnknown(t.callAt) ? h('span', { title: 'Call posted ' + E.when(t.callAt) + ', buy sent ' + E.when(at), text: 'Call ' + E.clock(t.callAt) + ', bought ' + E.clock(at) }) : E.time(at);
+      const sub = dots(timing, t.mode === 'dry_run' ? 'test trade' : null, t.status === 'failed' ? h('span', { class: 'tone-bad', text: 'failed' }) : null, t.reason || null);
       box.appendChild(item(title, sub, E.hype(t.hype), E.fmtDec(t.tokens, 2) + ' tokens', [t.txUrl ? E.ext(t.txUrl, 'Explorer') : null, ...callLinks(t.call), E.ext(t.dexscreenerUrl, 'DexScreener')]));
     }
   }
@@ -466,14 +491,18 @@
 
   // ---- journal, burns, settlements, capital, addresses
 
+  const JOURNAL_TONE = { bought: 'tone-good', buy_sent: 'tone-good', sold: 'tone-eye', holding: 'tone-accent', planned: 'tone-warn', not_bought: 'tone-muted', waiting: 'tone-muted', buy_failed: 'tone-bad', sale_not_sent: 'tone-bad', stopped: 'tone-bad' };
+
+  /** One line per buy attempt (and per exit): only a sent buy reads Bought. */
   function renderDecisions(data) {
     const box = E.clear($('decisions'));
     const list = (data && data.decisions) || [];
     if (!list.length) return empty(box, 'The journal is empty so far.');
     for (const d of list) {
-      const tone = d.action === 'buy' ? 'tone-good' : d.action === 'sell' ? 'tone-eye' : d.action === 'refused' ? 'tone-bad' : 'tone-muted';
-      const title = [h('span', { class: tone, text: E.actionLabel(d.action) }), ' ', d.token ? E.tokenLabel(d.name, d.symbol, d.token) : 'agent'];
-      box.appendChild(item(title, E.plain(d.reason), d.sizeHype ? E.hype(d.sizeHype) : null, E.time(d.at)));
+      const title = [h('span', { class: JOURNAL_TONE[d.kind] || 'tone-muted', text: d.label || E.UNKNOWN }), ' ', d.token ? E.tokenLabel(d.name, d.symbol, d.token) : 'agent'];
+      const sub = dots(d.text && d.text !== E.UNKNOWN ? d.text : null, d.oldRules ? h('span', { class: 'old-rules', text: 'old exit rules' }) : null, d.mode === 'dry_run' ? 'test mode' : null);
+      const size = d.kind === 'bought' && d.sizeHype ? E.hype(d.sizeHype) : null;
+      box.appendChild(item(title, sub, size, E.time(d.at), [d.txUrl ? E.ext(d.txUrl, 'Explorer') : null]));
     }
   }
 

@@ -29,6 +29,13 @@
     return h('span', { class: m ? m.cls : 'muted', title: E.multipleTitle(n, live), text: m ? m.text : E.UNKNOWN });
   }
 
+  /** The project's X link: it comes from the token metadata, so the tooltip says so. */
+  function xLink(url, text) {
+    const a = E.ext(url, text);
+    if (a) a.setAttribute('title', E.X_TITLE);
+    return a;
+  }
+
   function liquidity(n) {
     if (!E.isUnknown(n.liquidityUsd)) return E.usd(n.liquidityUsd);
     if (!E.isUnknown(n.liquidityHype)) return E.hype(n.liquidityHype, 2);
@@ -69,7 +76,7 @@
         E.ext(sg.dexscreenerUrl, 'DexScreener'),
         E.ext(sg.montraUrl, 'Montra'),
         repo ? E.ext(b.githubUrl, 'GitHub ' + repo) : null,
-        E.ext(sg.xUrl, 'X profile'),
+        xLink(sg.xUrl, 'X profile'),
         sg.post && sg.post.telegramUrl ? E.ext(sg.post.telegramUrl, 'Telegram post') : null,
         sg.post && sg.post.xUrl ? E.ext(sg.post.xUrl, 'X post') : null,
       ),
@@ -83,7 +90,7 @@
     const line = E.clear($('count-line'));
     if (data && data.counts) {
       line.appendChild(E.countLine(data.counts, true));
-      $('all-note').textContent = data.counts.scanned ? String(data.counts.scanned) : '';
+      $('all-note').textContent = data.counts.scanned ? E.int(data.counts.scanned) : '';
     }
     if (!list.length) {
       box.appendChild(h('p', { class: 'empty', text: 'No signals yet. The scanner keeps watching every new launch.' }));
@@ -115,13 +122,13 @@
     }
     for (const sg of list) {
       const st = scanStatus(sg);
-      const first = ((sg.onchain && sg.onchain.reasons) || [])[0];
-      const reason = first && !sg.isSignal ? E.plain(first).replace(/^(refused|skipped|skip):\s*/i, '') : null;
+      // The first failed check in plain words, from the server (never the raw scanner reason).
+      const reason = !sg.isSignal && sg.why && sg.why !== E.UNKNOWN ? sg.why : null;
       const n = sg.numbers || {};
       const cap = mcap(n.marketCapUsd);
       const capNow = mcap(n.marketCapNowUsd);
       const m = E.multiple(n.multiple);
-      const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub'), E.ext(sg.xUrl, 'X')].filter(Boolean);
+      const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub'), xLink(sg.xUrl, 'X')].filter(Boolean);
       box.appendChild(
         h(
           'div',

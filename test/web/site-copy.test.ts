@@ -1,0 +1,102 @@
+/**
+ * What the public pages and the README say about buying and selling must match
+ * what the agent does (config/risk.json): fresh on-chain passes are bought, $10
+ * with a GitHub builder and $5 without one, never a builder red flag; exits never
+ * sell at a loss and take out the initial + 10% at 3x. No page may claim the
+ * agent buys only signals.
+ */
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { EXIT_RULES_SINCE } from '../../src/web/plain.js';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const read = (...p: string[]): string => readFileSync(join(ROOT, ...p), 'utf8');
+const pub = (f: string): string => read('src', 'web', 'public', f);
+
+interface RiskFile {
+  maxTradeUsd: number;
+  maxOpenPositions: number;
+  maxTradesPerDay: number;
+  buyWithoutGithub: boolean;
+  noGithubSizePct: number;
+  buyMaxSignalAgeSec: number;
+  minOnchainScore: number;
+  exits: {
+    stopLossPct: number | null;
+    trailingStopPct: number | null;
+    liquidityBreakPct: number | null;
+    timeStopHours: number | null;
+    neverSellAtLoss: boolean;
+    moonbagPct: number;
+    takeProfit: Array<{ atMultiple: number; sellCostMultiple?: number }>;
+  };
+}
+const risk = JSON.parse(read('config', 'risk.json')) as RiskFile;
+const max = `$${risk.maxTradeUsd}`;
+const noGh = `$${(risk.maxTradeUsd * risk.noGithubSizePct) / 100}`;
+const minutes = `${risk.buyMaxSignalAgeSec / 60} minutes`;
+
+const PAGES = ['index.html', 'terminal.html', 'signals.html', 'builders.html', 'home.js', 'terminal.js', 'signals.js', 'builders.js', 'common.js'];
+
+describe('the site says what the agent really does', () => {
+  it('the config is the one these texts describe', () => {
+    expect(risk.buyWithoutGithub).toBe(true);
+    expect(risk.exits).toMatchObject({ stopLossPct: null, trailingStopPct: null, liquidityBreakPct: null, timeStopHours: null, neverSellAtLoss: true });
+    expect(risk.exits.takeProfit).toEqual([{ atMultiple: 3, sellCostMultiple: 1.1 }]);
+    expect(risk.exits.moonbagPct).toBeGreaterThan(0);
+  });
+
+  it('no page claims the agent buys only signals or only after a GitHub builder', () => {
+    for (const f of PAGES) {
+      const src = pub(f);
+      expect(src, f).not.toMatch(/only then (lets its agent buy|may the agent buy|buys)/i);
+      expect(src, f).not.toMatch(/buys only signals|may buy only signals|trades only those signals/i);
+    }
+    expect(read('README.md')).not.toMatch(/trades only those signals|may buy only a posted signal/i);
+  });
+
+  it('home, terminal and README give the real sizes and limits', () => {
+    for (const [name, text] of [
+      ['index.html', pub('index.html')],
+      ['terminal.html', pub('terminal.html')],
+      ['README.md', read('README.md')],
+    ] as const) {
+      expect(text, name).toContain(max);
+      expect(text, name).toContain(noGh);
+      expect(text, name).toMatch(/red flag/);
+      expect(text, name).toMatch(new RegExp(`\\b${risk.maxOpenPositions} (open )?positions`));
+      expect(text, name).toMatch(new RegExp(`\\b${risk.maxTradesPerDay} (buys|times) a day`));
+    }
+    expect(pub('index.html')).toContain(minutes);
+    expect(pub('terminal.html')).toContain(minutes);
+    expect(read('README.md')).toContain(minutes);
+  });
+
+  it('terminal and README state the current exit rules and when they started', () => {
+    const since = new Date(EXIT_RULES_SINCE * 1000);
+    expect(since.toISOString()).toBe('2026-12-07T13:12:00.000Z');
+    for (const [name, text] of [
+      ['terminal.html', pub('terminal.html')],
+      ['README.md', read('README.md')],
+    ] as const) {
+      expect(text, name).toMatch(/never sells? at a loss/i);
+      expect(text, name).toMatch(/at 3x/i);
+      expect(text, name).toContain('initial + 10%');
+      expect(text, name).toContain('moonbag');
+      expect(text, name).toMatch(/no stop loss/i);
+      expect(text, name).toContain('7 Dec 2026 13:12 UTC');
+    }
+    expect(read('README.md')).not.toMatch(/partial take profit at 2x/);
+  });
+
+  it('the Builders List does not promise re-checks that do not exist yet', () => {
+    for (const f of ['builders.html', 'builders.js']) expect(pub(f), f).not.toMatch(/flagged|removed/i);
+  });
+
+  it('a project X link is labelled as coming from the token metadata', () => {
+    expect(pub('common.js')).toContain('X link from the token metadata');
+    for (const f of ['terminal.js', 'signals.js', 'builders.js', 'home.js']) expect(pub(f), f).toContain('E.X_TITLE');
+  });
+});
