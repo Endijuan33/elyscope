@@ -159,7 +159,8 @@ beforeAll(async () => {
   setHypeUsdForTest({ usd: 40, source: 'test source', at: Date.now() });
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-  srv = await start();
+  // A high budget: this file makes well over 60 calls from one address; the limit itself is tested on its own server.
+  srv = await start({ rateLimitPerMin: 1000 });
 });
 
 afterAll(async () => {
@@ -675,7 +676,7 @@ describe('JSON endpoints', () => {
 
 describe('pages and static files', () => {
   it('serves /, /terminal, /builders and /signals with a strict CSP and no secret', async () => {
-    for (const path of ['/', '/terminal', '/terminal/', '/builders', '/builders/', '/signals']) {
+    for (const path of ['/', '/terminal', '/terminal/', '/builders', '/builders/', '/signals', '/docs', '/tokenomics', '/roadmap', '/wallet', '/wallet/']) {
       const r = await call(srv.port, path);
       expect(r.status).toBe(200);
       expect(r.headers['content-type']).toBe('text/html; charset=utf-8');
@@ -725,6 +726,7 @@ describe('pages and static files', () => {
       '/terminal.js': 'text/javascript; charset=utf-8',
       '/builders.js': 'text/javascript; charset=utf-8',
       '/signals.js': 'text/javascript; charset=utf-8',
+      '/wallet.js': 'text/javascript; charset=utf-8',
       '/logo.png': 'image/png',
       '/hero-eye.png': 'image/png',
       '/favicon-32.png': 'image/png',
@@ -748,19 +750,19 @@ describe('pages and static files', () => {
 
   it('pages are written for visitors: no raw JSON links, API URLs or internal switch names', () => {
     const dir = join(ROOT, 'src', 'web', 'public');
-    for (const f of ['index.html', 'terminal.html', 'builders.html', 'signals.html', 'home.js', 'terminal.js', 'builders.js', 'signals.js']) {
+    for (const f of ['index.html', 'terminal.html', 'builders.html', 'signals.html', 'docs.html', 'tokenomics.html', 'roadmap.html', 'wallet.html', 'home.js', 'terminal.js', 'builders.js', 'signals.js', 'wallet.js']) {
       const src = readFileSync(join(dir, f), 'utf8');
       expect(src, f).not.toMatch(/href="\/[a-z]+\.json/);
       expect(src, f).not.toMatch(/verifyTradesUrl|eth_getBalance|usdSource|DRY RUN|KILL|Montra API:/);
     }
   });
 
-  it('every page links Home, Terminal, Builders and Signals, and the home page sends Live terminal to /terminal', async () => {
-    const current: Record<string, string> = { '/': '/', '/terminal': '/terminal', '/builders': '/builders', '/signals': '/signals' };
+  it('every page links Home, Terminal, Builders, Signals and Docs, and the home page sends Live terminal to /terminal', async () => {
+    const current: Record<string, string> = { '/': '/', '/terminal': '/terminal', '/builders': '/builders', '/signals': '/signals', '/docs': '/docs', '/tokenomics': '/docs', '/roadmap': '/docs', '/wallet': '/docs' };
     for (const path of Object.keys(current)) {
       const body = (await call(srv.port, path)).body;
       const nav = /<nav class="nav"[^>]*>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
-      expect([...nav.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['/', '/terminal', '/builders', '/signals']);
+      expect([...nav.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['/', '/terminal', '/builders', '/signals', '/docs']);
       expect(nav.match(/aria-current="page"/g), path).toHaveLength(1);
       expect(nav, path).toContain(`<a href="${current[path]}" aria-current="page">`);
     }
@@ -786,6 +788,18 @@ describe('pages and static files', () => {
     expect(builders).toContain('No builder has passed all checks yet.');
     for (const id of ['head-counts', 'list', 'list-search', 'list-empty', 'rules-onchain', 'rules-builder', 'recent', 'updated']) {
       expect(builders, id).toContain(`id="${id}"`);
+    }
+    for (const path of ['/docs', '/tokenomics', '/roadmap', '/wallet']) {
+      const body = (await call(srv.port, path)).body;
+      const tabs = /<nav class="doc-tabs"[^>]*>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
+      expect([...tabs.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['/docs', '/tokenomics', '/roadmap', '/wallet']);
+      expect(tabs, path).toContain(`<a href="${path}" aria-current="page">`);
+      expect(body, path).toContain('Not financial advice.');
+    }
+    const wallet = (await call(srv.port, '/wallet')).body;
+    expect(wallet).toContain('<script src="/wallet.js" defer></script>');
+    for (const id of ['agent-addr', 'copy-addr', 'agent-explorer', 'trades', 'burns', 'burn-list', 'updated']) {
+      expect(wallet, id).toContain(`id="${id}"`);
     }
   });
 
