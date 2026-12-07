@@ -49,6 +49,7 @@ vi.mock('../../src/chain.js', async (importOriginal) => {
 
 import { db, now, useTestDb } from '../../src/db.js';
 import { setHypeUsdForTest } from '../../src/price.js';
+import { isSiteSignal } from '../../src/web/data.js';
 import { createWebServer, type WebOptions } from '../../src/web/server.js';
 import { insertAll, POOL, T } from '../posting/fixtures.js';
 
@@ -140,7 +141,7 @@ function seed(): void {
   d.prepare(`insert into scan_runs (token, at, status, score, reasons, checks_json, raw_json) values (?, ?, 'pass', 84, '[]', '{}', '{}')`).run(T.good, t - 30);
 }
 
-const ENDPOINTS = ['/state.json', '/signals.json', '/signals.json?status=all', '/trades.json', '/trades.json?mode=all', '/decisions.json', '/burns.json', '/settlements.json'];
+const ENDPOINTS = ['/state.json', '/signals.json', '/signals.json?status=all', '/signals.json?status=signal','/trades.json', '/trades.json?mode=all', '/decisions.json', '/burns.json', '/settlements.json'];
 
 let srv: { port: number; close: () => Promise<void> };
 
@@ -230,6 +231,39 @@ describe('JSON endpoints', () => {
     expect(nasty.name).not.toContain('@');
     const all = JSON.parse((await call(srv.port, '/signals.json?status=all')).body);
     expect(all.signals.map((x: { token: string }) => x.token)).toContain(T.refused);
+  });
+
+  it('/signals.json?status=signal: only passes with a GitHub link and no builder red flag (no GitHub link, no signal)', async () => {
+    const j = JSON.parse((await call(srv.port, '/signals.json?status=signal')).body);
+    expect(j.status).toBe('signal');
+    expect(j.signals.map((x: { token: string }) => x.token).sort()).toEqual([T.good, T.unknown].sort());
+    for (const s of j.signals) {
+      expect(s.isSignal).toBe(true);
+      expect(s.builder.githubUrl).toMatch(/^https:\/\/github\.com\//);
+      expect(s.dexscreenerUrl).toMatch(/^https:\/\/dexscreener\.com\//);
+      expect(s.montraUrl).toMatch(/^https:\/\/montramarkets\.xyz\/token\//);
+    }
+    // Every other scan is only counted: the nasty row's javascript: link is not a GitHub link.
+    expect(j.counts).toEqual({ scanned: 7, passed: 6, signals: 2, noGithub: 3, redFlag: 1, pending: 0, refused: 1, skipped: 0 });
+    // The default stays every on-chain pass, flagged per row.
+    const pass = JSON.parse((await call(srv.port, '/signals.json')).body);
+    expect(pass.status).toBe('pass');
+    const flag = (t: string) => pass.signals.find((x: { token: string }) => x.token === t).isSignal;
+    expect([flag(T.good), flag(T.unknown), flag(T.noGithub), flag(T.redFlag), flag(T.nasty)]).toEqual([true, true, false, false, false]);
+    expect(pass.counts).toEqual(j.counts);
+  });
+
+  it('isSiteSignal: pass, builder check stored, a safe GitHub link and no red flag', () => {
+    const gh = 'https://github.com/a/b';
+    expect(isSiteSignal({ onchain_status: 'pass', builder_verdict: 'ok', github_url: gh })).toBe(true);
+    expect(isSiteSignal({ onchain_status: 'pass', builder_verdict: 'weak', github_url: gh })).toBe(true);
+    expect(isSiteSignal({ onchain_status: 'pass', builder_verdict: 'unknown', github_url: gh })).toBe(true);
+    expect(isSiteSignal({ onchain_status: 'pass', builder_verdict: 'red_flag', github_url: gh })).toBe(false);
+    expect(isSiteSignal({ onchain_status: 'pass', builder_verdict: null, github_url: gh })).toBe(false);
+    expect(isSiteSignal({ onchain_status: 'pass', builder_verdict: 'ok', github_url: null })).toBe(false);
+    expect(isSiteSignal({ onchain_status: 'pass', builder_verdict: 'ok', github_url: 'https://gitlab.com/a/b' })).toBe(false);
+    expect(isSiteSignal({ onchain_status: 'refused', builder_verdict: 'ok', github_url: gh })).toBe(false);
+    expect(isSiteSignal({ onchain_status: 'skip', builder_verdict: 'ok', github_url: gh })).toBe(false);
   });
 
   it('/signals.json: the DexScreener link of the Montra pool, only where the scan stored a pool id', async () => {
@@ -363,6 +397,15 @@ describe('pages and static files', () => {
       const r = await call(srv.port, path);
       expect(r.status, path).toBe(404);
       expectNoSecrets(r, path);
+    }
+  });
+
+  it('pages are written for visitors: no raw JSON links, API URLs or internal switch names', () => {
+    const dir = join(ROOT, 'src', 'web', 'public');
+    for (const f of ['index.html', 'signals.html', 'terminal.js', 'signals.js']) {
+      const src = readFileSync(join(dir, f), 'utf8');
+      expect(src, f).not.toMatch(/href="\/[a-z]+\.json/);
+      expect(src, f).not.toMatch(/verifyTradesUrl|eth_getBalance|usdSource|DRY RUN|KILL|Montra API:/);
     }
   });
 

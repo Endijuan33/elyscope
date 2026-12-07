@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Elyscope signals</title>
-<meta name="description" content="New Montra launches on Elysium, checked on chain first and then for builder evidence on GitHub. Each signal shows both scores and the reasons.">
+<meta name="description" content="New Montra launches on Elysium that pass the on-chain checks and have a real GitHub repo behind them.">
 <meta name="theme-color" content="#050a14">
 <meta name="color-scheme" content="dark">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -32,38 +32,45 @@
 <div class="wrap">
   <header class="top">
     <div class="top-row">
-      <a class="brand" href="/" aria-label="Elyscope terminal">
+      <a class="brand" href="/" aria-label="Elyscope home">
         <img src="/logo.png" alt="" width="360" height="236">
-        <span class="brand-text"><span class="word">Elyscope</span><span class="ticker">$ESCOPE</span></span>
+        <span class="word">Elyscope</span><span class="ticker">$ESCOPE</span>
       </a>
       <nav class="nav" aria-label="Pages">
         <a href="/">Terminal</a>
         <a href="/signals" aria-current="page">Signals</a>
       </nav>
     </div>
-    <p class="tagline">Every new Montra launch on Elysium is checked on chain first. Tokens that pass get a builder check on GitHub. Both results are posted here, on Telegram and on X.</p>
     <div class="status-row">
       <span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span>
-      <div class="tabs" role="group" aria-label="Which tokens">
-        <button type="button" id="tab-pass" aria-pressed="true">Passed</button>
-        <button type="button" id="tab-all" aria-pressed="false">All scanned</button>
-      </div>
+      <div class="badges" id="badges"></div>
     </div>
   </header>
 
   <main>
-    <section class="section" aria-labelledby="h-list">
-      <div class="section-head"><h2 id="h-list">Signals</h2><span class="sub small" id="list-note"></span></div>
-      <div class="list" id="list"></div>
+    <section class="hero" aria-labelledby="h-list">
+      <h1 class="page-title" id="h-list">Signals</h1>
+      <p class="lede">New Montra launches that pass the on-chain checks and have a GitHub repo with no builder red flag. No GitHub link, no signal.</p>
+      <p class="count-line" id="count-line"></p>
+    </section>
+
+    <section class="section" aria-label="Signal list">
+      <div class="cards" id="list"></div>
+    </section>
+
+    <section class="section" id="all" aria-labelledby="h-all">
+      <details class="fold" id="all-box">
+        <summary id="h-all">All scanned launches <span class="muted" id="all-note"></span></summary>
+        <p class="muted small-note">The latest 100 launches the scanner looked at, signals or not.</p>
+        <div class="rows" id="all-list"></div>
+      </details>
     </section>
   </main>
 
   <footer class="foot">
-    <p>Not financial advice. Automated checks, not a guarantee.</p>
-    <p>On-chain numbers come from the Elysium chain and the Montra API, builder evidence from the public GitHub API. A token without GitHub shows "no builder evidence".</p>
-    <p class="api">Raw data: <a href="/signals.json">/signals.json</a> <a href="/signals.json?status=all">/signals.json?status=all</a></p>
-    <p class="updated" id="updated">Loading data</p>
-    <noscript><p>This page needs JavaScript for the live list. The raw data above works without it.</p></noscript>
+    <p>Public testing. Not financial advice. Automated checks, not a guarantee.</p>
+    <p class="updated" id="updated">Loading</p>
+    <noscript><p>This page needs JavaScript for the live list.</p></noscript>
   </footer>
 </div>
 </body>

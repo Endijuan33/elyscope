@@ -154,7 +154,7 @@
   }
 
   function time(sec) {
-    return h('time', { class: 'item-meta', datetime: isUnknown(sec) ? null : new Date(Number(sec) * 1000).toISOString(), title: when(sec), text: ago(sec) });
+    return h('time', { class: 'when', datetime: isUnknown(sec) ? null : new Date(Number(sec) * 1000).toISOString(), title: when(sec), text: ago(sec) });
   }
 
   function tokenLabel(name, symbol, token) {
@@ -164,41 +164,84 @@
     return shortHex(token);
   }
 
-  // ---- chips
+  // ---- plain words for visitors
 
-  function builderChip(b) {
+  /** Internal journal words turned into plain ones (stored text is shown as text only). */
+  function plain(t) {
+    if (isUnknown(t)) return '';
+    return String(t)
+      .replace(/\bbuyWithoutGithub is off\b/g, 'buying without GitHub is off')
+      .replace(/\bbuyWithoutGithub is on\b/g, 'buying without GitHub is on')
+      .replace(/\bbuyWithoutGithub\b/g, 'buying without GitHub')
+      .replace(/\bbuilder (verdict )?none( stored)?\b/g, 'no builder evidence')
+      .replace(/\bbuilder (verdict )?red_flag\b/g, 'builder red flag')
+      .replace(/\bred_flag\b/g, 'red flag')
+      .replace(/\bdry[_ ]run\b/gi, 'test mode')
+      .replace(/\bonchain\b/g, 'on-chain')
+      .replace(/\bnot in the Montra API yet\b/g, 'not listed on Montra yet');
+  }
+
+  const ACTIONS = { buy: 'Bought', sell: 'Sold', skip: 'Skipped', refused: 'Refused', hold: 'Checked', exit: 'Exited' };
+  function actionLabel(a) {
+    return ACTIONS[a] || (a ? String(a).charAt(0).toUpperCase() + String(a).slice(1) : UNKNOWN);
+  }
+
+  /** Builder check in a few words: "Builder ok, 72", "No GitHub", "Builder red flag". */
+  function builderText(b) {
     const v = b && b.verdict;
-    const score = b && typeof b.score === 'number' ? ' ' + b.score : '';
-    let text;
-    if (v === 'none') text = 'no builder evidence';
-    else if (v === 'red_flag') text = WARN + ' builder red flag' + score;
-    else if (v === 'unknown') text = 'builder unknown';
-    else if (v === 'ok' || v === 'weak') text = 'builder ' + v + score;
-    else text = 'builder check pending';
-    return h('span', { class: 'chip ' + (v || 'pending'), text, title: 'GitHub builder check' });
+    const score = b && typeof b.score === 'number' ? ', ' + b.score : '';
+    if (v === 'none') return 'No GitHub';
+    if (v === 'red_flag') return WARN + ' Builder red flag' + score;
+    if (v === 'unknown') return 'Builder unknown';
+    if (v === 'ok' || v === 'weak') return 'Builder ' + v + score;
+    return 'Builder check pending';
   }
 
-  function onchainChip(status, score) {
-    const cls = status === 'pass' || status === 'refused' || status === 'skip' ? status : 'skip';
-    const s = typeof score === 'number' ? ' ' + score : '';
-    return h('span', { class: 'chip ' + cls, text: 'on-chain ' + (status || UNKNOWN) + s, title: 'On-chain score out of 100' });
+  function builderTone(b) {
+    const v = b && b.verdict;
+    return v === 'ok' ? 'good' : v === 'weak' ? 'warn' : v === 'red_flag' ? 'bad' : 'muted';
   }
 
-  function modeChip(mode) {
-    return mode === 'dry_run' ? h('span', { class: 'chip mode', text: 'dry run', title: 'Simulated: no transaction was sent' }) : null;
+  /** A short address or hash, full value in the title and the link. */
+  function short(full, url, head, tail) {
+    if (isUnknown(full)) return h('span', { class: 'muted', text: UNKNOWN });
+    const text = shortHex(full, head || 6, tail || 4);
+    const a = url ? ext(url, text) : h('span', { text });
+    if (a) {
+      a.setAttribute('title', full);
+      a.classList.add('mono');
+    }
+    return a;
   }
 
-  /** Builder verdict chip, first reason and the GitHub link (or "no builder evidence"). */
-  function builderLine(b) {
-    const reason = b && b.reasons && b.reasons.length ? b.reasons[0] : null;
-    const gh = b && b.githubUrl ? ext(b.githubUrl, b.githubUrl.replace(/^https:\/\//, '')) : null;
-    return h(
-      'div',
-      { class: 'builder-line' },
-      builderChip(b),
-      reason ? h('span', { class: 'why', text: reason }) : null,
-      gh || (b && b.verdict && b.verdict !== 'none' ? h('span', { class: 'why', text: 'no GitHub link' }) : null),
-    );
+  function copyButton(text, label) {
+    const b = h('button', { class: 'copy', type: 'button', text: label || 'Copy', 'aria-label': 'Copy ' + text });
+    b.addEventListener('click', () => copy(text, b));
+    return b;
+  }
+
+  /** "label value" pair for the small fact lists. */
+  function fact(label, value, cls) {
+    return h('div', { class: 'fact' }, h('dt', { text: label }), h('dd', { class: 'num' + (cls ? ' ' + cls : ''), text: value }));
+  }
+
+  /**
+   * The one line that sums up every scanned launch, so refused, skipped and
+   * no-GitHub launches are counted here instead of mixed into the signal list.
+   */
+  function countLine(c, detailed) {
+    const n = (v) => (typeof v === 'number' ? v : 0);
+    const parts = [plural(n(c.scanned), 'launch', 'launches') + ' scanned so far. ' + n(c.passed) + ' passed the on-chain checks, ' + n(c.signals) + (n(c.signals) === 1 ? ' is a signal' : ' are signals') + '.'];
+    if (detailed) {
+      const rest = [];
+      if (n(c.noGithub)) rest.push(n(c.noGithub) + ' without a GitHub link');
+      if (n(c.redFlag)) rest.push(n(c.redFlag) + ' with a builder red flag');
+      if (n(c.pending)) rest.push(n(c.pending) + ' waiting for the builder check');
+      if (n(c.refused)) rest.push(n(c.refused) + ' refused on chain');
+      if (n(c.skipped)) rest.push(n(c.skipped) + ' skipped');
+      if (rest.length) parts.push(' Not signals: ' + rest.join(', ') + '.');
+    }
+    return h('span', { text: parts.join('') });
   }
 
   // ---- data
@@ -242,7 +285,7 @@
     document.body.removeChild(ta);
   }
 
-  /** The mati "watching" line and the DRY RUN / LIVE / PAUSED / KILL badges. */
+  /** The mati "watching" line and the Test mode / Live / Paused / Stopped labels. */
   function renderStatus(state) {
     const eye = document.getElementById('watch-eye');
     const text = document.getElementById('watch-text');
@@ -250,10 +293,10 @@
     if (eye && text) {
       if (scan && scan.live) {
         eye.className = 'mati pulse';
-        text.textContent = 'Watching new Montra launches, last scan ' + ago(scan.lastScanAt);
+        text.textContent = 'Watching new launches, last check ' + ago(scan.lastScanAt);
       } else if (scan && !isUnknown(scan.lastScanAt)) {
         eye.className = 'mati idle';
-        text.textContent = 'Scanner idle, last scan ' + ago(scan.lastScanAt);
+        text.textContent = 'Scanner resting, last check ' + ago(scan.lastScanAt);
       } else {
         eye.className = 'mati idle';
         text.textContent = 'Scanner status unknown';
@@ -262,13 +305,11 @@
     const box = document.getElementById('badges');
     if (!box || !state || !state.status) return;
     clear(box);
-    const badge = (cls, label, title) => h('span', { class: 'badge ' + cls, title }, h('i', { class: 'mati' }), label);
+    const badge = (cls, label, title) => h('span', { class: 'badge ' + cls, title, text: label });
     const s = state.status;
-    box.appendChild(
-      s.dryRun ? badge('dry', 'DRY RUN', 'Trading is simulated: no transaction is sent') : badge('live', 'LIVE', 'Trades are real transactions'),
-    );
-    if (s.paused) box.appendChild(badge('paused', 'PAUSED', 'No new buys or posts. Exits continue.'));
-    if (s.kill) box.appendChild(badge('kill', 'KILL', 'Kill switch set: every transaction is refused'));
+    box.appendChild(s.dryRun ? badge('test', 'Test mode', 'Trades are simulated, no real money moves') : badge('live', 'Live', 'Trades are real transactions'));
+    if (s.paused) box.appendChild(badge('paused', 'Paused', 'No new buys or posts right now. Open trades can still close.'));
+    if (s.kill) box.appendChild(badge('stopped', 'Stopped', 'All trading is stopped'));
   }
 
   function setUpdated(ok, failed) {
@@ -276,10 +317,10 @@
     if (!el) return;
     if (ok) {
       el.className = 'updated';
-      el.textContent = 'Updated ' + new Date().toLocaleTimeString(LOCALE) + '. Refreshes every 12 seconds.';
+      el.textContent = 'Updated ' + new Date().toLocaleTimeString(LOCALE) + ', refreshes by itself';
     } else {
       el.className = 'updated err';
-      el.textContent = 'Some data could not be loaded (' + failed + '). Retrying.';
+      el.textContent = 'Some numbers could not load (' + failed + '). Trying again.';
     }
   }
 
@@ -303,10 +344,14 @@
     plural,
     time,
     tokenLabel,
-    builderChip,
-    onchainChip,
-    modeChip,
-    builderLine,
+    plain,
+    actionLabel,
+    builderText,
+    builderTone,
+    short,
+    copyButton,
+    fact,
+    countLine,
     getJson,
     copy,
     renderStatus,

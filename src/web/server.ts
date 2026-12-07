@@ -248,7 +248,8 @@ function pageQuery(p: URLSearchParams, defLimit: number, maxLimit: number): Page
 function apiRequest(path: ApiRoute, params: URLSearchParams): { key: string; build: () => unknown | Promise<unknown> } {
   switch (path) {
     case '/signals.json': {
-      const status = params.get('status') === 'all' ? 'all' : 'pass';
+      const s = params.get('status');
+      const status = s === 'all' || s === 'signal' ? s : 'pass';
       const limit = intParam(params.get('limit'), 100, 1, 100);
       return { key: `${path}?status=${status}&limit=${limit}`, build: () => signalsJson({ status, limit }) };
     }

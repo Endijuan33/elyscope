@@ -1,7 +1,8 @@
 /*
- * The /signals page: the latest 100 scanned tokens (passes by default), each
- * with the on-chain score and reasons, the builder score, verdict, reasons
- * and GitHub link, or "no builder evidence". Refreshes every 12 seconds.
+ * The /signals page. The main list shows only signals: on-chain passes with
+ * a GitHub repo and no builder red flag (owner rule: no GitHub link, no
+ * signal). Every other scanned launch is only counted, or listed inside the
+ * folded "All scanned launches" section. Refreshes every 12 seconds.
  */
 'use strict';
 
@@ -9,42 +10,53 @@
   const E = window.Ely;
   const h = E.h;
   const $ = (id) => document.getElementById(id);
-  let status = 'pass';
   let backoff = 0;
 
-  function kv(label, value) {
-    return h('span', null, h('b', { text: label }), h('span', { class: 'num', text: value }));
+  const VERDICT = { ok: 'ok', weak: 'weak', unknown: 'unknown', none: 'no GitHub', red_flag: 'red flag' };
+
+  function builderValue(b) {
+    const v = b && b.verdict;
+    const word = VERDICT[v] || 'pending';
+    return typeof b.score === 'number' ? word + ', ' + b.score : word;
+  }
+
+  function liquidity(n) {
+    if (!E.isUnknown(n.liquidityUsd)) return E.usd(n.liquidityUsd);
+    if (!E.isUnknown(n.liquidityHype)) return E.hype(n.liquidityHype, 2);
+    return E.UNKNOWN;
   }
 
   function card(sg) {
     const n = sg.numbers || {};
-    const liq = !E.isUnknown(n.liquidityUsd) ? E.usd(n.liquidityUsd) : !E.isUnknown(n.liquidityHype) ? E.hype(n.liquidityHype, 2) : E.UNKNOWN;
     const b = sg.builder || {};
-    const copyBtn = h('button', { class: 'copy small', type: 'button', text: 'Copy' });
-    copyBtn.addEventListener('click', () => E.copy(sg.token, copyBtn));
-    const builderReasons = b.verdict === 'none' ? [] : (b.reasons || []).slice(0, 2);
-    const onchainReasons = ((sg.onchain && sg.onchain.reasons) || []).slice(0, 5);
-    let builderText = null;
-    if (b.verdict === 'none') builderText = 'No GitHub link was found for this project.';
-    else if (!b.verdict) builderText = sg.onchain.status === 'pass' ? 'The builder check has not finished yet.' : 'Only tokens that pass on chain get a builder check.';
+    const onchain = sg.onchain || {};
+    const toneCls = 'tone-' + E.builderTone(b);
+    const firstReason = (b.reasons || [])[0];
+    const why = (onchain.reasons || []).slice(0, 5).concat((b.reasons || []).slice(1, 3));
+    const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
     return h(
       'article',
-      { class: 'item' },
-      h('div', { class: 'item-top' }, h('div', { class: 'item-title' }, h('span', { class: 'name', text: E.tokenLabel(sg.name, sg.symbol, sg.token) })), E.time(sg.scannedAt)),
-      h('div', { class: 'ca-row' }, h('code', { class: 'ca', text: sg.token }), copyBtn),
-      h('div', { class: 'builder-line' }, E.onchainChip(sg.onchain.status, sg.onchain.score), E.builderChip(b)),
-      h('div', { class: 'block-label', text: 'Builder' }),
-      builderText ? h('div', { class: 'why small', text: builderText }) : null,
-      builderReasons.length ? h('ul', { class: 'reasons' }, builderReasons.map((r) => h('li', { text: r }))) : null,
-      b.githubUrl ? h('div', { class: 'links' }, E.ext(b.githubUrl, b.githubUrl.replace(/^https:\/\//, ''))) : null,
-      onchainReasons.length ? h('div', { class: 'block-label', text: 'On-chain' }) : null,
-      onchainReasons.length ? h('ul', { class: 'reasons' }, onchainReasons.map((r) => h('li', { text: r }))) : null,
-      h('div', { class: 'kv' }, kv('Holders', E.int(n.holders)), kv('Top 10', E.pct(n.top10Pct)), kv('Creator', E.pct(n.creatorPct)), kv('Liquidity', liq)),
+      { class: 'card' },
+      h('div', { class: 'card-top' }, h('h2', { class: 'card-title', text: E.tokenLabel(sg.name, sg.symbol, sg.token) }), E.time(sg.scannedAt)),
+      h('div', { class: 'card-addr' }, E.short(sg.token, sg.montraUrl, 8, 6), E.copyButton(sg.token)),
+      h(
+        'dl',
+        { class: 'facts grid' },
+        E.fact('On-chain score', typeof onchain.score === 'number' ? String(onchain.score) : E.UNKNOWN),
+        E.fact('Builder', builderValue(b), toneCls + ' plain'),
+        E.fact('Holders', E.int(n.holders)),
+        E.fact('Top 10 hold', E.pct(n.top10Pct)),
+        E.fact('Creator holds', E.pct(n.creatorPct)),
+        E.fact('Liquidity', liquidity(n)),
+      ),
+      firstReason ? h('p', { class: 'card-note', text: E.plain(firstReason) }) : null,
+      why.length ? h('details', { class: 'mini' }, h('summary', { text: 'All checks' }), h('ul', { class: 'reasons' }, why.map((r) => h('li', { text: E.plain(r) })))) : null,
       h(
         'div',
-        { class: 'links' },
-        E.ext(sg.montraUrl, 'View on Montra'),
-        E.ext(sg.dexscreenerUrl, 'View on DexScreener'),
+        { class: 'row-links' },
+        E.ext(sg.dexscreenerUrl, 'DexScreener'),
+        E.ext(sg.montraUrl, 'Montra'),
+        repo ? E.ext(b.githubUrl, 'GitHub ' + repo) : null,
         sg.post && sg.post.telegramUrl ? E.ext(sg.post.telegramUrl, 'Telegram post') : null,
         sg.post && sg.post.xUrl ? E.ext(sg.post.xUrl, 'X post') : null,
       ),
@@ -54,34 +66,74 @@
   function render(data) {
     const box = E.clear($('list'));
     const list = (data && data.signals) || [];
-    $('list-note').textContent = list.length + (status === 'pass' ? ' latest passes' : ' latest scans');
+    const line = E.clear($('count-line'));
+    if (data && data.counts) {
+      line.appendChild(E.countLine(data.counts, true));
+      $('all-note').textContent = data.counts.scanned ? String(data.counts.scanned) : '';
+    }
     if (!list.length) {
-      box.appendChild(h('div', { class: 'empty', text: status === 'pass' ? 'No token has passed the on-chain checks yet.' : 'Nothing scanned yet.' }));
+      box.appendChild(h('p', { class: 'empty', text: 'No signals yet. The scanner keeps watching every new launch.' }));
       return;
     }
     for (const sg of list) box.appendChild(card(sg));
   }
 
+  function scanStatus(sg) {
+    const st = sg.onchain && sg.onchain.status;
+    const v = sg.builder && sg.builder.verdict;
+    if (sg.isSignal) return { text: 'Signal', cls: 'tone-accent' };
+    if (st === 'pass') {
+      if (v === 'red_flag') return { text: 'Passed, builder red flag', cls: 'tone-bad' };
+      if (!v) return { text: 'Passed, builder check pending', cls: 'muted' };
+      return { text: 'Passed, no GitHub link', cls: 'muted' };
+    }
+    if (st === 'refused') return { text: 'Refused', cls: 'tone-bad' };
+    if (st === 'skip') return { text: 'Skipped', cls: 'muted' };
+    return { text: 'Status unknown', cls: 'muted' };
+  }
+
+  function renderAll(data) {
+    const box = E.clear($('all-list'));
+    const list = (data && data.signals) || [];
+    if (!list.length) {
+      box.appendChild(h('p', { class: 'empty', text: 'Nothing scanned yet.' }));
+      return;
+    }
+    for (const sg of list) {
+      const st = scanStatus(sg);
+      const first = ((sg.onchain && sg.onchain.reasons) || [])[0];
+      const reason = first && !sg.isSignal ? E.plain(first).replace(/^(refused|skipped|skip):\s*/i, '') : null;
+      const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(sg.builder && sg.builder.githubUrl, 'GitHub')].filter(Boolean);
+      box.appendChild(
+        h(
+          'div',
+          { class: 'row' },
+          h(
+            'div',
+            { class: 'row-main' },
+            h('div', { class: 'row-title', text: E.tokenLabel(sg.name, sg.symbol, sg.token) }),
+            h('div', { class: 'row-sub' }, h('span', { class: st.cls, text: st.text }), reason ? ': ' + reason : null, ', ', E.time(sg.scannedAt)),
+          ),
+          links.length ? h('div', { class: 'row-side side-links' }, links) : null,
+        ),
+      );
+    }
+  }
+
   async function refresh() {
-    const jobs = [
-      E.getJson('/signals.json?status=' + status + '&limit=100').then(render),
-      E.getJson('/state.json').then(E.renderStatus),
-    ];
+    const jobs = [E.getJson('/signals.json?status=signal&limit=100').then(render), E.getJson('/state.json').then(E.renderStatus)];
+    if ($('all-box').open) jobs.push(E.getJson('/signals.json?status=all&limit=100').then(renderAll));
     const results = await Promise.allSettled(jobs);
     const failed = results.filter((r) => r.status === 'rejected');
     if (failed.some((r) => r.reason && r.reason.rateLimited)) backoff = 2;
     E.setUpdated(failed.length === 0, failed.length);
   }
 
-  function setTab(next) {
-    status = next;
-    $('tab-pass').setAttribute('aria-pressed', String(next === 'pass'));
-    $('tab-all').setAttribute('aria-pressed', String(next === 'all'));
-    refresh();
-  }
-
-  $('tab-pass').addEventListener('click', () => setTab('pass'));
-  $('tab-all').addEventListener('click', () => setTab('all'));
+  // The full scan list loads only when someone opens it.
+  $('all-box').addEventListener('toggle', () => {
+    if ($('all-box').open) E.getJson('/signals.json?status=all&limit=100').then(renderAll, () => E.setUpdated(false, 1));
+  });
+  if (location.hash === '#all') $('all-box').open = true;
 
   refresh();
   setInterval(() => {

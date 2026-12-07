@@ -174,18 +174,82 @@ export function lastScanAt(): number | null {
 // ---------------------------------------------------------------------------
 // /signals.json
 
+/**
+ * status 'signal': the owner rule for what the site shows as a signal (no GitHub link,
+ * no signal): an on-chain pass whose builder check is stored, with a GitHub link and
+ * no builder red flag. 'pass': every on-chain pass. 'all': every scanned launch.
+ */
+export type SignalsStatus = 'signal' | 'pass' | 'all';
+
 export interface SignalsQuery {
-  status: 'pass' | 'all';
+  status: SignalsStatus;
   limit: number;
 }
 
+type SignalFacts = Pick<SignalRow, 'onchain_status' | 'builder_verdict' | 'github_url'>;
+
+/** True when a stored scan counts as a signal on the site: pass, builder checked, GitHub link, no red flag. */
+export function isSiteSignal(row: SignalFacts): boolean {
+  const verdict = asVerdict(row.builder_verdict);
+  return row.onchain_status === 'pass' && verdict !== null && verdict !== 'red_flag' && safeGithubUrl(row.github_url) !== null;
+}
+
+export interface SignalCounts {
+  /** Every launch the scanner stored. */
+  scanned: number;
+  /** On-chain passes. */
+  passed: number;
+  /** Passes that are signals (see isSiteSignal). */
+  signals: number;
+  /** Passes whose builder check found no usable GitHub link. */
+  noGithub: number;
+  /** Passes with a builder red flag. */
+  redFlag: number;
+  /** Passes whose builder check is not stored yet. */
+  pending: number;
+  /** Refused on chain. */
+  refused: number;
+  /** Skipped on chain (too early, too few holders, not in the Montra API yet). */
+  skipped: number;
+}
+
+/** How every stored scan splits up, so the site can show one count line instead of mixing them into the list. */
+export function signalCounts(): SignalCounts {
+  const d = db();
+  const by = d.prepare('select onchain_status s, count(*) n from signals group by onchain_status').all() as Array<{ s: string; n: number }>;
+  const scanned = by.reduce((a, r) => a + r.n, 0);
+  const passed = by.find((r) => r.s === 'pass')?.n ?? 0;
+  const refused = by.find((r) => r.s === 'refused')?.n ?? 0;
+  const passes = d
+    .prepare(`select onchain_status, builder_verdict, github_url from signals where onchain_status = 'pass'`)
+    .all() as SignalFacts[];
+  let signals = 0;
+  let noGithub = 0;
+  let redFlag = 0;
+  let pending = 0;
+  for (const r of passes) {
+    const v = asVerdict(r.builder_verdict);
+    if (v === 'red_flag') redFlag += 1;
+    else if (v === null) pending += 1;
+    else if (isSiteSignal(r)) signals += 1;
+    else noGithub += 1;
+  }
+  return { scanned, passed, signals, noGithub, redFlag, pending, refused, skipped: scanned - passed - refused };
+}
+
+const STATUS_WHERE: Record<SignalsStatus, string> = {
+  all: '',
+  pass: "where onchain_status = 'pass'",
+  signal: `where onchain_status = 'pass' and builder_verdict is not null and builder_verdict <> 'red_flag'
+             and coalesce(github_url, '') <> ''`,
+};
+
 export function signalsJson(q: SignalsQuery) {
-  const rows = db()
-    .prepare(
-      `select * from signals ${q.status === 'pass' ? "where onchain_status = 'pass'" : ''}
-       order by scanned_at desc, token asc limit ?`,
-    )
-    .all(q.limit) as SignalRow[];
+  const rows = (
+    db()
+      .prepare(`select * from signals ${STATUS_WHERE[q.status]} order by scanned_at desc, token asc limit ?`)
+      .all(q.limit) as SignalRow[]
+  ).filter((r) => q.status !== 'signal' || isSiteSignal(r));
   const posts = postLinks(
     'signal',
     rows.map((r) => r.token),
@@ -198,6 +262,7 @@ export function signalsJson(q: SignalsQuery) {
       name: v.name,
       symbol: v.symbol,
       scannedAt: v.scannedAt,
+      isSignal: isSiteSignal(row),
       onchain: { status: v.onchain.status, score: v.onchain.score ?? UNKNOWN, reasons: v.onchain.reasons.slice(0, 5) },
       numbers: {
         holders: n.holders ?? UNKNOWN,
@@ -220,7 +285,7 @@ export function signalsJson(q: SignalsQuery) {
       post: posts.get(v.token) ?? null,
     };
   });
-  return { generatedAt: now(), status: q.status, count: signals.length, signals };
+  return { generatedAt: now(), status: q.status, count: signals.length, counts: signalCounts(), signals };
 }
 
 /** A cheap fingerprint of the signals table, to know when data/signals.json must be rewritten. */

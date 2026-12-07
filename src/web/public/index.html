@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Elyscope terminal</title>
-<meta name="description" content="The Elyscope trading agent on Elysium, in the open: its wallet, every trade, fees in, profit and tokens burned. Every number can be checked on chain.">
+<meta name="description" content="The Elyscope trading agent on Elysium, in the open: its wallet, profit, $ESCOPE burned and the latest signals.">
 <meta name="theme-color" content="#050a14">
 <meta name="color-scheme" content="dark">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -32,16 +32,15 @@
 <div class="wrap">
   <header class="top">
     <div class="top-row">
-      <a class="brand" href="/" aria-label="Elyscope terminal">
+      <a class="brand" href="/" aria-label="Elyscope home">
         <img src="/logo.png" alt="" width="360" height="236">
-        <span class="brand-text"><span class="word">Elyscope</span><span class="ticker">$ESCOPE</span></span>
+        <span class="word">Elyscope</span><span class="ticker">$ESCOPE</span>
       </a>
       <nav class="nav" aria-label="Pages">
         <a href="/" aria-current="page">Terminal</a>
         <a href="/signals">Signals</a>
       </nav>
     </div>
-    <p class="tagline">A trading agent on Elysium with every number in the open. It trades new Montra launches that pass the on-chain checks and a builder check, from its own public wallet.</p>
     <div class="status-row">
       <span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span>
       <div class="badges" id="badges"></div>
@@ -49,76 +48,68 @@
   </header>
 
   <main>
-    <section class="section" aria-labelledby="h-wallet">
-      <div class="card wallet">
-        <div class="label" id="h-wallet">Agent wallet</div>
-        <code class="addr" id="agent-addr">unknown</code>
-        <div class="wallet-actions">
-          <button class="copy" id="copy-addr" type="button">Copy address</button>
-          <a id="agent-explorer" class="hidden" target="_blank" rel="noopener noreferrer">View on the Elysium explorer</a>
-        </div>
-        <div class="verify" id="verify">Check every trade yourself on the Montra API: <a id="verify-link" class="hidden" target="_blank" rel="noopener noreferrer"></a></div>
+    <section class="hero" aria-labelledby="h-wallet">
+      <p class="lede">A trading agent on Elysium that buys only new launches with a real builder behind them, from a public wallet.</p>
+      <div class="wallet-line">
+        <h1 class="label" id="h-wallet">Agent wallet</h1>
+        <span class="wallet-addr" id="agent-addr">unknown</span>
+        <button class="copy" id="copy-addr" type="button">Copy</button>
+        <a id="agent-explorer" class="hidden" target="_blank" rel="noopener noreferrer">View on explorer</a>
       </div>
-      <div class="stats" id="stats"></div>
+      <dl class="figures" id="figures"></dl>
     </section>
-
-    <div class="divider" aria-hidden="true"></div>
-
-    <section class="section" aria-labelledby="h-pnl">
-      <div class="section-head"><h2 id="h-pnl">Realized profit and loss</h2><span class="sub small" id="pnl-note"></span></div>
-      <div class="card chart-box" id="pnl-chart"></div>
-    </section>
-
-    <section class="section" aria-labelledby="h-pos">
-      <div class="section-head"><h2 id="h-pos">Open positions</h2><span class="sub small" id="pos-note"></span></div>
-      <div class="list" id="positions"></div>
-    </section>
-
-    <div class="divider" aria-hidden="true"></div>
-
-    <section class="section" aria-labelledby="h-trades">
-      <div class="section-head"><h2 id="h-trades">Trades</h2><span class="sub small">Newest first, updates by itself</span></div>
-      <div class="list" id="trades"></div>
-    </section>
-
-    <section class="section" aria-labelledby="h-dec">
-      <div class="section-head"><h2 id="h-dec">Decisions</h2><span class="sub small">Every buy, skip and refusal with the reason</span></div>
-      <div class="list" id="decisions"></div>
-    </section>
-
-    <div class="divider" aria-hidden="true"></div>
 
     <section class="section" aria-labelledby="h-sig">
       <div class="section-head"><h2 id="h-sig">Latest signals</h2><a class="more" href="/signals">All signals</a></div>
-      <div class="list" id="signals"></div>
+      <p class="count-line" id="sig-count"></p>
+      <div class="rows" id="signals"></div>
     </section>
 
-    <div class="divider" aria-hidden="true"></div>
-
-    <section class="section" aria-labelledby="h-burn">
-      <div class="section-head"><h2 id="h-burn">Buyback and burn</h2><span class="sub small" id="burn-note"></span></div>
-      <div class="list" id="burns"></div>
+    <section class="section" aria-labelledby="h-trading">
+      <div class="section-head"><h2 id="h-trading">Trading</h2><span class="muted" id="trading-note"></span></div>
+      <div class="chart-box" id="pnl-chart"></div>
+      <h3 class="sub-head">Open positions</h3>
+      <div class="rows" id="positions"></div>
+      <h3 class="sub-head">Recent trades</h3>
+      <div class="rows" id="trades"></div>
+      <details class="fold inline" id="older-trades-box">
+        <summary>Older trades</summary>
+        <div class="rows" id="older-trades"></div>
+      </details>
     </section>
 
-    <section class="section" aria-labelledby="h-set">
-      <div class="section-head"><h2 id="h-set">Weekly settlements</h2></div>
-      <div class="list" id="settlements"></div>
-    </section>
-
-    <div class="divider" aria-hidden="true"></div>
-
-    <section class="section" aria-labelledby="h-rules">
-      <div class="section-head"><h2 id="h-rules">The rules, in plain words</h2></div>
-      <div class="card"><ol class="rules" id="rules"></ol></div>
+    <section class="section" aria-labelledby="h-more">
+      <div class="section-head"><h2 id="h-more">More details</h2></div>
+      <details class="fold">
+        <summary>Agent journal <span class="muted">every buy, skip and refusal</span></summary>
+        <div class="rows" id="decisions"></div>
+      </details>
+      <details class="fold">
+        <summary>Buybacks and weekly payouts <span class="muted" id="burn-note"></span></summary>
+        <h3 class="sub-head">Buyback and burn</h3>
+        <div class="rows" id="burns"></div>
+        <h3 class="sub-head">Weekly settlements</h3>
+        <div class="rows" id="settlements"></div>
+      </details>
+      <details class="fold">
+        <summary>Capital</summary>
+        <dl class="facts" id="capital"></dl>
+      </details>
+      <details class="fold">
+        <summary>Rules</summary>
+        <ol class="rules" id="rules"></ol>
+      </details>
+      <details class="fold">
+        <summary>Wallets and contracts</summary>
+        <dl class="facts wide" id="addresses"></dl>
+      </details>
     </section>
   </main>
 
   <footer class="foot">
-    <p>Not financial advice. Automated checks, not a guarantee.</p>
-    <p>Every number on this page comes from the Elysium chain, the Montra API or the agent's own journal. Anything that cannot be checked shows as unknown.</p>
-    <p class="api">Raw data: <a href="/state.json">/state.json</a> <a href="/trades.json">/trades.json</a> <a href="/decisions.json">/decisions.json</a> <a href="/signals.json">/signals.json</a> <a href="/burns.json">/burns.json</a> <a href="/settlements.json">/settlements.json</a></p>
-    <p class="updated" id="updated">Loading data</p>
-    <noscript><p>This page needs JavaScript for the live numbers. The raw data above works without it.</p></noscript>
+    <p>Public testing. Not financial advice. Unknown numbers show as unknown.</p>
+    <p class="updated" id="updated">Loading</p>
+    <noscript><p>This page needs JavaScript for the live numbers.</p></noscript>
   </footer>
 </div>
 </body>
