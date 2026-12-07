@@ -216,4 +216,37 @@ describe('fee collection, live (sendTx mocked)', () => {
     expect(rows<{ role: string }>('select role from collections').map((c) => c.role)).toEqual(['BUYBACK']);
     expect(rows('select * from capital_events')).toHaveLength(0);
   });
+
+  it('M2: a collect that sendTx gave up on and reconcilePending later flipped to confirmed still gets its fee_in capital row', async () => {
+    m.live = true;
+    const db = (await import('../../src/db.js')).db;
+    const { publicClient } = await import('../../src/chain.js');
+    const hashConfirmed = `0x${'c1'.repeat(32)}`;
+    const hashSent = `0x${'c2'.repeat(32)}`;
+    const hashDone = `0x${'c3'.repeat(32)}`;
+    const ins = db().prepare(
+      `insert into sends (at, role, purpose, to_addr, value_wei, dry_run, status, tx_hash, ref) values (?, 'AGENT', 'fee_collect', ?, '0', 0, ?, ?, ?)`,
+    );
+    const splitter = '0x6666666666666666666666666666666666666666';
+    ins.run(1, splitter, 'confirmed', hashConfirmed, splitter); // flipped by reconcilePending: was skipped before the fix
+    ins.run(2, splitter, 'sent', hashSent, splitter);
+    ins.run(3, splitter, 'confirmed', hashDone, splitter); // already recorded by the normal path
+    db().prepare(`insert into collections (at, role, amount_wei, collect_tx, dry_run, status) values (3, 'AGENT', '7', ?, 0, 'done')`).run(hashDone);
+    vi.mocked(publicClient.getTransactionReceipt).mockImplementation((async ({ hash }: { hash: string }) => {
+      if (hash === hashSent) throw new Error('not mined yet');
+      return { status: 'success', logs: [] };
+    }) as never);
+    vi.mocked(parseCollected).mockReturnValue(H(2));
+    const r = await runFees({ retryDelayMs: 0 });
+    expect(r.lines.join(' ')).toMatch(/reconciled AGENT collect/);
+    const cols = rows<{ collect_tx: string; amount_wei: string }>('select collect_tx, amount_wei from collections order by id');
+    expect(cols.map((c) => c.collect_tx)).toEqual([hashDone, hashConfirmed]);
+    const cap = rows<{ type: string; amount_wei: string; tx_hash: string }>(`select type, amount_wei, tx_hash from capital_events`);
+    expect(cap).toEqual([{ type: 'fee_in', amount_wei: H(2).toString(), tx_hash: hashConfirmed }]);
+    // A second run does not count it twice.
+    await runFees({ retryDelayMs: 0 });
+    expect(rows('select * from capital_events')).toHaveLength(1);
+    vi.mocked(parseCollected).mockReturnValue(null);
+    vi.mocked(publicClient.getTransactionReceipt).mockReset();
+  });
 });

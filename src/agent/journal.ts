@@ -360,6 +360,21 @@ export function reconcileTokens(positionId: number, chainBalance: bigint): Posit
   return getPosition(positionId)!;
 }
 
+/**
+ * Live only: gas paid by an exit attempt that sold nothing (an approval before a
+ * refused or reverted sale, a reverted sale) is added to the position's cost
+ * (cost_wei is "HYPE spent, fees included"), so realized PnL counts every
+ * attempt. The gas of a sale that went through comes off its proceeds instead
+ * (recordSell), so nothing is counted twice.
+ */
+export function chargeGas(positionId: number, gasWei: bigint): void {
+  if (gasWei <= 0n) return;
+  const p = getPosition(positionId);
+  if (!p) return;
+  db().prepare('update positions set cost_wei = ? where id = ?').run((big(p.cost_wei) + gasWei).toString(), positionId);
+  log.info('exit attempt gas charged to the position', { positionId, gasWei: gasWei.toString() });
+}
+
 export function setPeakValue(positionId: number, peakWei: bigint | null): void {
   db()
     .prepare('update positions set peak_value_wei = ? where id = ?')

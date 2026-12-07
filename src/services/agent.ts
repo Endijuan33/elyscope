@@ -11,11 +11,13 @@
  *
  *   pnpm agent
  */
+import { clearDisabledExits } from '../agent/exit-loop.js';
 import { agentStatus, tick, writeHeartbeat } from '../agent/loop.js';
 import { AGENT_PARAMS } from '../agent/params.js';
 import { config } from '../config.js';
 import { heldRoles } from '../env.js';
 import { errMsg, logger } from '../log.js';
+import { loadRisk } from '../risk.js';
 import { liveAllowedNow } from '../sender.js';
 
 const log = logger('agent');
@@ -66,6 +68,13 @@ async function main(): Promise<void> {
     heldRoles: heldRoles(),
     loopMs: AGENT_PARAMS.loopMs,
   });
+  try {
+    // An exit started under an older config is never finished by a rule that is now off.
+    const cleared = clearDisabledExits(loadRisk().exits);
+    if (cleared > 0) log.warn('unfinished exits cleared on start', { cleared });
+  } catch (e) {
+    log.error('clearing unfinished exits failed', { error: errMsg(e) });
+  }
   let lastStatus = 0;
   let lastState = '';
   while (!stopping) {

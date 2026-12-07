@@ -282,6 +282,72 @@ create table if not exists alerts (
 );
 `;
 
+/**
+ * Columns added after the first deploy. Each is added once (when missing) to a
+ * database created by an older SCHEMA, then backfilled. New databases get them
+ * the same way, so SCHEMA above stays the original layout.
+ */
+const COLUMNS: ReadonlyArray<{ table: string; column: string; type: string; backfill?: string }> = [
+  {
+    // When the token first passed the on-chain checks. Set once, never overwritten
+    // (triggers below): buy freshness is measured from it, not from a later rescan.
+    table: 'signals',
+    column: 'first_pass_at',
+    type: 'integer',
+    backfill: `update signals set first_pass_at = scanned_at where first_pass_at is null and onchain_status = 'pass'`,
+  },
+  {
+    // When the first builder verdict was stored. Set once: a builder retry rewrites
+    // builder_checked_at but never this, so an old pass never becomes "fresh" again.
+    table: 'signals',
+    column: 'first_verdict_at',
+    type: 'integer',
+    backfill: `update signals set first_verdict_at = builder_checked_at where first_verdict_at is null and builder_checked_at is not null`,
+  },
+  // Live sends: the nonce the transaction was signed with (reconciliation reads it).
+  { table: 'sends', column: 'nonce', type: 'integer' },
+];
+
+const TRIGGERS = `
+create trigger if not exists signals_first_pass_ins after insert on signals
+when new.onchain_status = 'pass' and new.first_pass_at is null
+begin
+  update signals set first_pass_at = new.scanned_at where token = new.token;
+end;
+create trigger if not exists signals_first_pass_upd after update of onchain_status, scanned_at on signals
+when new.onchain_status = 'pass' and new.first_pass_at is null
+begin
+  update signals set first_pass_at = new.scanned_at where token = new.token;
+end;
+create trigger if not exists signals_first_verdict_ins after insert on signals
+when new.builder_checked_at is not null and new.first_verdict_at is null
+begin
+  update signals set first_verdict_at = new.builder_checked_at where token = new.token;
+end;
+create trigger if not exists signals_first_verdict_upd after update of builder_checked_at on signals
+when new.builder_checked_at is not null and new.first_verdict_at is null
+begin
+  update signals set first_verdict_at = new.builder_checked_at where token = new.token;
+end;
+
+-- scan_runs retention deletes by age
+create index if not exists scan_runs_at on scan_runs(at);
+-- one buy per token: the send function looks up earlier sends by purpose and ref
+create index if not exists sends_purpose_ref on sends(purpose, ref);
+create index if not exists sends_tx_hash on sends(tx_hash);
+`;
+
+/** Adds the COLUMNS a database lacks (idempotent), then the triggers and indexes. Exported for tests. */
+export function migrate(d: DB): void {
+  for (const c of COLUMNS) {
+    const cols = d.pragma(`table_info(${c.table})`) as Array<{ name: string }>;
+    if (cols.some((x) => x.name === c.column)) continue;
+    d.exec(`alter table ${c.table} add column ${c.column} ${c.type}`);
+    if (c.backfill) d.exec(c.backfill);
+  }
+  d.exec(TRIGGERS);
+}
+
 let instance: DB | null = null;
 
 function open(path: string): DB {
@@ -290,6 +356,7 @@ function open(path: string): DB {
   d.pragma('journal_mode = WAL');
   d.pragma('busy_timeout = 5000');
   d.exec(SCHEMA);
+  migrate(d);
   return d;
 }
 

@@ -18,6 +18,7 @@ export const ROUTER = '0xc6E9a8E1a99023B67067B8A3605403b8d7B3A157';
 export function riskFixture(over: Record<string, unknown> = {}): Risk {
   return riskSchema.parse({
     maxTradeUsd: 10,
+    maxTradeHype: 1,
     maxOpenPositions: 3,
     maxTradesPerDay: 10,
     dailyLossStopUsd: -10,

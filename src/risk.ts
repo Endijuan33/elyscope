@@ -17,6 +17,8 @@ const schedule = z
 
 export const riskSchema = z.object({
   maxTradeUsd: z.number().positive(),
+  /** Absolute cap per buy in HYPE, enforced whatever the HYPE/USD price says. */
+  maxTradeHype: z.number().positive(),
   maxOpenPositions: z.number().int().positive(),
   maxTradesPerDay: z.number().int().positive(),
   dailyLossStopUsd: z.number().max(0),

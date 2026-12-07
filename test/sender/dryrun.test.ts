@@ -89,8 +89,13 @@ describe('static: only the send function can sign', () => {
   });
 
   it('other ways to sign or send appear nowhere at all', () => {
-    const OTHER = /\b(sendRawTransaction|signMessage|signTypedData|mnemonicToAccount|hdKeyToAccount|walletActions)\b/;
+    const OTHER = /\b(signMessage|signTypedData|mnemonicToAccount|hdKeyToAccount|walletActions)\b/;
     expect(offenders(OTHER, [])).toEqual([]);
+  });
+
+  it('a raw broadcast (sendRawTransaction) appears only in src/sender.ts, after the signed hash is recorded', () => {
+    expect(offenders(/\bsendRawTransaction\b/, ['src/sender.ts'])).toEqual([]);
+    expect(readFileSync(join(ROOT, 'src/sender.ts'), 'utf8')).toMatch(/\bsendRawTransaction\b/);
   });
 
   it('only src/sender.ts reads a held key (heldPrivateKey is defined in src/env.ts)', () => {

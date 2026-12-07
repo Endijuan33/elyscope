@@ -7,7 +7,7 @@
 import { formatEther } from 'viem';
 import { db } from '../db.js';
 import { agentEquityForRiskWei, capitalInWei, openPositionCount, realizedPnlWeiSince, takenOutWei } from '../ledger.js';
-import type { UsdPrice } from '../price.js';
+import { insaneHypeUsd, type UsdPrice } from '../price.js';
 import type { Risk } from '../risk.js';
 import { isPaused } from '../state.js';
 import { startOfDay } from '../time.js';
@@ -51,7 +51,8 @@ export async function preBuyRisk(dryRun: boolean, risk: Risk, price: UsdPrice | 
   if (isPaused()) return no('PAUSED: no new buys, buybacks, settlements or launches');
   if (openPositionCount(dryRun) >= risk.maxOpenPositions) return no(`max open positions (${risk.maxOpenPositions}) reached`);
   if (buysToday(dryRun, risk.timezone) >= risk.maxTradesPerDay) return no(`max trades per day (${risk.maxTradesPerDay}) reached`);
-  if (!price) return no('HYPE/USD price unknown: USD limits cannot be applied');
+  const badPrice = insaneHypeUsd(price);
+  if (badPrice || !price) return no(badPrice ?? 'HYPE/USD price unknown: USD limits cannot be applied');
   const pnlTodayUsd = Number(formatEther(realizedPnlWeiSince(startOfDay(risk.timezone), dryRun))) * price.usd;
   if (pnlTodayUsd <= risk.dailyLossStopUsd) {
     return no(`daily loss stop: realized ${pnlTodayUsd.toFixed(2)} USD today (limit ${risk.dailyLossStopUsd})`);

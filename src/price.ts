@@ -64,6 +64,22 @@ export async function hypeUsd(): Promise<UsdPrice | null> {
   return null;
 }
 
+/**
+ * The HYPE/USD range a buy accepts. A price outside it is treated as wrong (a
+ * bad API answer would otherwise turn the USD cap into a huge HYPE amount): no
+ * buy on it. The absolute risk.maxTradeHype cap holds whatever the price says.
+ */
+export const HYPE_USD_SANE = { min: 5, max: 1000 } as const;
+
+/** Null when the price is usable for a buy, else why not. */
+export function insaneHypeUsd(p: UsdPrice | null | undefined): string | null {
+  if (!p) return 'HYPE/USD price unknown: USD limits cannot be applied';
+  if (!Number.isFinite(p.usd) || p.usd < HYPE_USD_SANE.min || p.usd > HYPE_USD_SANE.max) {
+    return `HYPE/USD price ${p.usd} from ${p.source} is outside the sane range ${HYPE_USD_SANE.min}..${HYPE_USD_SANE.max}: no buy on it`;
+  }
+  return null;
+}
+
 /** Tests only: pin the price (null = unknown, undefined = back to live). */
 export function setHypeUsdForTest(p: UsdPrice | null | undefined): void {
   override = p;

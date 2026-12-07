@@ -154,14 +154,63 @@ describe('a buy that left without a receipt', () => {
     expect(realizedPnlWeiSince(0, false)).toBe(-GAS);
   });
 
-  it('no receipt: pending for 15 minutes, then dropped (void, no gas counted)', async () => {
+  it('no receipt and unknown to the node: pending for 15 minutes, then dropped (void, no gas counted) once the wallet holds none of the token', async () => {
     await pendingBuy();
+    S.fakePublicClient.getTransactionReceipt.mockImplementation(async ({ hash }: { hash: Hex }) => {
+      throw S.receiptNotFound(hash);
+    });
     expect(await settlePendingTrades(liveCtx())).toMatchObject({ settled: 0, pending: 1 });
     expect(one<Row>('select status from positions')).toEqual({ status: 'open' });
     S.advanceClock(DROPPED_AFTER_SEC + 1);
     expect(await settlePendingTrades(liveCtx())).toMatchObject({ settled: 1, pending: 0 });
     expect(one<Row>('select status, cost_wei from positions')).toEqual({ status: 'closed', cost_wei: '0' });
     expect(realizedPnlWeiSince(0, false)).toBe(0n);
+    S.fakePublicClient.getTransactionReceipt.mockReset();
+  });
+
+  it('L4: an RPC that fails is never read as "dropped": the buy stays pending, even hours later', async () => {
+    await pendingBuy();
+    // Default fake: every receipt read throws a plain error (the RPC is down).
+    S.advanceClock(6 * 3600);
+    expect(await settlePendingTrades(liveCtx())).toMatchObject({ settled: 0, pending: 1 });
+    expect(one<Row>('select status from positions')).toEqual({ status: 'open' });
+    expect(one<Row>('select status from trades')).toEqual({ status: 'sent' });
+  });
+
+  it('L4: still known to the node (in the mempool): pending, never voided', async () => {
+    await pendingBuy();
+    S.fakePublicClient.getTransactionReceipt.mockImplementation(async ({ hash }: { hash: Hex }) => {
+      throw S.receiptNotFound(hash);
+    });
+    S.fakePublicClient.getTransaction.mockResolvedValue({ hash: HASH_BUY } as never);
+    S.advanceClock(DROPPED_AFTER_SEC * 4);
+    expect(await settlePendingTrades(liveCtx())).toMatchObject({ settled: 0, pending: 1 });
+    expect(one<Row>('select status from positions')).toEqual({ status: 'open' });
+    S.fakePublicClient.getTransactionReceipt.mockReset();
+    S.fakePublicClient.getTransaction.mockReset();
+  });
+
+  it('L4: looks dropped but the wallet holds the token (or the balance is unreadable): never voided', async () => {
+    await pendingBuy();
+    S.fakePublicClient.getTransactionReceipt.mockImplementation(async ({ hash }: { hash: Hex }) => {
+      throw S.receiptNotFound(hash);
+    });
+    S.advanceClock(DROPPED_AFTER_SEC + 1);
+    S.fakePool.tokenBalance.mockResolvedValueOnce(5n * S.HYPE);
+    expect(await settlePendingTrades(liveCtx())).toMatchObject({ settled: 0, pending: 1 });
+    S.fakePool.tokenBalance.mockRejectedValueOnce(new Error('balance read failed'));
+    expect(await settlePendingTrades(liveCtx())).toMatchObject({ settled: 0, pending: 1 });
+    expect(one<Row>('select status from positions')).toEqual({ status: 'open' });
+    S.fakePublicClient.getTransactionReceipt.mockReset();
+  });
+
+  it('L2: a Swapped event from another contract is ignored (tokens stay unknown, read from the chain)', async () => {
+    const { size } = await pendingBuy();
+    const fake = { ...swappedLog(true, size, 999_999n * S.HYPE, HASH_BUY), address: '0x000000000000000000000000000000000000dead' } as Log;
+    S.fakePool.tokenBalance.mockResolvedValueOnce(42n * S.HYPE);
+    receiptOnce('success', [fake]);
+    await settlePendingTrades(liveCtx());
+    expect(one<Row>('select tokens_bought from positions')).toEqual({ tokens_bought: (42n * S.HYPE).toString() });
   });
 });
 

@@ -8,7 +8,7 @@
  * inside their mock factories.
  */
 import { rmSync } from 'node:fs';
-import { encodeFunctionData, erc20Abi, parseEther, zeroAddress, type Hex } from 'viem';
+import { encodeFunctionData, erc20Abi, parseEther, TransactionNotFoundError, TransactionReceiptNotFoundError, zeroAddress, type Hex } from 'viem';
 import { vi } from 'vitest';
 import { config, type Address } from '../../src/config.js';
 import { db, now, useTestDb } from '../../src/db.js';
@@ -55,6 +55,7 @@ export const hype = (n: number): bigint => BigInt(Math.round(n * 1e6)) * 10n ** 
 
 export const SPEC_RISK: Risk = {
   maxTradeUsd: 10,
+  maxTradeHype: 1,
   maxOpenPositions: 3,
   maxTradesPerDay: 10,
   dailyLossStopUsd: -10,
@@ -221,12 +222,17 @@ export const chainState = {
   /** Like rpc.montramarkets.xyz: eth_call with a state override is refused with -32602. */
   noStateOverride: false,
   balances: new Map<string, bigint>(),
+  /** Account nonces (eth_getTransactionCount): mined ('latest') and with the mempool ('pending'). */
+  nonceLatest: 0,
+  noncePending: 0,
   reset(): void {
     this.gasPrice = 1_000_000_000n;
     this.gas = 200_000n;
     this.callError = null;
     this.noStateOverride = false;
     this.balances.clear();
+    this.nonceLatest = 0;
+    this.noncePending = 0;
   },
 };
 
@@ -251,10 +257,20 @@ export const fakePublicClient = {
   waitForTransactionReceipt: vi.fn(async (): Promise<never> => {
     throw new Error('tests never wait for a receipt');
   }),
-  getTransactionReceipt: vi.fn(async (): Promise<never> => {
+  getTransactionReceipt: vi.fn(async (_args: { hash: Hex }): Promise<never> => {
     throw new Error('tests never read a receipt');
   }),
+  /** Default: the node does not know the transaction (an explicit "not found", not an RPC error). */
+  getTransaction: vi.fn(async ({ hash }: { hash: Hex }): Promise<never> => {
+    throw new TransactionNotFoundError({ hash });
+  }),
+  getTransactionCount: vi.fn(async ({ blockTag }: { address: string; blockTag?: string }) =>
+    blockTag === 'pending' ? chainState.noncePending : chainState.nonceLatest,
+  ),
 };
+
+/** The node answers "no receipt for this hash" (not mined), as viem reports it. */
+export const receiptNotFound = (hash: Hex): Error => new TransactionReceiptNotFoundError({ hash });
 
 export const fakeCore = {
   montraAddresses: vi.fn(async () => ({

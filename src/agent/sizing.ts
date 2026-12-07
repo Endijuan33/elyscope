@@ -3,8 +3,9 @@
  *
  * size = risk.maxTradeUsd x gate % converted to HYPE at the given price,
  * capped by what the wallet holds above the gas reserve and the gas the trade
- * and its exits need. The send function enforces the USD cap itself, with the
- * same conversion (usdToWei), so a size from here never exceeds what it allows.
+ * and its exits need, and by the absolute risk.maxTradeHype cap. The send
+ * function enforces both caps itself, with the same conversion (usdToWei), so a
+ * size from here never exceeds what it allows.
  */
 import { formatEther, parseEther } from 'viem';
 
@@ -21,6 +22,8 @@ export interface SizingInput {
   marginBps?: number;
   /** Refuse sizes under this many USD (default 0). */
   minTradeUsd?: number;
+  /** Absolute cap in HYPE wei (risk.maxTradeHype), whatever the price says. */
+  maxTradeWei?: bigint;
 }
 
 export type Sizing =
@@ -31,7 +34,7 @@ export type Sizing =
       capUsd: number;
       capWei: bigint;
       availableWei: bigint;
-      cappedBy: 'limit' | 'balance';
+      cappedBy: 'limit' | 'hype_cap' | 'balance';
       reason: string;
     }
   | { ok: false; reason: string };
@@ -61,7 +64,9 @@ export function sizeBuy(i: SizingInput): Sizing {
     return { ok: false, reason: `cannot convert ${capUsd} USD to HYPE: ${(e as Error).message}` };
   }
   const margin = Math.max(0, Math.min(9_999, Math.round(i.marginBps ?? 0)));
-  const capWei = (capFull * BigInt(10_000 - margin)) / 10_000n;
+  const usdCapWei = (capFull * BigInt(10_000 - margin)) / 10_000n;
+  const hypeCapped = i.maxTradeWei !== undefined && i.maxTradeWei < usdCapWei;
+  const capWei = hypeCapped ? i.maxTradeWei! : usdCapWei;
 
   const availableWei = i.balanceWei - i.gasReserveWei - i.gasHeadroomWei;
   if (availableWei <= 0n) {
@@ -70,8 +75,8 @@ export function sizeBuy(i: SizingInput): Sizing {
       reason: `balance ${fmt(i.balanceWei)} HYPE leaves nothing above the ${fmt(i.gasReserveWei)} HYPE gas reserve and ${fmt(i.gasHeadroomWei)} HYPE gas headroom`,
     };
   }
-  const cappedBy: 'limit' | 'balance' = capWei <= availableWei ? 'limit' : 'balance';
-  const sizeWei = cappedBy === 'limit' ? capWei : availableWei;
+  const cappedBy: 'limit' | 'hype_cap' | 'balance' = capWei <= availableWei ? (hypeCapped ? 'hype_cap' : 'limit') : 'balance';
+  const sizeWei = cappedBy === 'balance' ? availableWei : capWei;
   const sizeUsd = Number(formatEther(sizeWei)) * i.usdPerHype;
   const minUsd = i.minTradeUsd ?? 0;
   if (sizeWei <= 0n || sizeUsd < minUsd) {
@@ -88,6 +93,8 @@ export function sizeBuy(i: SizingInput): Sizing {
     reason:
       cappedBy === 'limit'
         ? `${fmt(sizeWei)} HYPE (${sizeUsd.toFixed(2)} USD): ${i.sizePct}% of the ${i.maxTradeUsd} USD max per trade`
-        : `${fmt(sizeWei)} HYPE (${sizeUsd.toFixed(2)} USD): capped by the balance above the gas reserve`,
+        : cappedBy === 'hype_cap'
+          ? `${fmt(sizeWei)} HYPE (${sizeUsd.toFixed(2)} USD): capped by the ${fmt(capWei)} HYPE max per trade`
+          : `${fmt(sizeWei)} HYPE (${sizeUsd.toFixed(2)} USD): capped by the balance above the gas reserve`,
   };
 }

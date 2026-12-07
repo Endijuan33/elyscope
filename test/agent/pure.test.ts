@@ -63,6 +63,14 @@ describe('sizeBuy', () => {
     expect(s.ok && formatEther(s.sizeWei)).toBe('0.396000000000000021');
   });
 
+  it('M1: never above the absolute maxTradeHype cap, whatever the price', () => {
+    const s = sizeBuy({ ...base, maxTradeWei: parseEther('0.2') });
+    expect(s).toMatchObject({ ok: true, cappedBy: 'hype_cap', sizeWei: parseEther('0.2') });
+    expect(s.ok && s.reason).toMatch(/capped by the 0\.2 HYPE max per trade/);
+    // Under the HYPE cap the USD cap still rules.
+    expect(sizeBuy({ ...base, maxTradeWei: parseEther('1') })).toMatchObject({ cappedBy: 'limit', sizeWei: usdToWei(10, 25) });
+  });
+
   it('is capped by the balance minus the gas reserve and the gas headroom', () => {
     const s = sizeBuy({ ...base, balanceWei: parseEther('0.3') });
     expect(s).toMatchObject({ ok: true, cappedBy: 'balance', sizeWei: parseEther('0.1988') });

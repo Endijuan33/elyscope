@@ -248,6 +248,7 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext): Promise<
     gasHeadroomWei: headroom,
     marginBps: AGENT_PARAMS.sizeMarginBps,
     minTradeUsd: AGENT_PARAMS.minTradeUsd,
+    maxTradeWei: parseEther(String(risk.maxTradeHype)),
   });
   const priceData = {
     usdPerHype: ctx.price.usd,

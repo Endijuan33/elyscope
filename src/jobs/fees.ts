@@ -21,9 +21,10 @@
  * TEST_BUYBACK and TEST_AGENT, no capital events, owed before and after, and a
  * check that both wallets collected the same amount.
  *
- * Live, a collect whose receipt never arrived (sends row stuck at 'sent') is
- * reconciled on the next run from its receipt, so no fee deposit is ever
- * missing from capital_events (it would otherwise be counted as profit).
+ * Live, a collect whose receipt sendTx never saw (sends row 'sent', or flipped
+ * to 'confirmed' later by the send function) is reconciled on the next run from
+ * its receipt, so no fee deposit is ever missing from capital_events (it would
+ * otherwise be counted as profit).
  */
 import { parseEventLogs, type Hex, type Log } from 'viem';
 import { publicClient } from '../chain.js';
@@ -147,15 +148,24 @@ async function insertFeeIn(amount: bigint, txHash: Hex | null, dryRun: boolean, 
   return Number(res.lastInsertRowid);
 }
 
-/** Live: collect transactions sent but never confirmed by sendTx (receipt timeout), settled from their receipts. */
+/**
+ * Live: collect transactions that left without sendTx seeing a receipt (receipt
+ * timeout, broadcast error) and so have no collections row, settled from their
+ * receipts. Rows still 'sent' AND rows the send function has since flipped to
+ * 'confirmed' (reconcilePending runs before every send of the wallet) are both
+ * read: what matters is that no collections row exists for the hash yet.
+ */
 async function reconcileSentCollects(lines: string[]): Promise<void> {
   const rows = db()
     .prepare(
-      `select id, role, tx_hash from sends where purpose = 'fee_collect' and status = 'sent' and dry_run = 0 and tx_hash is not null and role in ('AGENT','BUYBACK')`,
+      `select s.id, s.role, s.tx_hash from sends s
+       where s.purpose = 'fee_collect' and s.status in ('sent','confirmed') and s.dry_run = 0 and s.tx_hash is not null
+         and s.role in ('AGENT','BUYBACK')
+         and not exists (select 1 from collections c where c.collect_tx = s.tx_hash)
+       order by s.id`,
     )
     .all() as Array<{ id: number; role: WalletRole; tx_hash: Hex }>;
   for (const r of rows) {
-    if (db().prepare('select 1 from collections where collect_tx = ?').get(r.tx_hash)) continue;
     const address = config.wallets[r.role];
     if (!address) continue;
     try {

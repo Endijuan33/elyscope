@@ -50,4 +50,53 @@ describe('buy candidates are fresh passes only', () => {
     expect(candidateSignals(t, true, 300)).toHaveLength(0);
     expect(candidateSignals(t, true, 7200).map((s) => s.token)).toEqual([OLD]);
   });
+
+  it('M3: a builder retry rewrites builder_checked_at but never makes an old pass fresh again', async () => {
+    const { saveBuilder, saveScan } = await import('../../src/scan/store.js');
+    const t = now();
+    const RETRIED = '0x00000000000000000000000000000000000000f5';
+    saveScan({ token: RETRIED, name: null, symbol: null, at: t - 3600, status: 'pass', score: 80, reasons: [], checks: {} as never, raw: {} });
+    const verdict = (at: number, v: 'unknown' | 'ok') =>
+      saveBuilder(RETRIED, { githubUrl: null, githubSource: null, githubOthers: [], score: null, verdict: v, reasons: [], facts: { retryable: true }, at });
+    verdict(t - 3590, 'unknown'); // the first verdict, an hour ago
+    verdict(t - 10, 'ok'); // a retry just now
+    const row = db().prepare('select first_pass_at, first_verdict_at, builder_checked_at from signals where token = ?').get(RETRIED);
+    expect(row).toEqual({ first_pass_at: t - 3600, first_verdict_at: t - 3590, builder_checked_at: t - 10 });
+    expect(candidateSignals(t, true, 300).map((s) => s.token)).not.toContain(RETRIED);
+  });
+
+  it('M3: first_pass_at is set when a skip turns into a pass, and a later rescan does not move it', async () => {
+    const { saveScan } = await import('../../src/scan/store.js');
+    const t = now();
+    const LATE = '0x00000000000000000000000000000000000000f6';
+    const scan = (at: number, status: 'pass' | 'skip') =>
+      saveScan({ token: LATE, name: null, symbol: null, at, status, score: 80, reasons: [], checks: {} as never, raw: {} });
+    scan(t - 900, 'skip');
+    expect(db().prepare('select first_pass_at from signals where token = ?').get(LATE)).toEqual({ first_pass_at: null });
+    scan(t - 60, 'pass');
+    scan(t - 5, 'pass');
+    expect(db().prepare('select first_pass_at from signals where token = ?').get(LATE)).toEqual({ first_pass_at: t - 60 });
+    expect(candidateSignals(t, true, 300).map((s) => s.token)).toContain(LATE);
+    expect(candidateSignals(t + 300, true, 300).map((s) => s.token)).not.toContain(LATE);
+  });
+
+  it('M3: the migration adds the columns to an existing database once and backfills them', async () => {
+    const { default: Database } = await import('better-sqlite3');
+    const { migrate } = await import('../../src/db.js');
+    const old = new Database(':memory:');
+    old.exec(`create table kv (k text primary key, v text not null, updated_at integer not null);
+      create table signals (token text primary key, scanned_at integer not null, onchain_status text not null, builder_checked_at integer);
+      create table scan_runs (id integer primary key autoincrement, token text not null, at integer not null);
+      create table sends (id integer primary key autoincrement, purpose text, ref text, tx_hash text);
+      insert into signals values ('0xa', 100, 'pass', 150), ('0xb', 200, 'refused', null);`);
+    migrate(old);
+    migrate(old); // idempotent
+    expect(old.prepare('select token, first_pass_at, first_verdict_at from signals order by token').all()).toEqual([
+      { token: '0xa', first_pass_at: 100, first_verdict_at: 150 },
+      { token: '0xb', first_pass_at: null, first_verdict_at: null },
+    ]);
+    expect((old.pragma('table_info(sends)') as Array<{ name: string }>).map((c) => c.name)).toContain('nonce');
+    old.close();
+  });
 });
+

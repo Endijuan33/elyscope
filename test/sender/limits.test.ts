@@ -320,3 +320,115 @@ describe('KILL (hard stop)', () => {
     expect((await sendTx(S.sellReq(A, 1000n))).status).toBe('refused');
   });
 });
+
+describe('M1: absolute maxTradeHype and a sane HYPE/USD price', () => {
+  it('refuses a buy above maxTradeHype whatever the USD price says', async () => {
+    okWorld({ risk: { maxTradeHype: 0.2 } });
+    // A broken price of 1,000 USD/HYPE would make the 10 USD cap only 0.01 HYPE, but 500 would allow 0.02:
+    // here the USD cap (0.4 HYPE at 25) is above 0.2, so only maxTradeHype refuses it.
+    const out = await sendTx(S.buyReq(A, S.hype(0.25)));
+    expect(out).toMatchObject({ ok: false, status: 'refused' });
+    expect(out.reason).toBe('size 0.25 HYPE above maxTradeHype (0.2 HYPE)');
+    expect((await sendTx(S.buyReq(A, S.hype(0.2)))).status).toBe('simulated');
+  });
+
+  it('refuses buys while the HYPE/USD price is outside 5..1000 (a bad price would inflate the USD cap)', async () => {
+    for (const usd of [0.5, 4.99, 1000.01, 1e9]) {
+      okWorld({ price: usd });
+      const out = await sendTx(S.buyReq(A, S.hype(0.01)));
+      expect(out.status).toBe('refused');
+      expect(out.reason).toMatch(/outside the sane range 5\.\.1000: no buy on it$/);
+    }
+    okWorld({ price: null });
+    expect((await sendTx(S.buyReq(A, S.hype(0.01)))).reason).toBe('HYPE/USD price unknown: USD limits cannot be applied');
+    okWorld({ price: 5 });
+    expect((await sendTx(S.buyReq(A, S.hype(0.01)))).status).toBe('simulated');
+  });
+
+  it('sells are not blocked by a bad price (exits always stay possible)', async () => {
+    okWorld({ price: 1e9 });
+    expect((await sendTx(S.sellReq(A, S.hype(1000)))).status).toBe('simulated');
+  });
+});
+
+describe('H2: one buy per token', () => {
+  it('refuses a second buy of a token while an earlier trade_buy was simulated, sent or confirmed', async () => {
+    expect((await sendTx(S.buyReq(A, S.hype(0.1)))).status).toBe('simulated');
+    const again = await sendTx(S.buyReq(A, S.hype(0.1)));
+    expect(again.status).toBe('refused');
+    expect(again.reason).toMatch(/^an earlier trade_buy for this token exists \(sends #\d+, simulated\): never buy a token twice$/);
+  });
+
+  it('an earlier buy that was refused or failed does not block; one that was sent does', async () => {
+    S.insertSendRow({ purpose: 'trade_buy', status: 'refused', ref: A.toLowerCase() });
+    S.insertSendRow({ purpose: 'trade_buy', status: 'failed', ref: A.toLowerCase() });
+    expect((await sendTx(S.buyReq(A, S.hype(0.1)))).status).toBe('simulated');
+    okWorld();
+    S.insertSendRow({ purpose: 'trade_buy', status: 'sent', ref: A.toLowerCase() });
+    expect((await sendTx(S.buyReq(A, S.hype(0.1)))).reason).toMatch(/^an earlier trade_buy for this token exists \(sends #1, sent\)/);
+  });
+
+  it('refuses a buy while an open position holds the token', async () => {
+    S.insertPosition({ token: A, costWei: S.hype(0.1), tokens: 1n });
+    expect((await sendTx(S.buyReq(A, S.hype(0.1)))).reason).toBe('an open position already holds this token: one position per token');
+  });
+
+  it('a trade without a ref is refused (the per-token checks need it)', async () => {
+    const req = { ...S.buyReq(A, S.hype(0.1)), ref: undefined };
+    expect((await sendTx(req)).reason).toBe('a trade needs ref = the token it swaps');
+  });
+});
+
+describe('H1: never sell at a loss, second layer in the send function', () => {
+  // Position: 0.4 HYPE for the tokens 0.4 HYPE buys (entry ~2% fee in, ~2% out on the fake pool).
+  function position(): { id: number; tokens: bigint } {
+    const tokens = S.market.quote(A, true, S.hype(0.4));
+    return { id: S.insertPosition({ token: A, costWei: S.hype(0.4), tokens }), tokens };
+  }
+  const basis = (id: number, tokens: bigint, cost = S.hype(0.4)) => ({ positionId: id, costWei: cost, tokensBought: tokens });
+
+  it('a trade_sell without the cost basis is refused while neverSellAtLoss is on', async () => {
+    okWorld({ risk: { exits: { neverSellAtLoss: true } } });
+    const { tokens } = position();
+    S.market.setPriceMultiple(A, 3);
+    const out = await sendTx(S.sellReq(A, tokens / 2n));
+    expect(out.reason).toBe('never sell at a loss: a trade_sell needs the position cost basis (costBasis)');
+  });
+
+  it('refuses a minAmountOut whose fill minus gas is under the entry value, allows one above it', async () => {
+    okWorld({ risk: { exits: { neverSellAtLoss: true } } });
+    const { id, tokens } = position();
+    S.market.setPriceMultiple(A, 1.0); // the sell quote is under entry (fees both ways)
+    const under = await sendTx({ ...S.sellReq(A, tokens), costBasis: basis(id, tokens) });
+    expect(under.status).toBe('refused');
+    expect(under.reason).toMatch(/^never sell at a loss: minAmountOut .* minus gas .* HYPE is under the entry value 0\.4 HYPE of the tokens sold$/);
+    S.market.setPriceMultiple(A, 1.2);
+    expect((await sendTx({ ...S.sellReq(A, tokens), costBasis: basis(id, tokens) })).status).toBe('simulated');
+  });
+
+  it('a caller cannot loosen the check: the stricter of the request and the position row is used', async () => {
+    okWorld({ risk: { exits: { neverSellAtLoss: true } } });
+    const { id, tokens } = position();
+    S.market.setPriceMultiple(A, 1.0);
+    const lie = await sendTx({ ...S.sellReq(A, tokens), costBasis: basis(id, tokens * 10n, S.hype(0.01)) });
+    expect(lie.reason).toMatch(/^never sell at a loss: minAmountOut .* under the entry value 0\.4 HYPE/);
+  });
+
+  it('refuses an unknown, closed or other-token position', async () => {
+    okWorld({ risk: { exits: { neverSellAtLoss: true } } });
+    S.market.setPriceMultiple(A, 3);
+    const tokens = 1000n * S.HYPE;
+    expect((await sendTx({ ...S.sellReq(A, tokens), costBasis: basis(999, tokens) })).reason).toBe('never sell at a loss: position 999 not found');
+    S.market.add(S.TOKEN_B);
+    const other = S.insertPosition({ token: S.TOKEN_B, costWei: S.hype(0.1), tokens });
+    expect((await sendTx({ ...S.sellReq(A, tokens), costBasis: basis(other, tokens) })).reason).toBe(`never sell at a loss: position ${other} holds another token`);
+    const closed = S.insertPosition({ token: A, costWei: S.hype(0.1), tokens, status: 'closed' });
+    expect((await sendTx({ ...S.sellReq(A, tokens), costBasis: basis(closed, tokens) })).reason).toBe(`never sell at a loss: position ${closed} is closed`);
+  });
+
+  it('with neverSellAtLoss off the old behaviour stays (no cost basis needed)', async () => {
+    const { tokens } = position();
+    S.market.setPriceMultiple(A, 0.5);
+    expect((await sendTx(S.sellReq(A, tokens))).status).toBe('simulated');
+  });
+});

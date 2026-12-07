@@ -18,6 +18,9 @@ const RISK_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^no capital recorded/, 'no capital recorded'],
   [/^equity unknown/, 'equity unknown'],
   [/HYPE\/USD price unknown/, 'price unknown'],
+  [/outside the sane range/, 'price not sane'],
+  [/above maxTradeHype/, 'max HYPE per trade'],
+  [/^an open position already holds|^an earlier trade_buy/, 'one buy per token'],
 ];
 
 /** The risk limit a refusal reason names, or null when it is not a risk-limit refusal. */

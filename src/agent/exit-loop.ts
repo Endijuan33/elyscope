@@ -14,9 +14,22 @@
  * that amount fresh, minOut under risk.slippageBps, then sendTx purpose
  * 'trade_sell'. Every executed exit posts publish('exit'). PnL is realized
  * only on close: proceeds - cost.
+ *
+ * Never sell at a loss (exits.neverSellAtLoss, owner rule): besides the
+ * decision's multiple, the sale itself is checked on its final quote, before the
+ * approval and again after it. The worst fill the slippage allows, minus the
+ * expected gas (approve + sell), must cover the entry value of the tokens sold
+ * (amount x cost / tokens bought), or the position is held. minOut is floored at
+ * that value, so the router reverts a fill under it, and sendTx checks it again
+ * from the position row (costBasis).
+ *
+ * Gas: a sale that went through pays its own gas (and its approval's) out of
+ * its proceeds. Every other attempt that cost gas (an approval before a sale
+ * that did not happen, a reverted sale) is charged to the position's cost.
  */
 import { formatEther } from 'viem';
 import { fmtAmount } from '../units.js';
+import { publicClient } from '../chain.js';
 import type { Address } from '../config.js';
 import { db, kvGet, kvSet } from '../db.js';
 import { errMsg, logger } from '../log.js';
@@ -38,10 +51,11 @@ import { sendTx, type TxOutcome } from '../sender.js';
 import { isKilled } from '../state.js';
 import type { TickContext } from './context.js';
 import { exitContext } from './exit-post.js';
-import { decideExit, type ExitDecision, type NoQuoteKind, type SellQuote } from './exits.js';
+import { decideExit, type ExitDecision, type ExitRules, type NoQuoteKind, type SellQuote } from './exits.js';
 import { gasFeeWei } from './fills.js';
 import {
   big,
+  chargeGas,
   insertTrade,
   journalSteps,
   openPositionRows,
@@ -84,13 +98,63 @@ function clearExiting(positionId: number): void {
   db().prepare('delete from kv where k = ?').run(exitingKey(positionId));
 }
 
-function readExiting(positionId: number): { kind: ExitDecision['kind']; label: string; reason: string } | null {
+type Exiting = { kind: ExitDecision['kind']; label: string; reason: string };
+
+/** True when the rule behind an exit kind is switched off in config (null). */
+export function exitKindDisabled(kind: ExitDecision['kind'], rules: ExitRules): boolean {
+  switch (kind) {
+    case 'stop_loss':
+      return rules.stopLossPct === null;
+    case 'trailing_stop':
+      return rules.trailingStopPct === null;
+    case 'liquidity_break':
+      return rules.liquidityBreakPct === null;
+    case 'time_stop':
+      return rules.timeStopHours === null;
+    default:
+      return false;
+  }
+}
+
+/** An unfinished exit, or null. One whose rule is now off in config is dropped (never finished). */
+function readExiting(positionId: number, rules: ExitRules): Exiting | null {
+  let e: Exiting | null;
   try {
     const v = kvGet(exitingKey(positionId));
-    return v ? (JSON.parse(v) as { kind: ExitDecision['kind']; label: string; reason: string }) : null;
+    e = v ? (JSON.parse(v) as Exiting) : null;
   } catch {
+    e = null;
+  }
+  if (e && exitKindDisabled(e.kind, rules)) {
+    clearExiting(positionId);
+    log.warn('unfinished exit dropped: its rule is off in config', { positionId, kind: e.kind });
     return null;
   }
+  return e;
+}
+
+/**
+ * On start: drops every unfinished exit (agent:exiting:*) whose rule is now off
+ * in config (stop loss, trailing stop, liquidity break or time stop set to null),
+ * so an exit started under an older config is never finished under the new one.
+ */
+export function clearDisabledExits(rules: ExitRules): number {
+  const rows = db().prepare(`select k, v from kv where k like 'agent:exiting:%'`).all() as Array<{ k: string; v: string }>;
+  let cleared = 0;
+  for (const r of rows) {
+    let kind: ExitDecision['kind'] | 'unreadable';
+    try {
+      kind = (JSON.parse(r.v) as Exiting).kind;
+    } catch {
+      kind = 'unreadable';
+    }
+    if (kind === 'unreadable' || exitKindDisabled(kind, rules)) {
+      db().prepare('delete from kv where k = ?').run(r.k);
+      cleared += 1;
+      log.warn('unfinished exit cleared on start', { key: r.k, kind });
+    }
+  }
+  return cleared;
 }
 
 export function readLastGood(positionId: number): SellQuote | null {
@@ -212,7 +276,11 @@ async function manageOne(row: PositionRow, ctx: TickContext): Promise<ExitOutcom
     },
     ctx.risk.exits,
   );
-  const unfinished = readExiting(p.id);
+  const unfinished = readExiting(p.id, ctx.risk.exits);
+  // An unfinished exit never sells the moonbag share: with exits.moonbagPct > 0 it
+  // sells at most what is left minus that share, then closes keeping the rest.
+  const moonbagPct = ctx.risk.exits.moonbagPct ?? 0;
+  const moonbag = moonbagPct > 0 ? (left * BigInt(Math.round(moonbagPct * 100))) / 10_000n : 0n;
   const raw: ExitDecision = unfinished
     ? {
         ...decided,
@@ -220,10 +288,10 @@ async function manageOne(row: PositionRow, ctx: TickContext): Promise<ExitOutcom
         kind: unfinished.kind,
         label: unfinished.label,
         reason: `finishing the exit started earlier (${unfinished.reason})`,
-        sellTokens: left,
-        full: true,
+        sellTokens: left - moonbag,
+        full: moonbag === 0n,
         tpHit: [],
-        keepMoonbag: false,
+        keepMoonbag: moonbag > 0n,
       }
     : decided;
 
@@ -253,7 +321,7 @@ async function manageOne(row: PositionRow, ctx: TickContext): Promise<ExitOutcom
     return 'hold';
   }
   const r = await executeSell({ ...p, peak_value_wei: d.peakValueWei?.toString() ?? p.peak_value_wei }, meta, info, d, left, ctx);
-  if (r === 'sold') saveLastGood(p.id, d.lastGoodQuote);
+  if (r === 'sold' || r === 'hold') saveLastGood(p.id, d.lastGoodQuote);
   return r;
 }
 
@@ -295,12 +363,48 @@ async function executeSell(
   d: ExitDecision,
   left: bigint,
   ctx: TickContext,
-): Promise<Exclude<ExitOutcome, 'hold'>> {
+): Promise<ExitOutcome> {
   const token = p.token.toLowerCase() as Address;
   const want = d.full || d.sellTokens >= left ? left : d.sellTokens;
   const refuse = (reason: string, data?: Record<string, unknown>): 'refused' => {
     journalExit(p, meta, 'refused', `${d.label}: ${reason}`, ctx.dryRun, { kind: d.kind, ...data });
     return 'refused';
+  };
+  const hold = (reason: string): 'hold' => {
+    journalExit(p, meta, 'hold', `${d.label}: ${reason}`, ctx.dryRun, { kind: d.kind });
+    return 'hold';
+  };
+  /** Live: charges a confirmed or reverted transaction's gas to the position (an attempt that sold nothing). */
+  const charge = async (o: TxOutcome | null): Promise<void> => {
+    if (!o || o.dryRun || !o.txHash || (o.status !== 'confirmed' && o.status !== 'failed')) return;
+    const g = await gasFeeWei(o);
+    if (g === null) log.warn('exit attempt gas unknown: not charged', { positionId: p.id, txHash: o.txHash });
+    else chargeGas(p.id, g);
+  };
+
+  // Never sell at a loss: the cost basis and a gas estimate must be known.
+  const never = ctx.risk.exits.neverSellAtLoss;
+  const cost = big(p.cost_wei);
+  const bought = big(p.tokens_bought);
+  let gasPerTx = 0n;
+  if (never) {
+    if (cost <= 0n || bought <= 0n) return hold('never sell at a loss: the cost basis is unknown, holding');
+    try {
+      gasPerTx = (await publicClient.getGasPrice()) * AGENT_PARAMS.gasUnitsPerTx;
+    } catch (e) {
+      return hold(`never sell at a loss: gas price unknown (${errMsg(e)}), cannot check the sale covers entry after gas: holding`);
+    }
+  }
+  /** Least HYPE this sale may return: the entry value of the tokens plus the gas of `txs` transactions. */
+  const floorOf = (amount: bigint, txs: bigint): bigint => (amount * cost + bought - 1n) / bought + gasPerTx * txs;
+  /** Null when the worst allowed fill minus gas covers entry; else why the sale is held. */
+  const atLoss = (amount: bigint, quoted: bigint, txs: bigint): string | null => {
+    if (!never) return null;
+    const worst = minOut(quoted, ctx.risk.slippageBps);
+    const gas = gasPerTx * txs;
+    const entry = floorOf(amount, 0n);
+    if (worst - gas >= entry) return null;
+    return `never sell at a loss: the worst allowed fill ${say(worst)} HYPE minus gas ${say(gas)} HYPE is under the entry value ${say(entry)} HYPE of ${say(amount)} tokens, holding`;
   };
 
   // 1. How much the pool takes right now.
@@ -316,11 +420,17 @@ async function executeSell(
   } catch {
     allowance = null;
   }
+  const needsApprove = allowance === null || allowance < amount;
+  const txs = needsApprove ? 2n : 1n;
+  // Checked before the approval too, so no approval gas is spent on a sale that would be held.
+  const early = atLoss(amount, size.quoted, txs);
+  if (early) return hold(early);
   let approveOut: TxOutcome | null = null;
-  if (allowance === null || allowance < amount) {
+  if (needsApprove) {
     const ap = buildApprove(token, MONTRA.LaunchRouter, left);
     const { out, error } = await send({ role: 'AGENT', purpose: 'approve', to: ap.to, data: ap.data, value: ap.value, ref: token });
     if (!out) return refuse(`approve error: ${error}`);
+    await charge(out); // the approval's gas is a cost of the position whether or not the sale follows
     if (!out.ok) return refuse(`approve refused: ${out.reason ?? out.status}`, { sendId: out.sendId });
     approveOut = out;
   }
@@ -336,7 +446,14 @@ async function executeSell(
       return refuse(`sell quote unknown after the approval (${errMsg(e)}): retry next loop`);
     }
   }
-  const min = minOut(quoted, ctx.risk.slippageBps);
+  const late = atLoss(amount, quoted, txs);
+  if (late) return hold(late);
+  let min = minOut(quoted, ctx.risk.slippageBps);
+  if (never) {
+    // The chain itself refuses a fill under entry + gas.
+    const floor = floorOf(amount, txs);
+    if (floor > min) min = floor;
+  }
   const deadline = deadlineIn(AGENT_PARAMS.deadlineSec);
   const tx = buildSell(info, amount, min, ctx.agent, deadline);
   const wouldBe = {
@@ -348,11 +465,18 @@ async function executeSell(
     deadline: deadline.toString(),
   };
   const label = partOfExit ? `${d.label} (part: the pool took ${say(amount)} of ${say(left)} tokens)` : (d.label ?? 'exit');
-  const { out, error } = await send({ role: 'AGENT', purpose: 'trade_sell', to: tx.to, data: tx.data, value: tx.value, ref: token });
+  const { out, error } = await send({
+    role: 'AGENT',
+    purpose: 'trade_sell',
+    to: tx.to,
+    data: tx.data,
+    value: tx.value,
+    ref: token,
+    costBasis: { positionId: p.id, costWei: cost, tokensBought: bought },
+  });
   if (!out) return refuse(`sell error: ${error}`, wouldBe);
   if (out.status === 'sent') {
     // Left this machine, no receipt yet: pending, never sent again. src/agent/pending.ts settles it.
-    const apGas = approveOut && !approveOut.dryRun ? await gasFeeWei(approveOut) : 0n;
     const tradeId = insertTrade({
       positionId: p.id,
       token,
@@ -378,7 +502,8 @@ async function executeSell(
       tpHit: d.tpHit,
       peakValueWei: d.peakValueWei === null ? null : d.peakValueWei.toString(),
       partOfExit,
-      approveGasWei: apGas === null ? null : apGas.toString(),
+      // The approval's gas was already charged to the position above.
+      approveGasWei: null,
     });
     journalExit(
       p,
@@ -393,6 +518,7 @@ async function executeSell(
   }
   if (!out.ok) {
     if (out.status === 'failed') {
+      await charge(out); // a reverted sale still paid its gas
       insertTrade({
         positionId: p.id,
         token,
@@ -417,10 +543,10 @@ async function executeSell(
   let gasWei: bigint | null = null;
   let gasNote: string | null = null;
   if (!out.dryRun) {
+    // The approval's gas was charged to the position when it confirmed: only the sale's own gas here.
     const sellGas = await gasFeeWei(out);
-    const apGas = approveOut && !approveOut.dryRun ? await gasFeeWei(approveOut) : 0n;
-    if (sellGas === null || apGas === null) gasNote = 'gas fee unknown: proceeds are before gas';
-    gasWei = (sellGas ?? 0n) + (apGas ?? 0n);
+    if (sellGas === null) gasNote = 'gas fee unknown: proceeds are before gas';
+    gasWei = sellGas ?? 0n;
   }
   const rec = recordSell({
     position: p,
@@ -448,8 +574,8 @@ async function executeSell(
     db().prepare('delete from kv where k in (?, ?)').run(exitingKey(p.id), lastGoodKey(p.id));
   }
 
-  const cost = big(rec.position.cost_wei);
-  const pnl = rec.closed ? big(rec.position.proceeds_wei) - cost : null;
+  const finalCost = big(rec.position.cost_wei);
+  const pnl = rec.closed ? big(rec.position.proceeds_wei) - finalCost : null;
   const payload: ExitPayload = {
     positionId: p.id,
     token,
@@ -458,7 +584,7 @@ async function executeSell(
     soldTokens: fmt(amount),
     proceedsHype: amountOut === null ? null : fmt(amountOut),
     pnlHype: pnl === null ? null : fmt(pnl),
-    pnlPct: pnl === null || cost <= 0n ? null : Number((pnl * 1_000_000n) / cost) / 10_000,
+    pnlPct: pnl === null || finalCost <= 0n ? null : Number((pnl * 1_000_000n) / finalCost) / 10_000,
     txHash: out.txHash ?? null,
     dryRun: out.dryRun,
     ...exitContext({

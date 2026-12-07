@@ -18,16 +18,28 @@
  *      settlements and launches; sells stay allowed.
  *   5. trade_buy: signal gate (on-chain PASS, min score, builder verdict
  *      stored, red_flag never, none/unknown only with buyWithoutGithub and a
- *      smaller size, weak smaller), the call posted first, open positions,
- *      trades per day, daily loss stop, drawdown stop (trips KILL), and the
- *      USD size cap converted to HYPE with a logged price source.
+ *      smaller size, weak smaller), one buy per token (no open position, no
+ *      earlier trade_buy that was not refused or failed), the call posted
+ *      first, open positions, trades per day, daily loss stop, drawdown stop
+ *      (trips KILL), the absolute risk.maxTradeHype cap, a sane HYPE/USD price
+ *      and the USD size cap converted to HYPE with a logged price source.
  *   6. swaps: a fresh quoteExactIn, minAmountOut within the slippage cap,
  *      buyback clip size and price impact.
  *   7. gas reserve: balance after value and gas stays above the reserve.
- *   8. simulation (eth_call) succeeds.
- *   9. it is sent only if DRY_RUN=false at startup AND DRY_RUN=false in .env
+ *   8. trade_sell with exits.neverSellAtLoss: the request carries the
+ *      position's cost basis, and the decoded minAmountOut minus the sale's
+ *      gas covers the entry value of the tokens sold, so the chain itself
+ *      reverts a sale under entry.
+ *   9. simulation (eth_call) succeeds.
+ *  10. it is sent only if DRY_RUN=false at startup AND DRY_RUN=false in .env
  *      right now AND KILL is still absent. Otherwise it is recorded as
  *      'simulated' and nothing leaves the machine.
+ *
+ * Live sending: the transaction is signed locally with an explicit nonce, its
+ * hash is written to the ledger as 'sent' BEFORE it is broadcast, and nothing
+ * that happens after signing is ever recorded as 'refused' (it may be on
+ * chain). reconcilePending() settles 'sent' rows from the chain (src/tx-status.ts)
+ * and blocks the wallet while one could still land.
  */
 import { readFileSync } from 'node:fs';
 import {
@@ -35,6 +47,7 @@ import {
   decodeFunctionData,
   erc20Abi,
   formatEther,
+  keccak256,
   parseEther,
   parseEventLogs,
   type Abi,
@@ -58,10 +71,11 @@ import { errMsg, logger } from './log.js';
 import { feeSplitterAbi, launchFactoryAbi, launchRouterAbi, launchTokenAbi } from './montra/abis/index.js';
 import { MONTRA } from './montra/addresses.js';
 import { decodeSwap, isKnownHook, montraAddresses, NATIVE, quoteExactIn, type SwapArgs } from './montra/core.js';
-import { hypeUsd, type UsdPrice } from './price.js';
+import { hypeUsd, insaneHypeUsd, type UsdPrice } from './price.js';
 import { loadRisk, type Risk } from './risk.js';
 import { isKilled, isPaused, tripKill } from './state.js';
 import { startOfDay } from './time.js';
+import { txFate } from './tx-status.js';
 
 const log = logger('sender');
 
@@ -89,6 +103,13 @@ export interface TxRequest {
   ref?: string;
   /** settle_transfer only: the settlements row this transfer executes. */
   settlementId?: number;
+  /**
+   * trade_sell only, required while exits.neverSellAtLoss is on: the position
+   * the sale belongs to. The send function reads the row itself and uses the
+   * stricter of the row and these values, so a stale or wrong context can only
+   * make the check stricter.
+   */
+  costBasis?: { positionId: number; costWei: bigint; tokensBought: bigint };
 }
 
 export type SendStatus = 'simulated' | 'sent' | 'confirmed' | 'failed' | 'refused';
@@ -176,13 +197,13 @@ function record(
   dryRun: boolean,
   status: SendStatus,
   reason: string | undefined,
-  extra: { usd?: UsdPrice | null; txHash?: Hex; gasUsed?: bigint } = {},
+  extra: { usd?: UsdPrice | null; txHash?: Hex; gasUsed?: bigint; nonce?: number } = {},
 ): number {
   const usdValue = extra.usd ? Number(formatEther(value)) * extra.usd.usd : null;
   const r = db()
     .prepare(
-      `insert into sends (at, role, purpose, to_addr, value_wei, value_usd, usd_source, dry_run, status, reason, tx_hash, gas_used, ref)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `insert into sends (at, role, purpose, to_addr, value_wei, value_usd, usd_source, dry_run, status, reason, tx_hash, gas_used, ref, nonce)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       now(),
@@ -198,6 +219,7 @@ function record(
       extra.txHash ?? null,
       extra.gasUsed?.toString() ?? null,
       req.ref?.toLowerCase() ?? null,
+      extra.nonce ?? null,
     );
   return Number(r.lastInsertRowid);
 }
@@ -247,30 +269,36 @@ async function simulate(from: Address, to: Address, data: Hex, value: bigint, ov
 
 /**
  * Live only: settles this wallet's earlier transactions that are still 'sent'
- * (no receipt seen yet). Returns a refusal reason while one is still pending, so a
- * wallet never stacks a new transaction on top of an unconfirmed one. A 'sent'
- * row with no receipt after 15 minutes is marked failed as dropped.
+ * (no receipt seen yet) from the chain (src/tx-status.ts). Returns a refusal
+ * reason while one could still land or cannot be checked (RPC error), so a
+ * wallet never stacks a new transaction on top of one that may still be mined,
+ * and the same transfer, collect or buy is never sent twice. A row is marked
+ * failed only when the transaction can no longer land (dropped or replaced).
  */
-async function reconcilePending(role: WalletRole): Promise<string | null> {
+async function reconcilePending(role: WalletRole, from: Address): Promise<string | null> {
   const rows = db()
-    .prepare(`select id, tx_hash, at from sends where role = ? and status = 'sent' and dry_run = 0 order by id`)
-    .all(role) as Array<{ id: number; tx_hash: Hex | null; at: number }>;
+    .prepare(`select id, tx_hash, at, nonce from sends where role = ? and status = 'sent' and dry_run = 0 order by id`)
+    .all(role) as Array<{ id: number; tx_hash: Hex | null; at: number; nonce: number | null }>;
   for (const r of rows) {
     if (!r.tx_hash) {
+      // Never written by this code (the hash is recorded before the broadcast); an old row.
       updateRecord(r.id, 'failed', 'sent row without a hash');
       continue;
     }
-    try {
-      const receipt = await publicClient.getTransactionReceipt({ hash: r.tx_hash });
-      if (receipt.status === 'success') updateRecord(r.id, 'confirmed', undefined, receipt.gasUsed);
-      else updateRecord(r.id, 'failed', 'reverted on chain', receipt.gasUsed);
-    } catch {
-      if (now() - r.at > 900) {
-        updateRecord(r.id, 'failed', 'no receipt after 15 minutes: treated as dropped, verify on the explorer');
-        log.error('pending transaction treated as dropped', { role, txHash: r.tx_hash });
-      } else {
-        return `an earlier ${role} transaction (${r.tx_hash}) is not confirmed yet`;
-      }
+    const fate = await txFate({ hash: r.tx_hash, from, nonce: r.nonce, sentAt: r.at, now: now() });
+    switch (fate.state) {
+      case 'mined':
+        if (fate.receipt.status === 'success') updateRecord(r.id, 'confirmed', undefined, fate.receipt.gasUsed);
+        else updateRecord(r.id, 'failed', 'reverted on chain', fate.receipt.gasUsed);
+        break;
+      case 'dropped':
+        updateRecord(r.id, 'failed', `dropped: ${fate.reason}`);
+        log.error('pending transaction dropped', { role, txHash: r.tx_hash, reason: fate.reason });
+        break;
+      case 'pending':
+        return `an earlier ${role} transaction (${r.tx_hash}) is not confirmed yet (${fate.reason})`;
+      case 'unknown':
+        return `an earlier ${role} transaction (${r.tx_hash}) cannot be checked (${fate.reason}): nothing new is sent until it is known`;
     }
   }
   return null;
@@ -281,6 +309,11 @@ async function reconcilePending(role: WalletRole): Promise<string | null> {
 
 const chains = new Map<WalletRole, Promise<void>>();
 
+/** A lock row not refreshed for this long belongs to a dead process and may be taken over. */
+const LOCK_STALE_SEC = 300;
+/** The holder refreshes its lock row this often, so a slow send is never taken over. */
+const LOCK_HEARTBEAT_MS = 30_000;
+
 function tryDbLock(role: WalletRole): boolean {
   const t = now();
   const res = db()
@@ -288,8 +321,13 @@ function tryDbLock(role: WalletRole): boolean {
       `insert into kv (k, v, updated_at) values (?, ?, ?)
        on conflict(k) do update set v = excluded.v, updated_at = excluded.updated_at where kv.updated_at < ?`,
     )
-    .run(`lock:${role}`, String(process.pid), t, t - 300);
+    .run(`lock:${role}`, String(process.pid), t, t - LOCK_STALE_SEC);
   return res.changes === 1;
+}
+
+/** Refreshes this process's lock row. False when the row is no longer ours. */
+function refreshDbLock(role: WalletRole): boolean {
+  return db().prepare('update kv set updated_at = ? where k = ? and v = ?').run(now(), `lock:${role}`, String(process.pid)).changes === 1;
 }
 
 async function withRoleLock<T>(role: WalletRole, fn: () => Promise<T>): Promise<T> {
@@ -307,9 +345,19 @@ async function withRoleLock<T>(role: WalletRole, fn: () => Promise<T>): Promise<
       if (Date.now() > deadline) throw new Error(`could not acquire the ${role} send lock`);
       await new Promise((r) => setTimeout(r, 250));
     }
+    // Heartbeat: jobs and the agent both send from AGENT; a slow send must keep its lock.
+    const beat = setInterval(() => {
+      try {
+        if (!refreshDbLock(role)) log.error('send lock lost while held', { role });
+      } catch (e) {
+        log.error('send lock refresh failed', { role, error: errMsg(e) });
+      }
+    }, LOCK_HEARTBEAT_MS);
+    beat.unref?.();
     try {
       return await fn();
     } finally {
+      clearInterval(beat);
       try {
         db().prepare('delete from kv where k = ? and v = ?').run(`lock:${role}`, String(process.pid));
       } catch (e) {
@@ -346,8 +394,9 @@ async function checkSwap(req: TxRequest, from: Address, value: bigint, data: Hex
   if ((req.purpose === 'trade_buy' || req.purpose === 'trade_sell') && eq(token, config.token)) {
     return no('the agent never trades the project token');
   }
-  if (req.ref && (req.purpose === 'trade_buy' || req.purpose === 'trade_sell') && !eq(req.ref, token)) {
-    return no('ref does not match the swapped token');
+  if (req.purpose === 'trade_buy' || req.purpose === 'trade_sell') {
+    if (!req.ref) return no('a trade needs ref = the token it swaps');
+    if (!eq(req.ref, token)) return no('ref does not match the swapped token');
   }
   const t = BigInt(now());
   if (s.deadline < t || s.deadline > t + 1800n) return no('deadline must be within the next 30 minutes');
@@ -427,6 +476,9 @@ async function checkTradeBuy(swap: SwapArgs, value: bigint, risk: Risk, dryRun: 
     .get(token, now() - risk.callMaxAgeSec);
   if (!call) return no(dryRun ? 'no call post recorded yet: the call goes out first' : 'no live call post: the call must go out before the buy');
 
+  const maxHypeWei = parseEther(String(risk.maxTradeHype));
+  if (value > maxHypeWei) return no(`size ${formatEther(value)} HYPE above maxTradeHype (${risk.maxTradeHype} HYPE)`);
+
   if (openPositionCount(dryRun) >= risk.maxOpenPositions) return no(`max open positions (${risk.maxOpenPositions}) reached`);
   const dayStart = startOfDay(risk.timezone);
   const buysToday = (
@@ -438,8 +490,21 @@ async function checkTradeBuy(swap: SwapArgs, value: bigint, risk: Risk, dryRun: 
   ).n;
   if (buysToday >= risk.maxTradesPerDay) return no(`max trades per day (${risk.maxTradesPerDay}) reached`);
 
+  // One buy per token: never a second buy while a position holds it or an earlier buy could have filled.
+  const flag = dryRun ? 1 : 0;
+  if (db().prepare(`select 1 from positions where token = ? and dry_run = ? and status = 'open' limit 1`).get(token, flag)) {
+    return no('an open position already holds this token: one position per token');
+  }
+  const earlier = db()
+    .prepare(
+      `select id, status from sends where purpose = 'trade_buy' and ref = ? and dry_run = ? and status in ('simulated','sent','confirmed') order by id limit 1`,
+    )
+    .get(token, flag) as { id: number; status: string } | undefined;
+  if (earlier) return no(`an earlier trade_buy for this token exists (sends #${earlier.id}, ${earlier.status}): never buy a token twice`);
+
   const price = await hypeUsd();
-  if (!price) return no('HYPE/USD price unknown: USD limits cannot be applied');
+  const badPrice = insaneHypeUsd(price);
+  if (badPrice || !price) return no(badPrice ?? 'HYPE/USD price unknown: USD limits cannot be applied');
   const toUsd = (wei: bigint): number => Number(formatEther(wei)) * price.usd;
 
   const pnlTodayUsd = toUsd(realizedPnlWeiSince(dayStart, dryRun));
@@ -466,6 +531,53 @@ async function checkTradeBuy(swap: SwapArgs, value: bigint, risk: Risk, dryRun: 
     );
   }
   return { ok: true, usd: price, note: `size cap ${sizePct}% (${sig.builder_verdict}), price ${price.usd} from ${price.source}` };
+}
+
+interface BasisRow {
+  token: string;
+  status: string;
+  cost_wei: string;
+  tokens_bought: string;
+}
+
+const toBigOrNull = (v: string): bigint | null => {
+  try {
+    return BigInt(v);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * trade_sell under exits.neverSellAtLoss (owner rule: never ever sell at a loss):
+ * the decoded minAmountOut minus this sale's gas must cover the entry value of
+ * the tokens sold, amountIn x cost / tokensBought (rounded up). The router then
+ * reverts any fill under entry. The cost basis comes from the request AND the
+ * positions row; the stricter of the two is used.
+ */
+function checkSellCostBasis(req: TxRequest, swap: SwapArgs, gasCost: bigint, risk: Risk): Verdict {
+  if (!risk.exits.neverSellAtLoss) return { ok: true };
+  const cb = req.costBasis;
+  if (!cb) return no('never sell at a loss: a trade_sell needs the position cost basis (costBasis)');
+  const row = db().prepare('select token, status, cost_wei, tokens_bought from positions where id = ?').get(cb.positionId) as
+    | BasisRow
+    | undefined;
+  if (!row) return no(`never sell at a loss: position ${cb.positionId} not found`);
+  if (!eq(row.token, swap.key.currency1)) return no(`never sell at a loss: position ${cb.positionId} holds another token`);
+  if (row.status !== 'open') return no(`never sell at a loss: position ${cb.positionId} is ${row.status}`);
+  const rowCost = toBigOrNull(row.cost_wei);
+  const rowBought = toBigOrNull(row.tokens_bought);
+  if (rowCost === null || rowBought === null) return no('never sell at a loss: the cost basis on the position row is unreadable');
+  const cost = cb.costWei > rowCost ? cb.costWei : rowCost;
+  const bought = cb.tokensBought < rowBought ? cb.tokensBought : rowBought;
+  if (cost <= 0n || bought <= 0n) return no('never sell at a loss: cost basis unknown');
+  const entry = (swap.amountIn * cost + bought - 1n) / bought;
+  if (swap.minAmountOut - gasCost < entry) {
+    return no(
+      `never sell at a loss: minAmountOut ${formatEther(swap.minAmountOut)} minus gas ${formatEther(gasCost)} HYPE is under the entry value ${formatEther(entry)} HYPE of the tokens sold`,
+    );
+  }
+  return { ok: true };
 }
 
 interface SettlementRow {
@@ -601,6 +713,8 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
   const data: Hex = req.data && req.data.length > 2 ? req.data : '0x';
   const dryRun = !liveAllowedNow();
   let usd: UsdPrice | null | undefined;
+  /** Set once a signed transaction is recorded: from then on nothing is 'refused'. */
+  let sent: { sendId: number; txHash: Hex } | null = null;
 
   const refuse = (reason: string): TxOutcome => {
     const sendId = record(req, value, dryRun, 'refused', reason, { usd });
@@ -619,7 +733,7 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
     const from = config.wallets[req.role];
     if (!from) return refuse(`${req.role}_ADDRESS is not configured`);
     if (!dryRun) {
-      const pending = await reconcilePending(req.role);
+      const pending = await reconcilePending(req.role, from);
       if (pending) return refuse(pending);
     }
 
@@ -646,6 +760,11 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
       gasLimit = DEFAULT_GAS[req.purpose] ?? 400_000n;
     }
     const gasCost = gasLimit * gasPrice;
+    if (req.purpose === 'trade_sell') {
+      if (!rule.swap) return refuse('internal: missing decoded swap');
+      const basis = checkSellCostBasis(req, rule.swap, gasCost, risk);
+      if (!basis.ok) return refuse(basis.reason);
+    }
     const reserve = parseEther(String(risk.gasReserveHype));
     const balance = await walletBalanceWei(req.role, dryRun);
     const paper = dryRun && (req.role === 'AGENT' || req.role === 'BUYBACK');
@@ -693,14 +812,59 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
     const account = privateKeyToAccount(key);
     if (!eq(account.address, from)) return refuse(`the ${req.role} key does not match ${req.role}_ADDRESS`);
     if (isKilled()) return refuse('KILL file appeared before sending');
+    if (!refreshDbLock(req.role)) return refuse(`the ${req.role} send lock is no longer held by this process`);
+
+    // One in-flight transaction per wallet: the nonce is explicit, and nothing is
+    // stacked on a transaction still waiting in the mempool.
+    let nonce: number;
+    try {
+      const [pendingNonce, latestNonce] = await Promise.all([
+        publicClient.getTransactionCount({ address: from, blockTag: 'pending' }),
+        publicClient.getTransactionCount({ address: from, blockTag: 'latest' }),
+      ]);
+      if (pendingNonce !== latestNonce) {
+        return refuse(
+          `the ${req.role} wallet has a transaction waiting in the mempool (pending nonce ${pendingNonce}, mined ${latestNonce}): nothing is stacked on it`,
+        );
+      }
+      nonce = latestNonce;
+    } catch (e) {
+      return refuse(`nonce read failed, nothing was signed: ${errMsg(e)}`);
+    }
+
     const wallet = createWalletClient({ account, chain: elysium, transport });
-    const txHash = await wallet.sendTransaction({
-      to: req.to,
-      data: data === '0x' ? undefined : data,
-      value,
-      gas: (gasLimit * 12n) / 10n,
-    });
-    const sendId = record(req, value, false, 'sent', note, { usd, txHash });
+    let signed: Hex;
+    try {
+      const prepared = await wallet.prepareTransactionRequest({
+        account,
+        chain: elysium,
+        to: req.to,
+        data: data === '0x' ? undefined : data,
+        value,
+        gas: (gasLimit * 12n) / 10n,
+        nonce,
+      });
+      signed = await wallet.signTransaction(prepared);
+    } catch (e) {
+      return refuse(`signing failed, nothing was broadcast: ${errMsg(e)}`);
+    }
+    if (isKilled()) return refuse('KILL file appeared before sending');
+
+    // The hash is known before the broadcast: the 'sent' row exists before anything
+    // can reach the chain, so a crash from here on still leaves a row to reconcile.
+    const txHash = keccak256(signed);
+    const sendId = record(req, value, false, 'sent', note, { usd, txHash, nonce });
+    sent = { sendId, txHash };
+    log.info('sending', { role: req.role, purpose: req.purpose, ref: req.ref, txHash, nonce });
+    try {
+      await wallet.sendRawTransaction({ serializedTransaction: signed });
+    } catch (e) {
+      // "already known", "nonce too low", a timeout: the transaction may be on chain all
+      // the same. Never 'refused': the row stays 'sent' and reconcilePending() settles it.
+      const reason = `broadcast error (${errMsg(e)}): ${txHash} may still be on chain, it stays 'sent' until reconciled`;
+      log.error('broadcast error', { role: req.role, purpose: req.purpose, ref: req.ref, txHash, error: errMsg(e) });
+      return { ok: false, status: 'sent', dryRun: false, reason, txHash, sendId, quoted, usd };
+    }
     log.info('sent', { role: req.role, purpose: req.purpose, ref: req.ref, txHash });
     let receipt: Awaited<ReturnType<typeof publicClient.waitForTransactionReceipt>>;
     try {
@@ -720,8 +884,9 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
     updateRecord(sendId, 'confirmed', undefined, receipt.gasUsed);
     let amountOut: bigint | undefined;
     if (SWAPS.has(req.purpose)) {
-      const swapped = parseEventLogs({ abi: launchRouterAbi, logs: receipt.logs, eventName: 'Swapped' }).find((l) =>
-        eq(l.args.recipient, from),
+      // Only the pinned LaunchRouter's own Swapped event counts (any contract can emit one).
+      const swapped = parseEventLogs({ abi: launchRouterAbi, logs: receipt.logs, eventName: 'Swapped' }).find(
+        (l) => eq(l.address, MONTRA.LaunchRouter) && eq(l.args.recipient, from),
       );
       amountOut = swapped?.args.amountOut;
     }
@@ -739,6 +904,12 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
       usd,
     };
   } catch (e) {
+    if (sent) {
+      // Signed and recorded: it may be on chain. Never 'refused'; reconcilePending() settles it.
+      const reason = `error after signing (${errMsg(e)}): ${sent.txHash} may be on chain, it stays 'sent' until reconciled`;
+      log.error('error after signing', { role: req.role, purpose: req.purpose, ref: req.ref, txHash: sent.txHash, error: errMsg(e) });
+      return { ok: false, status: 'sent', dryRun: false, reason, txHash: sent.txHash, sendId: sent.sendId, usd };
+    }
     return refuse(`error: ${errMsg(e)}`);
   }
 }

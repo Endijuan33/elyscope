@@ -1,5 +1,6 @@
 {
   "maxTradeUsd": 10,
+  "maxTradeHype": 0.2,
   "maxOpenPositions": 3,
   "maxTradesPerDay": 10,
   "dailyLossStopUsd": -10,

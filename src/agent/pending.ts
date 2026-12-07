@@ -9,24 +9,29 @@
  * Each live loop settles them here from the receipt, read-only:
  *   confirmed  tokens / HYPE from the Swapped event, gas from the receipt
  *   reverted   a buy becomes a void position whose only cost is its gas; a
- *              sale is dropped and the position is managed again
- *   no receipt after 15 minutes (or the send function marked it failed):
- *              dropped, like a revert but with no gas to count
+ *              sale is dropped, its gas (and its approval's) is charged to the
+ *              position, and the position is managed again
+ *   dropped    only when the chain says it can no longer land (src/tx-status.ts:
+ *              its nonce was used by another transaction, or the node has not
+ *              known it for 15 minutes and the nonce is unused). A buy is voided
+ *              only when the wallet also holds none of the token. An RPC error
+ *              is never read as "dropped": the trade stays pending.
  * Nothing unknown is recorded as 0.
  */
 import { formatEther, parseEventLogs, type Hex, type TransactionReceipt } from 'viem';
 import { fmtAmount } from '../units.js';
-import { publicClient } from '../chain.js';
 import type { Address } from '../config.js';
 import { db, kvGet, kvSet } from '../db.js';
 import { errMsg, logger } from '../log.js';
 import { launchRouterAbi } from '../montra/abis/index.js';
+import { MONTRA } from '../montra/addresses.js';
 import { tokenBalance } from '../montra/pool.js';
 import { publish } from '../posting/index.js';
 import type { ExitPayload } from '../posting/types.js';
 import type { TickContext } from './context.js';
 import { exitContext } from './exit-post.js';
-import { big, getPosition, insertDecision, recordSell, TOKENS_UNKNOWN } from './journal.js';
+import { DROPPED_AFTER_SEC as FATE_DROPPED_AFTER_SEC, txFate } from '../tx-status.js';
+import { big, chargeGas, getPosition, insertDecision, recordSell, TOKENS_UNKNOWN } from './journal.js';
 import { metaOf, signalByToken } from './signals.js';
 
 const log = logger('agent');
@@ -34,8 +39,8 @@ const fmt = (wei: bigint): string => formatEther(wei);
 /** Compact amount for human-readable reasons; payload fields keep exact decimals. */
 const say = (wei: bigint): string => fmtAmount(wei);
 
-/** The send function treats a 'sent' row without a receipt as dropped after this long. */
-export const DROPPED_AFTER_SEC = 900;
+/** A transaction the node does not know is treated as dropped after this long (src/tx-status.ts). */
+export const DROPPED_AFTER_SEC = FATE_DROPPED_AFTER_SEC;
 
 export interface PendingSale {
   tradeId: number;
@@ -110,29 +115,38 @@ async function settleOne(t: TradeRow, ctx: TickContext): Promise<'settled' | 'pe
     await failed(t, null, 'was recorded without a tx hash', ctx);
     return 'settled';
   }
-  let receipt: TransactionReceipt | null = null;
-  try {
-    receipt = await publicClient.getTransactionReceipt({ hash: t.tx_hash as Hex });
-  } catch {
-    receipt = null; // not mined yet, or the RPC failed: unknown, try again next loop
-  }
-  if (!receipt) {
-    const send = db()
-      .prepare(`select status from sends where tx_hash = ? and dry_run = 0 order by id desc limit 1`)
-      .get(t.tx_hash) as { status: string } | undefined;
-    if (send?.status === 'failed' || ctx.now - t.at > DROPPED_AFTER_SEC) {
-      await failed(t, null, 'got no receipt: treated as dropped, verify on the explorer', ctx);
-      return 'settled';
+  const send = db()
+    .prepare(`select nonce from sends where tx_hash = ? and dry_run = 0 order by id desc limit 1`)
+    .get(t.tx_hash) as { nonce: number | null } | undefined;
+  const fate = await txFate({ hash: t.tx_hash as Hex, from: ctx.agent, nonce: send?.nonce ?? null, sentAt: t.at, now: ctx.now });
+  if (fate.state === 'pending' || fate.state === 'unknown') return 'pending'; // it may still land: try again next loop
+  if (fate.state === 'dropped') {
+    if (t.side === 'buy') {
+      // Never void a buy whose tokens may be in the wallet: read the balance first.
+      let bal: bigint | null;
+      try {
+        bal = await tokenBalance(t.token as Address, ctx.agent);
+      } catch {
+        bal = null;
+      }
+      if (bal === null) return 'pending';
+      if (bal > 0n) {
+        log.error('pending buy looks dropped but the wallet holds the token: review by hand', { tradeId: t.id, txHash: t.tx_hash });
+        return 'pending';
+      }
     }
-    return 'pending';
+    await failed(t, null, `got no receipt and can no longer land (${fate.reason})`, ctx);
+    return 'settled';
   }
+  const receipt: TransactionReceipt = fate.receipt;
   const gas = receipt.gasUsed * receipt.effectiveGasPrice;
   if (receipt.status !== 'success') {
     await failed(t, gas, 'reverted on chain', ctx);
     return 'settled';
   }
+  // Only the pinned LaunchRouter's own Swapped event counts (any contract can emit one).
   const swapped = parseEventLogs({ abi: launchRouterAbi, logs: receipt.logs, eventName: 'Swapped' }).find(
-    (l) => l.args.recipient.toLowerCase() === ctx.agent.toLowerCase(),
+    (l) => l.address.toLowerCase() === MONTRA.LaunchRouter.toLowerCase() && l.args.recipient.toLowerCase() === ctx.agent.toLowerCase(),
   );
   const out = swapped?.args.amountOut ?? null;
   if (t.side === 'buy') await confirmedBuy(t, out, gas, ctx);
@@ -253,7 +267,12 @@ async function confirmedSell(t: TradeRow, out: bigint | null, gas: bigint, ctx: 
 }
 
 async function failed(t: TradeRow, gas: bigint | null, why: string, ctx: TickContext): Promise<void> {
+  // A failed sale still paid its gas (and its approval's, kept with the pending sale):
+  // charged to the position, so its PnL counts every attempt.
+  const sale = t.side === 'sell' && t.position_id !== null ? readPendingSale(t.position_id) : null;
+  const sellGas = t.side === 'sell' ? (gas ?? 0n) + (sale?.approveGasWei ? big(sale.approveGasWei) : 0n) : 0n;
   db().transaction(() => {
+    if (sellGas > 0n && t.position_id !== null) chargeGas(t.position_id, sellGas);
     db().prepare(`update trades set status = 'failed', reason = ? where id = ?`).run(`the transaction ${why}`, t.id);
     if (t.side === 'buy' && t.position_id !== null) {
       db()
