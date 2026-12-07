@@ -74,9 +74,9 @@ const call: CallPayload = {
 };
 
 describe('signals in POST_DRY_RUN', () => {
-  it('prints the passing samples, records dry_run rows, and never posts the refused token', async () => {
+  it('prints the passing samples with a GitHub link, records dry_run rows, and never posts the others', async () => {
     insertAll();
-    for (const token of [T.good, T.noGithub, T.redFlag, T.unknown]) {
+    for (const token of [T.good, T.unknown]) {
       const r = await publish('signal', token, { token });
       expect(r.posted, token).toBe(true);
       const rows = postRows('signal', token);
@@ -92,11 +92,18 @@ describe('signals in POST_DRY_RUN', () => {
     expect(low.posted).toBe(false);
     expect(low.reason).toContain('below the posting minimum 60');
 
+    // Owner rule: no GitHub link, no signal; a red flag is never a signal.
+    const noGithub = await publish('signal', T.noGithub, { token: T.noGithub });
+    expect(noGithub).toMatchObject({ posted: false, reason: 'no GitHub link: signals need one' });
+    const redFlag = await publish('signal', T.redFlag, { token: T.redFlag });
+    expect(redFlag).toMatchObject({ posted: false, reason: 'builder red flag: never posted as a signal' });
+    expect(postRows('signal', T.noGithub)).toHaveLength(0);
+    expect(postRows('signal', T.redFlag)).toHaveLength(0);
+
     expect(printed).toContain('[POST_DRY_RUN] telegram signal');
     expect(printed).toContain('Signal: Zelysium ($ZELYSIUM)');
     expect(printed).toContain(`View on DexScreener (https://dexscreener.com/elysium/${POOL.good})`);
-    expect(printed).toContain('Builder: no builder evidence');
-    expect(printed).toContain('Builder red flag, score 12/100');
+    expect(printed).not.toContain('Builder: no builder evidence');
     expect(printed).not.toContain('Bundled Coin');
     expect(printed).not.toMatch(DASHES);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -128,16 +135,18 @@ describe('signals in POST_DRY_RUN', () => {
 
   it('respects the hourly limit and the loop stops there', async () => {
     const risk = loadRisk();
-    setRiskOverrideForTest({ ...risk, posting: { ...risk.posting, maxPostsPerHour: 2 } });
+    setRiskOverrideForTest({ ...risk, posting: { ...risk.posting, maxPostsPerHour: 1 } });
     insertAll();
     const pass = await postPendingSignals();
-    expect(pass.posted).toBe(2);
+    expect(pass.posted).toBe(1);
     expect(pass.stoppedBy).toContain('rate limited');
-    const third = await publish('signal', T.unknown, { token: T.unknown });
-    expect(third.posted).toBe(false);
-    expect(third.reason).toContain('rate limited');
+    const first = postRows('signal', T.good).length === 1 ? T.good : T.unknown;
+    const other = first === T.good ? T.unknown : T.good;
+    const second = await publish('signal', other, { token: other });
+    expect(second.posted).toBe(false);
+    expect(second.reason).toContain('rate limited');
     const posted = db().prepare(`select count(*) n from posts where kind = 'signal' and channel = 'telegram'`).get() as { n: number };
-    expect(posted.n).toBe(2);
+    expect(posted.n).toBe(1);
   });
 
   it('the loop picks fresh, unposted, eligible signals only (oldest first)', () => {
@@ -148,7 +157,7 @@ describe('signals in POST_DRY_RUN', () => {
     insertSignal({ ...rows.redFlag, scanned_at: t - SIGNAL_MAX_AGE_SEC - 60, builder_checked_at: t - SIGNAL_MAX_AGE_SEC - 50 });
     insertSignal(rows.refused);
     insertSignal(rows.lowScore);
-    expect(pendingSignals()).toEqual([T.good, T.noGithub]);
+    expect(pendingSignals()).toEqual([T.good]);
   });
 });
 

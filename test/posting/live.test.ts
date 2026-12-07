@@ -187,7 +187,7 @@ describe('publish, sending', () => {
     const xCalls = calls.filter((c) => c.url.includes('api.x.com')).length;
     expect(xCalls).toBe(1);
     calls = [];
-    const r2 = await publish('signal', T.noGithub, { token: T.noGithub });
+    const r2 = await publish('signal', T.unknown, { token: T.unknown });
     expect(r2.posted).toBe(true);
     expect(calls.filter((c) => c.url.includes('api.x.com'))).toHaveLength(0);
   });

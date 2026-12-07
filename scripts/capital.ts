@@ -6,6 +6,7 @@
  *   pnpm capital list
  *   pnpm capital add --type start  --tx 0x...   [--note "..."]
  *   pnpm capital add --type top_up --tx 0x...   [--note "..."]
+ *   add --internal when a bridge or router delivered the HYPE (amount = AGENT's balance change in that block)
  *
  * The amount is read from the transaction (HYPE sent to AGENT_ADDRESS), never
  * typed in. Bookkeeping only: sends nothing, holds no key. Settlement refuses to
@@ -43,10 +44,36 @@ async function add(): Promise<void> {
     publicClient.getTransactionReceipt({ hash }),
   ]);
   if (receipt.status !== 'success') throw new Error('the transaction did not succeed');
-  if (!t.to || t.to.toLowerCase() !== agent.toLowerCase()) {
-    throw new Error(`the transaction does not pay AGENT_ADDRESS (${agent})`);
+  const direct = !!t.to && t.to.toLowerCase() === agent.toLowerCase() && t.value > 0n;
+  let amount: bigint;
+  if (direct) {
+    amount = t.value;
+  } else {
+    // A bridge or router delivers HYPE by an internal transfer: the transaction
+    // itself pays a contract. Only with --internal, and only when this is the one
+    // transaction in its block that touches AGENT, the amount is AGENT's balance
+    // change across that block, read from the chain.
+    if (!process.argv.includes('--internal')) {
+      throw new Error('the transaction does not pay AGENT_ADDRESS directly: if a bridge or router delivered it, add --internal');
+    }
+    const needle = agent.toLowerCase().slice(2);
+    const ser = (x: unknown) => JSON.stringify(x, (_k, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)).toLowerCase();
+    const full = await publicClient.getBlock({ blockNumber: receipt.blockNumber, includeTransactions: true });
+    const touching: string[] = [];
+    for (const other of full.transactions) {
+      const r = other.hash === hash ? receipt : await publicClient.getTransactionReceipt({ hash: other.hash });
+      if ((ser(other) + ser(r.logs)).includes(needle)) touching.push(other.hash);
+    }
+    if (touching.length !== 1 || touching[0]?.toLowerCase() !== hash) {
+      throw new Error(`expected exactly this transaction to touch AGENT in block ${receipt.blockNumber}, found ${touching.length}`);
+    }
+    const [before, after] = await Promise.all([
+      publicClient.getBalance({ address: agent, blockNumber: receipt.blockNumber - 1n }),
+      publicClient.getBalance({ address: agent, blockNumber: receipt.blockNumber }),
+    ]);
+    amount = after - before;
+    if (amount <= 0n) throw new Error('AGENT balance did not grow in that block');
   }
-  if (t.value <= 0n) throw new Error('the transaction carries no HYPE');
   const block = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
   const price = await hypeUsd();
 
@@ -57,13 +84,13 @@ async function add(): Promise<void> {
     .run(
       Number(block.timestamp),
       type,
-      t.value.toString(),
+      amount.toString(),
       price?.usd ?? null,
       hash,
       arg('note') ?? (price ? `usd from ${price.source}` : 'usd unknown'),
     );
-  const usd = price ? ` (about ${(Number(formatEther(t.value)) * price.usd).toFixed(2)} USD at ${price.usd} from ${price.source})` : ' (USD unknown)';
-  console.log(`recorded ${type}: ${formatEther(t.value)} HYPE${usd}`);
+  const usd = price ? ` (about ${(Number(formatEther(amount)) * price.usd).toFixed(2)} USD at ${price.usd} from ${price.source})` : ' (USD unknown)';
+  console.log(`recorded ${type}: ${formatEther(amount)} HYPE${direct ? '' : ' (internal transfer)'}${usd}`);
   console.log(`  ${txUrl(hash)}`);
 }
 

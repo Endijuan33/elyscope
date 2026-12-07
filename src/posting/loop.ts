@@ -3,7 +3,8 @@
  * hands each one to publish('signal'), which re-checks every gate itself.
  *
  * A signal is a candidate when it is an on-chain pass with a score at or above
- * risk.posting.minScore, its builder check is stored, it is fresh (completed in
+ * risk.posting.minScore, its builder check is stored with a GitHub link and no
+ * red flag (owner rule: no GitHub link, no signal), it is fresh (completed in
  * the last SIGNAL_MAX_AGE_SEC, so a backlog never floods the channel after a
  * restart or after POST_DRY_RUN is flipped), and it has no Telegram post in the
  * current posting mode yet. Oldest first; stops at the hourly limit.
@@ -25,6 +26,7 @@ export function pendingSignals(limit = 25, nowSec = now()): string[] {
     .prepare(
       `select s.token from signals s
        where s.onchain_status = 'pass' and s.onchain_score >= ? and s.builder_verdict is not null
+         and s.builder_verdict <> 'red_flag' and coalesce(s.github_url, '') <> ''
          and max(coalesce(s.builder_checked_at, 0), s.scanned_at) >= ?
          and not exists (
            select 1 from posts p where p.kind = 'signal' and p.ref = lower(s.token) and p.channel = 'telegram' and p.dry_run = ?

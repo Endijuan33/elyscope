@@ -129,6 +129,9 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
         return refuse(kind, ref, `on-chain score ${v.onchain.score ?? 'unknown'} below the posting minimum ${minScore}`);
       }
       if (!v.builder.checked) return refuse(kind, ref, 'builder check not stored yet');
+      // Owner rule (2026-12-07): no GitHub link, no signal. A red flag is never posted as a signal.
+      if (!v.builder.githubUrl) return refuse(kind, ref, 'no GitHub link: signals need one');
+      if (v.builder.verdict === 'red_flag') return refuse(kind, ref, 'builder red flag: never posted as a signal');
       msg = formatSignal(v, ctx);
       break;
     }
