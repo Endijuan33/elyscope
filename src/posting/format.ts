@@ -2,31 +2,38 @@
  * Message formatters. Pure functions: same input, same text. Every message is
  * built only from a stored signals row (SignalView) or a typed payload.
  *
- * Telegram gets HTML (parse_mode HTML, every dynamic value escaped). X gets a
- * short plain-text main post with no links at all, and a reply that carries
- * the links. No em dashes or en dashes anywhere, no hype words, no "buy now",
- * no price talk.
+ * Telegram gets HTML (parse_mode HTML, every dynamic value escaped) and, for
+ * every message about a token, URL buttons under it (reply_markup): DexScreener
+ * and Montra, GitHub and the project's X when known, and the live terminal. The
+ * links live in the buttons, not in the text. X gets a short plain-text main
+ * post with no links at all, and a reply that carries the links. No em dashes
+ * or en dashes anywhere, no hype words, no "buy now", no price talk. A number
+ * that is not known is left out (or shown as "unknown"), never guessed.
  */
 import { montraTokenUrl, txUrl } from '../chain.js';
 import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
 import { verdictLabel, type BuilderVerdict, type SignalView } from './signal-view.js';
+import { cleanKeyboard, type InlineButton, type InlineKeyboard } from './telegram.js';
 import {
   cleanLines,
   cleanText,
   defang,
   escapeHtml,
+  fmtAge,
   fmtDecimal,
   fmtInt,
+  fmtMultiple,
   fmtPct,
   fmtUsd,
+  isAddress,
   isTxHash,
   noDashes,
   num,
   safeGithubUrl,
+  safeXUrl,
   shortHex,
   stripLinks,
   tokenLabel,
-  tokenTicker,
   truncate,
   UNKNOWN,
   X_MAX,
@@ -41,12 +48,33 @@ import type {
   SettlementPayload,
 } from './types.js';
 
+/** X footer (signal, call). */
 export const FOOTER = 'Not financial advice. Automated checks, not a guarantee.';
 export const SHORT_FOOTER = 'Not financial advice.';
+/** The short line at the bottom of every public Telegram message. */
+export const TG_FOOTER = 'Public testing. Not financial advice.';
 export const PROJECT_TICKER = '$ESCOPE';
 const TELEGRAM_MAX = 4000;
 const BULLET = String.fromCodePoint(0x2022);
 const WARN = String.fromCodePoint(0x26a0, 0xfe0f);
+/** One small marker in front of each title. */
+const MARK = {
+  signal: String.fromCodePoint(0x1f4e1), // satellite antenna
+  call: String.fromCodePoint(0x1f3af), // direct hit
+  takeProfit: String.fromCodePoint(0x1f4b0), // money bag
+  exit: String.fromCodePoint(0x1f4e4), // outbox tray
+  buyback: String.fromCodePoint(0x1f525), // fire
+  settlement: String.fromCodePoint(0x1f4c5), // calendar
+  recap: String.fromCodePoint(0x1f4ca), // bar chart
+} as const;
+/** Button labels. */
+export const BUTTON = {
+  dexscreener: `${String.fromCodePoint(0x1f4c8)} DexScreener`,
+  montra: 'Montra',
+  github: 'GitHub',
+  x: 'Project on X',
+  terminal: 'Elyscope live terminal',
+} as const;
 
 export interface Formatted {
   /** Telegram HTML (parse_mode HTML). */
@@ -55,6 +83,8 @@ export interface Formatted {
   x: string | null;
   /** X reply that carries the links. Null when there is nothing to link. */
   xReply: string | null;
+  /** Telegram URL buttons under the message (reply_markup). Null when there are none. */
+  buttons: InlineKeyboard | null;
 }
 
 export interface FormatContext {
@@ -145,6 +175,85 @@ export function builderShort(verdict: BuilderVerdict | null, score: number | nul
 }
 
 // ---------------------------------------------------------------------------
+// shared token parts: buttons, facts, builder
+
+/** "owner/repo" of a safe GitHub link, shown as tap-to-copy text (the button carries the link). */
+function repoLine(githubUrl: string | null): string | null {
+  return githubUrl ? `Repo: <code>${e(githubLabel(githubUrl).replace(/^github\.com\//, ''))}</code>` : null;
+}
+
+/** The live terminal page, e.g. https://elyscope.fun/terminal. */
+export function terminalUrl(ctx: FormatContext): string {
+  return `${ctx.siteUrl.replace(/\/+$/, '')}/terminal`;
+}
+
+/** Only https links become buttons; empty rows are dropped. Null when nothing is left. */
+function keyboard(rows: Array<Array<InlineButton | null>>): InlineKeyboard | null {
+  return cleanKeyboard({ inline_keyboard: rows.map((r) => r.filter((b): b is InlineButton => b !== null)) });
+}
+
+const button = (text: string, url: string | null): InlineButton | null => (url ? { text, url } : null);
+
+export interface TokenLinks {
+  token: string;
+  poolId?: string | null;
+  githubUrl?: string | null;
+  xUrl?: string | null;
+}
+
+/**
+ * The URL buttons under every message about a token:
+ * row 1 DexScreener, Montra; row 2 GitHub, X (each only when known); row 3 the live terminal.
+ */
+export function tokenButtons(l: TokenLinks, ctx: FormatContext): InlineKeyboard | null {
+  const token = l.token.toLowerCase();
+  return keyboard([
+    [button(BUTTON.dexscreener, dexscreenerPoolUrl(l.poolId)), button(BUTTON.montra, isAddress(token) ? montraTokenUrl(token) : null)],
+    [button(BUTTON.github, safeGithubUrl(l.githubUrl)), button(BUTTON.x, safeXUrl(l.xUrl))],
+    [button(BUTTON.terminal, terminalUrl(ctx))],
+  ]);
+}
+
+/** Only the live terminal button. */
+function terminalButtons(ctx: FormatContext | undefined): InlineKeyboard | null {
+  return ctx ? keyboard([[button(BUTTON.terminal, terminalUrl(ctx))]]) : null;
+}
+
+interface FactNumbers {
+  holders: number | null;
+  top10Pct: number | null;
+  creatorPct: number | null;
+  liquidityUsd: number | null;
+  liquidityHype: string | null;
+}
+
+/** Telegram lines with the known on-chain facts only; nothing for an unknown value. */
+function factLines(n: FactNumbers | null | undefined): string[] {
+  if (!n) return [];
+  const holders: string[] = [];
+  if (num(n.holders) !== null) holders.push(`Holders ${fmtInt(n.holders)}`);
+  if (num(n.top10Pct) !== null) holders.push(`Top 10 ${fmtPct(n.top10Pct)}`);
+  if (num(n.creatorPct) !== null) holders.push(`Creator ${fmtPct(n.creatorPct)}`);
+  const out: string[] = [];
+  if (holders.length) out.push(e(holders.join(' | ')));
+  if (num(n.liquidityUsd) !== null) out.push(`Liquidity ${e(fmtUsd(n.liquidityUsd))}`);
+  else if (num(n.liquidityHype) !== null) out.push(`Liquidity ${e(fmtDecimal(n.liquidityHype, 2))} HYPE`);
+  return out;
+}
+
+const launchLine = (ageSec: number | null | undefined): string | null =>
+  num(ageSec) === null || (ageSec as number) < 0 ? null : `Launch age: ${e(fmtAge(ageSec))}`;
+
+/** Blocks of lines joined by one empty line; empty blocks are skipped. */
+function blocks(...bs: Array<Array<string | null | undefined>>): string {
+  return bs
+    .map((b) => b.filter((l): l is string => typeof l === 'string' && l.length > 0))
+    .filter((b) => b.length > 0)
+    .map((b) => b.join('\n'))
+    .join('\n\n');
+}
+
+// ---------------------------------------------------------------------------
 // signal
 
 function numbersLine(v: SignalView, html: boolean): string {
@@ -184,32 +293,37 @@ function builderTelegram(b: SignalView['builder']): string[] {
       out.push('<b>Builder: check pending</b>');
   }
   if (b.verdict !== 'none') for (const r of reasons) out.push(`${BULLET} ${t(r)}`);
-  if (b.githubUrl) out.push(`GitHub: ${a(b.githubUrl, githubLabel(b.githubUrl))}`);
+  const repo = repoLine(b.githubUrl);
+  if (repo) out.push(repo);
   return out;
 }
 
-export function formatSignal(v: SignalView, ctx: FormatContext): Formatted {
+/** What the poster adds to a stored signal row: the project's X profile and the launch age. */
+export interface SignalExtras {
+  xUrl?: string | null;
+  launchAgeSec?: number | null;
+}
+
+export function formatSignal(v: SignalView, ctx: FormatContext, extra: SignalExtras = {}): Formatted {
   const label = tokenLabel(v.name, v.symbol, v.token);
   const score = v.onchain.score === null ? UNKNOWN : `${v.onchain.score}/100`;
-  const onchainReasons = v.onchain.reasons.slice(0, 5);
+  const n = v.numbers;
+  // A reason that only repeats a number the facts lines already show is left out.
+  const repeats = (r: string): boolean =>
+    (n.holders !== null && /^\d[\d,]* holders$/i.test(r)) ||
+    (n.top10Pct !== null && /^top 10 hold [\d.]+%$/i.test(r)) ||
+    (n.creatorPct !== null && /^creator holds [\d.]+%$/i.test(r));
+  const onchainReasons = v.onchain.reasons.filter((r) => !repeats(r)).slice(0, 5);
   const dexscreener = dexscreenerPoolUrl(v.poolId);
+  const mcap = num(v.numbers.marketCapUsd) === null ? null : `Market cap at scan: ${e(fmtUsd(v.numbers.marketCapUsd))}`;
 
-  const tg: string[] = [
-    `<b>Signal: ${e(label)}</b>`,
-    `<code>${e(v.token)}</code>`,
-    '',
-    `<b>On-chain: ${e(v.onchain.status)}, score ${e(score)}</b>`,
-    ...onchainReasons.map((r) => `${BULLET} ${t(r)}`),
-    '',
-    ...builderTelegram(v.builder),
-    '',
-    numbersLine(v, true),
-    '',
-    a(montraTokenUrl(v.token), 'View on Montra'),
-    ...(dexscreener ? [a(dexscreener, 'View on DexScreener')] : []),
-    '',
-    `<i>${FOOTER}</i>`,
-  ];
+  const tg = blocks(
+    [`${MARK.signal} <b>Signal: ${e(label)}</b>`, `<code>${e(v.token)}</code>`],
+    [mcap, launchLine(extra.launchAgeSec), ...factLines(v.numbers)],
+    [`<b>On-chain: ${e(v.onchain.status)}, score ${e(score)}</b>`, ...onchainReasons.map((r) => `${BULLET} ${t(r)}`)],
+    builderTelegram(v.builder),
+    [`<i>${TG_FOOTER}</i>`],
+  );
 
   const b = v.builder;
   const firstReason = b.reasons[0] ? cleanText(b.reasons[0], 90) : null;
@@ -235,7 +349,12 @@ export function formatSignal(v: SignalView, ctx: FormatContext): Formatted {
   if (b.githubUrl) reply.push(`GitHub: ${b.githubUrl}`);
   reply.push(`All signals: ${ctx.siteUrl}/signals`);
 
-  return { telegram: finish(tg.join('\n')), x, xReply: noDashes(reply.join('\n')) };
+  return {
+    telegram: finish(tg),
+    x,
+    xReply: noDashes(reply.join('\n')),
+    buttons: tokenButtons({ token: v.token, poolId: v.poolId, githubUrl: b.githubUrl, xUrl: extra.xUrl }, ctx),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -248,22 +367,22 @@ export function formatCall(p: CallPayload, ctx: FormatContext): Formatted {
   const github = safeGithubUrl(p.githubUrl);
   const verdict = p.builderVerdict;
   const entry = num(p.entryMcapUsd ?? null) === null ? null : fmtUsd(p.entryMcapUsd as number);
+  const dexscreener = dexscreenerPoolUrl(p.poolId);
+  const reason = verdict === 'none' ? '' : cleanText(p.builderReason ?? '', 160);
 
-  const tg: string[] = [
-    `<b>Call: the agent is buying ${e(label)}</b>`,
-    `<code>${e(token)}</code>`,
-    '',
-    `Size: ${e(hype(p.sizeHype))} HYPE${e(usd)}`,
-  ];
-  if (entry) tg.push(`Entry market cap: ${e(entry)}`);
-  tg.push(`On-chain score: ${e(String(p.onchainScore))}/100`);
-  if (verdict === 'none') tg.push('Builder: no builder evidence');
-  else if (verdict === 'red_flag') tg.push(`${WARN} <b>Builder red flag${e(builderScore(p.builderScore))}</b>`);
-  else tg.push(`Builder: ${e(verdict)}${e(builderScore(p.builderScore))}`);
-  if (github) tg.push(`GitHub: ${a(github, githubLabel(github))}`);
-  tg.push('', a(montraTokenUrl(token), 'View on Montra'));
-  if (p.dryRun) tg.push('', 'Dry run: simulated trade, no transaction is sent.');
-  tg.push('', `<i>${FOOTER}</i>`);
+  let builderHead: string;
+  if (verdict === 'none') builderHead = '<b>Builder: no builder evidence</b>';
+  else if (verdict === 'red_flag') builderHead = `${WARN} <b>Builder red flag${e(builderScore(p.builderScore))}</b>`;
+  else builderHead = `<b>Builder: ${e(verdict)}${e(builderScore(p.builderScore))}</b>`;
+
+  const tg = blocks(
+    [`${MARK.call} <b>Call: the agent is buying ${e(label)}</b>`, `<code>${e(token)}</code>`],
+    [`Size: ${e(hype(p.sizeHype))} HYPE${e(usd)}`, entry ? `Entry market cap: ${e(entry)}` : null, launchLine(p.launchAgeSec)],
+    [`<b>On-chain score: ${e(String(p.onchainScore))}/100</b>`, ...factLines(p.facts)],
+    [builderHead, reason ? `${BULLET} ${t(reason)}` : null, repoLine(github)],
+    [p.dryRun ? '<i>Dry run: simulated trade, no transaction is sent.</i>' : null],
+    [`<i>${TG_FOOTER}</i>`],
+  );
 
   const x = fitX([
     { text: `Call: the agent is buying ${label}`, drop: 0 },
@@ -276,40 +395,94 @@ export function formatCall(p: CallPayload, ctx: FormatContext): Formatted {
   ]);
 
   const reply = [`Montra: ${montraTokenUrl(token)}`];
+  if (dexscreener) reply.push(`DexScreener: ${dexscreener}`);
   if (github) reply.push(`GitHub: ${github}`);
   reply.push(`Live terminal: ${ctx.siteUrl}`);
 
-  return { telegram: finish(tg.join('\n')), x, xReply: noDashes(reply.join('\n')) };
+  return {
+    telegram: finish(tg),
+    x,
+    xReply: noDashes(reply.join('\n')),
+    buttons: tokenButtons({ token, poolId: p.poolId, githubUrl: github, xUrl: p.xUrl }, ctx),
+  };
 }
 
 // ---------------------------------------------------------------------------
 // exit
 
-export function formatExit(p: ExitPayload): Formatted {
-  const ticker = tokenTicker(p.symbol, p.token.toLowerCase());
-  const reason = cleanText(p.reason, 80) || 'exit';
-  const tg: string[] = [
-    `<b>Exit: ${e(ticker)}, ${t(reason)}</b>`,
-    `Sold ${e(tokens(p.soldTokens))} tokens for ${e(hype(p.proceedsHype))} HYPE`,
-  ];
+const isTakeProfit = (p: ExitPayload): boolean => p.exitKind === 'take_profit' || (!p.exitKind && /^take profit\b/i.test(p.reason));
+
+/** "Took profit at 3.12x: sold the initial + 10%, moonbag kept" from the rule label and the numbers. */
+function takeProfitLine(p: ExitPayload, reason: string): string {
+  const what = /^take profit [\d.]+x \(([^()]+)\)/i.exec(reason)?.[1]?.trim();
+  const at = num(p.multiple ?? null) === null ? '' : ` at ${fmtMultiple(p.multiple)}`;
+  const sold = what ? `sold ${/^\d/.test(what) ? `${what} of the tokens` : what}` : reason;
+  return `Took profit${at}: ${sold}${p.moonbag === true ? ', moonbag kept' : ''}`;
+}
+
+/** "+$0.50" / "-$0.12" from a HYPE decimal string and a USD rate, null when either is unknown. */
+function usdOf(hypeAmount: string | null | undefined, usdPerHype: number | null | undefined): string | null {
+  const h = num(hypeAmount ?? null);
+  const r = num(usdPerHype ?? null);
+  if (h === null || r === null || r <= 0) return null;
+  const v = h * r;
+  // Cents, unless the amount is smaller than a cent.
+  const abs = Math.abs(v);
+  const f = abs >= 1 || abs < 0.01 ? fmtUsd(abs) : `$${abs.toFixed(2)}`;
+  if (f === '$0.00') return f;
+  return `${v > 0 ? '+' : '-'}${f}`;
+}
+
+export function formatExit(p: ExitPayload, ctx?: FormatContext): Formatted {
+  const token = p.token.toLowerCase();
+  const label = tokenLabel(p.name, p.symbol, token);
+  const reason = cleanText(p.reason, 120) || 'exit';
+  const tp = isTakeProfit(p);
+  const closed = p.closed === true || p.pnlHype !== null;
+
+  const head = tp
+    ? [`${MARK.takeProfit} <b>Took profit: ${e(label)}</b>`, `<code>${e(token)}</code>`, t(takeProfitLine(p, reason))]
+    : [`${MARK.exit} <b>Exit: ${e(label)}, ${t(reason)}</b>`, `<code>${e(token)}</code>`];
+
+  const trade: Array<string | null> = [];
+  if (num(p.multiple ?? null) !== null) trade.push(`Multiple vs entry: ${e(fmtMultiple(p.multiple))}`);
+  trade.push(`Sold ${e(tokens(p.soldTokens))} tokens for ${e(hype(p.proceedsHype))} HYPE`);
+  if (p.costHype != null && p.proceedsTotalHype != null) {
+    trade.push(`HYPE in: ${e(hype(p.costHype))} | HYPE out${closed ? '' : ' so far'}: ${e(hype(p.proceedsTotalHype))}`);
+  }
   if (p.pnlHype !== null) {
     const pct = num(p.pnlPct) === null ? '' : ` (${fmtPct(p.pnlPct, 1, true)})`;
-    tg.push(`Realized PnL: ${e(signed(p.pnlHype))} HYPE${e(pct)}`);
+    const usd = usdOf(p.pnlHype, p.usdPerHype);
+    trade.push(`Realized PnL: ${e(signed(p.pnlHype))} HYPE${e(pct)}${usd ? `, about ${e(usd)}` : ''}`);
   }
-  tg.push(`Position #${e(String(p.positionId))}`);
+  if (num(p.mcapUsd ?? null) !== null) trade.push(`Market cap: ${e(fmtUsd(p.mcapUsd))}`);
+  const left = num(p.tokensLeft ?? null);
+  if (left !== null && left > 0) {
+    trade.push(p.moonbag === true ? `Moonbag kept: ${e(tokens(p.tokensLeft))} tokens` : `Tokens left: ${e(tokens(p.tokensLeft))}`);
+  } else if (closed) trade.push('Position closed.');
+
   const tx = txLink(p.txHash);
-  if (tx) tg.push(`Transaction: ${tx}`);
-  if (p.dryRun) tg.push('Dry run: simulated, no transaction was sent.');
-  return { telegram: finish(tg.join('\n')), x: null, xReply: null };
+  const tg = blocks(
+    head,
+    trade,
+    [`Position #${e(String(p.positionId))}${tx ? ` | Transaction: ${tx}` : ''}`, p.dryRun ? '<i>Dry run: simulated, no transaction was sent.</i>' : null],
+    [`<i>${TG_FOOTER}</i>`],
+  );
+  return {
+    telegram: finish(tg),
+    x: null,
+    xReply: null,
+    buttons: ctx ? tokenButtons({ token, poolId: p.poolId, githubUrl: p.githubUrl, xUrl: p.xUrl }, ctx) : null,
+  };
 }
 
 // ---------------------------------------------------------------------------
 // buyback
 
-export function formatBuyback(p: BuybackPayload): Formatted {
+export function formatBuyback(p: BuybackPayload, ctx?: FormatContext): Formatted {
   const title = p.source === 'settlement' ? 'Settlement buyback and burn' : 'Buyback and burn';
   const tg: string[] = [
-    `<b>${title}</b>`,
+    `${MARK.buyback} <b>${title}</b>`,
     `Spent ${e(hype(p.hypeIn))} HYPE, burned ${e(tokens(p.tokensBurned))} ${PROJECT_TICKER}`,
   ];
   const swap = txLink(p.swapTx);
@@ -317,19 +490,20 @@ export function formatBuyback(p: BuybackPayload): Formatted {
   tg.push(`Swap: ${swap ?? (p.dryRun ? 'not sent (dry run)' : UNKNOWN)}`);
   tg.push(`Burn: ${burn ?? (p.dryRun ? 'not sent (dry run)' : UNKNOWN)}`);
   if (p.dryRun) tg.push('Dry run: simulated, no transaction was sent.');
-  return { telegram: finish(tg.join('\n')), x: null, xReply: null };
+  tg.push('', `<i>${TG_FOOTER}</i>`);
+  return { telegram: finish(tg.join('\n')), x: null, xReply: null, buttons: terminalButtons(ctx) };
 }
 
 // ---------------------------------------------------------------------------
 // settlement
 
-export function formatSettlement(p: SettlementPayload, split: SettlementContext): Formatted {
+export function formatSettlement(p: SettlementPayload, split: SettlementContext, ctx?: FormatContext): Formatted {
   const week = cleanText(p.week, 32) || UNKNOWN;
   const reason = cleanText(p.reason, 300);
   const tg: string[] = [];
   if (p.action === 'settle') {
     tg.push(
-      `<b>Weekly settlement, week ${e(week)}</b>`,
+      `${MARK.settlement} <b>Weekly settlement, week ${e(week)}</b>`,
       `Profit above the high-water mark: ${e(hype(p.profitHype))} HYPE`,
       `${split.buybackPct}% buyback and burn: ${e(hype(p.buybackHype))} HYPE`,
       `${split.costsPct}% running costs: ${e(hype(p.costsHype))} HYPE`,
@@ -337,17 +511,18 @@ export function formatSettlement(p: SettlementPayload, split: SettlementContext)
     );
     if (reason) tg.push(t(reason));
   } else if (p.action === 'roll') {
-    tg.push(`<b>Weekly settlement, week ${e(week)}</b>`, 'No payout this week, the profit rolls over to next week.');
+    tg.push(`${MARK.settlement} <b>Weekly settlement, week ${e(week)}</b>`, 'No payout this week, the profit rolls over to next week.');
     if (reason) tg.push(t(reason));
     if (p.profitHype !== null) tg.push(`Profit above the high-water mark so far: ${e(hype(p.profitHype))} HYPE`);
   } else {
-    tg.push(`<b>Weekly settlement, week ${e(week)}: skipped</b>`);
+    tg.push(`${MARK.settlement} <b>Weekly settlement, week ${e(week)}: skipped</b>`);
     if (reason) tg.push(t(reason));
   }
   const links = p.txs.map((t) => txLink(t)).filter((x): x is string => x !== null);
   if (links.length) tg.push(`Transactions: ${links.join(', ')}`);
   if (p.dryRun) tg.push('Dry run: simulated, nothing was moved.');
-  return { telegram: finish(tg.join('\n')), x: null, xReply: null };
+  tg.push('', `<i>${TG_FOOTER}</i>`);
+  return { telegram: finish(tg.join('\n')), x: null, xReply: null, buttons: terminalButtons(ctx) };
 }
 
 // ---------------------------------------------------------------------------
@@ -361,7 +536,7 @@ export function formatRecap(p: RecapPayload, ctx: FormatContext): Formatted {
   const burned = `${tokens(p.burnedWeek)} this week, ${tokens(p.burnedTotal)} in total`;
 
   const tg: string[] = [
-    `<b>Weekly recap, week ${e(week)}</b>`,
+    `${MARK.recap} <b>Weekly recap, week ${e(week)}</b>`,
     `Trades: ${e(fmtInt(p.trades))}, win rate ${e(win)}`,
     `Realized profit: ${e(signed(p.realizedHype))} HYPE${e(usd)}`,
     `Fees in: ${e(hype(p.feesInHype))} HYPE`,
@@ -369,9 +544,7 @@ export function formatRecap(p: RecapPayload, ctx: FormatContext): Formatted {
     `Wallet value: ${e(hype(p.walletValueHype))} HYPE`,
     `Next settlement: ${e(next)}`,
     '',
-    a(ctx.siteUrl, 'Live terminal'),
-    '',
-    `<i>${SHORT_FOOTER}</i>`,
+    `<i>${TG_FOOTER}</i>`,
   ];
 
   const x = fitX([
@@ -385,7 +558,7 @@ export function formatRecap(p: RecapPayload, ctx: FormatContext): Formatted {
     { text: SHORT_FOOTER, drop: 0 },
   ]);
 
-  return { telegram: finish(tg.join('\n')), x, xReply: `Live terminal: ${ctx.siteUrl}` };
+  return { telegram: finish(tg.join('\n')), x, xReply: `Live terminal: ${ctx.siteUrl}`, buttons: terminalButtons(ctx) };
 }
 
 // ---------------------------------------------------------------------------
@@ -395,7 +568,13 @@ export function formatAlert(p: AlertPayload): Formatted {
   const level = p.level === 'warn' ? 'warning' : p.level === 'error' ? 'error' : 'info';
   const msg = cleanLines(p.message, 1500, 20) || '(empty alert)';
   const mark = p.level === 'error' ? `${WARN} ` : '';
-  return { telegram: finish(`${mark}<b>Elyscope alert (${level})</b>\n${e(msg)}`), x: null, xReply: null };
+  return { telegram: finish(`${mark}<b>Elyscope alert (${level})</b>\n${e(msg)}`), x: null, xReply: null, buttons: null };
+}
+
+/** The buttons as one plain line per row, for console prints. */
+export function buttonsToPlain(m: InlineKeyboard | null): string {
+  if (!m) return '';
+  return m.inline_keyboard.map((row) => `[ ${row.map((b) => `${b.text} (${b.url})`).join(' | ')} ]`).join('\n');
 }
 
 /** Plain text of a Telegram HTML message, for console prints. */

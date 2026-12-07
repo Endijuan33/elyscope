@@ -141,6 +141,41 @@ export function safeGithubUrl(u: unknown): string | null {
   return `https://github.com/${m[1]}/${repo}`;
 }
 
+const X_RESERVED = new Set([
+  'i', 'intent', 'home', 'search', 'hashtag', 'share', 'explore', 'settings', 'messages', 'notifications', 'compose', 'login', 'signup', 'tos', 'privacy',
+]);
+const X_HOSTS = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']);
+
+/** https://x.com/<handle> for a well-formed X handle that is not a reserved path, else null. */
+export function xHandleUrl(handle: unknown): string | null {
+  if (typeof handle !== 'string') return null;
+  const h = handle.replace(/^@/, '');
+  if (!/^[A-Za-z0-9_]{1,15}$/.test(h) || X_RESERVED.has(h.toLowerCase())) return null;
+  return `https://x.com/${h}`;
+}
+
+/**
+ * A project's X profile link: only a well-formed https link to x.com or
+ * twitter.com naming one profile ("https://x.com/name", a query or a trailing
+ * slash is fine), normalized to https://x.com/name. Anything else is null.
+ */
+export function safeXUrl(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const s = v.trim();
+  if (!s || s.length > 200 || !/^https:\/\//i.test(s)) return null;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+  if (!X_HOSTS.has(u.hostname.toLowerCase())) return null;
+  const parts = u.pathname.split('/').filter(Boolean);
+  if (parts.length !== 1) return null;
+  return xHandleUrl(parts[0]);
+}
+
 // ---------------------------------------------------------------------------
 // Numbers
 
@@ -235,6 +270,27 @@ export function fmtUsd(v: unknown): string {
 export function fmtInt(v: unknown): string {
   const n = num(v);
   return n === null ? UNKNOWN : fmtDecimal(Math.round(n).toString(), 0);
+}
+
+/** "3.12x" (two decimals, trailing zeros kept short), "unknown" when not a positive number. */
+export function fmtMultiple(v: unknown): string {
+  const n = num(v);
+  if (n === null || n < 0) return UNKNOWN;
+  return `${n >= 100 ? Math.round(n).toString() : n.toFixed(2).replace(/\.?0+$/, '')}x`;
+}
+
+/** An age in seconds for people: "under 1 min", "12 min", "3 h 5 min", "2 d 4 h". "unknown" otherwise. */
+export function fmtAge(sec: unknown): string {
+  const n = num(sec);
+  if (n === null || n < 0) return UNKNOWN;
+  const s = Math.floor(n);
+  if (s < 60) return 'under 1 min';
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  const d = Math.floor(h / 24);
+  return h % 24 ? `${d} d ${h % 24} h` : `${d} d`;
 }
 
 /** X counts every link as this many characters, whatever its real length (t.co). */

@@ -20,6 +20,8 @@ const verdict = z.enum(['ok', 'weak', 'none', 'unknown', 'red_flag']);
  * purpose: a long alert or reason must still go out.
  */
 const text = (max: number) => z.string().max(Math.max(max, 20_000));
+/** An optional context field that never fails the payload: anything invalid reads as null. */
+const soft = <T extends z.ZodTypeAny>(t: T) => t.nullable().optional().catch(null);
 
 const schemas: Record<PostKind, z.ZodTypeAny> = {
   signal: z.object({ token: address }),
@@ -35,6 +37,21 @@ const schemas: Record<PostKind, z.ZodTypeAny> = {
     builderVerdict: verdict,
     githubUrl: text(500).nullable(),
     dryRun: z.boolean(),
+    // Post context (links, stored facts). Never refuses the payload: a bad value
+    // is dropped (the formatter leaves it out), so a link can never block a call.
+    poolId: soft(text(200)),
+    xUrl: soft(text(500)),
+    builderReason: soft(text(500)),
+    launchAgeSec: soft(finite),
+    facts: soft(
+      z.object({
+        holders: finite.nullable().catch(null),
+        top10Pct: finite.nullable().catch(null),
+        creatorPct: finite.nullable().catch(null),
+        liquidityUsd: finite.nullable().catch(null),
+        liquidityHype: decimal.nullable().catch(null),
+      }),
+    ),
   }),
   exit: z.object({
     positionId: z.number().int().nonnegative(),
@@ -47,6 +64,20 @@ const schemas: Record<PostKind, z.ZodTypeAny> = {
     pnlPct: finite.nullable(),
     txHash: txHash.nullable(),
     dryRun: z.boolean(),
+    // Post context: never refuses the payload, a bad value is dropped.
+    name: soft(text(400)),
+    exitKind: soft(text(40)),
+    poolId: soft(text(200)),
+    githubUrl: soft(text(500)),
+    xUrl: soft(text(500)),
+    multiple: soft(finite),
+    costHype: soft(hype),
+    proceedsTotalHype: soft(hype),
+    tokensLeft: soft(decimal),
+    closed: soft(z.boolean()),
+    moonbag: soft(z.boolean()),
+    mcapUsd: soft(finite),
+    usdPerHype: soft(finite),
   }),
   buyback: z.object({
     runId: text(120).min(1),

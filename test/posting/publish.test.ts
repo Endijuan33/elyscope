@@ -103,7 +103,7 @@ describe('signals in POST_DRY_RUN', () => {
 
     expect(printed).toContain('[POST_DRY_RUN] telegram signal');
     expect(printed).toContain('Signal: Zelysium ($ZELYSIUM)');
-    expect(printed).toContain(`View on DexScreener (https://dexscreener.com/elysium/${POOL.good})`);
+    expect(printed).toContain(`DexScreener (https://dexscreener.com/elysium/${POOL.good}) | Montra (https://montramarkets.xyz/token/${T.good})`);
     expect(printed).not.toContain('Builder: no builder evidence');
     expect(printed).not.toContain('Bundled Coin');
     expect(printed).not.toMatch(DASHES);

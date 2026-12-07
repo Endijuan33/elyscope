@@ -37,6 +37,7 @@ import type { ExitPayload } from '../posting/types.js';
 import { sendTx, type TxOutcome } from '../sender.js';
 import { isKilled } from '../state.js';
 import type { TickContext } from './context.js';
+import { exitContext } from './exit-post.js';
 import { decideExit, type ExitDecision, type NoQuoteKind, type SellQuote } from './exits.js';
 import { gasFeeWei } from './fills.js';
 import {
@@ -460,6 +461,17 @@ async function executeSell(
     pnlPct: pnl === null || cost <= 0n ? null : Number((pnl * 1_000_000n) / cost) / 10_000,
     txHash: out.txHash ?? null,
     dryRun: out.dryRun,
+    ...exitContext({
+      token,
+      position: rec.position,
+      closed: rec.closed,
+      tokensSold: amount,
+      amountOut,
+      exitKind: d.kind,
+      usdPerHype: ctx.price?.usd ?? null,
+      poolId: info.poolId,
+      sqrtPriceX96: info.sqrtPriceX96,
+    }),
   };
   try {
     // One post per exit event: a take-profit, each part of an exit and the final exit each post.

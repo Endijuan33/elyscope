@@ -19,13 +19,16 @@
  * - Progress (the last chat id handled) is stored after every message, so a
  *   restart resumes where it stopped. Calls go before anything else.
  * - POST_DRY_RUN: nothing is ever enqueued or sent (publish prints once).
+ * - URL buttons: a post's reply_markup is stored in post_markup next to its
+ *   row and goes with the message to every chat, also after a restart.
  */
 import { randomBytes } from 'node:crypto';
 import { config } from '../config.js';
 import { db, kvGet, kvSet, now } from '../db.js';
 import { errMsg, logger } from '../log.js';
+import { parseMarkup } from './store.js';
 import { activeSubscribersAfter, markBlocked } from './subscribers.js';
-import { botConfigured, sendMessage, TelegramError } from './telegram.js';
+import { botConfigured, sendMessage, TelegramError, type InlineKeyboard } from './telegram.js';
 
 const log = logger('broadcast');
 
@@ -44,7 +47,8 @@ export const DOWN_BACKOFF_MS = 60_000;
 export interface DrainDeps {
   nowMs?: () => number;
   sleep?: (ms: number) => Promise<void>;
-  send?: (chatId: string, html: string) => Promise<unknown>;
+  /** Sends one message with its URL buttons (null: none). Default: sendMessage. */
+  send?: (chatId: string, html: string, replyMarkup: InlineKeyboard | null) => Promise<unknown>;
 }
 
 export interface DrainResult {
@@ -117,13 +121,16 @@ interface PendingBroadcast {
   kind: string;
   ref: string;
   body: string;
+  /** post_markup.reply_markup JSON, null when the post has no buttons. */
+  reply_markup: string | null;
 }
 
 function nextBroadcast(): PendingBroadcast | undefined {
   return db()
     .prepare(
-      `select b.id, b.created_at, b.cursor, p.kind, p.ref, p.body
+      `select b.id, b.created_at, b.cursor, p.kind, p.ref, p.body, m.reply_markup
        from broadcasts b join posts p on p.id = b.post_id
+       left join post_markup m on m.post_id = p.id
        where b.status = 'pending'
        order by case p.kind when 'call' then 0 else 1 end, b.id
        limit 1`,
@@ -168,10 +175,11 @@ async function sendOne(
   chatId: number,
   d: { nowMs: () => number; sleep: (ms: number) => Promise<void>; send: NonNullable<DrainDeps['send']>; pacer: Pacer },
 ): Promise<{ outcome: Outcome; telegramDown: boolean }> {
+  const markup = parseMarkup(b.reply_markup);
   for (let attempt = 0; ; attempt++) {
     await d.pacer.wait(chatId);
     try {
-      await d.send(String(chatId), b.body);
+      await d.send(String(chatId), b.body, markup);
       d.pacer.mark(chatId);
       return { outcome: 'sent', telegramDown: false };
     } catch (err) {
@@ -208,7 +216,9 @@ export async function drainBroadcasts(deps: DrainDeps = {}): Promise<DrainResult
   const nowMs = deps.nowMs ?? Date.now;
   if (nowMs() < downUntilMs) return res;
   const sleep = deps.sleep ?? realSleep;
-  const send = deps.send ?? ((chatId: string, html: string) => sendMessage(chatId, html, { retry429: false }));
+  const send =
+    deps.send ??
+    ((chatId: string, html: string, replyMarkup: InlineKeyboard | null) => sendMessage(chatId, html, { retry429: false, replyMarkup }));
   const pacer = deps.nowMs || deps.sleep ? new Pacer(nowMs, sleep) : defaultPacer;
   const d = { nowMs, sleep, send, pacer };
 

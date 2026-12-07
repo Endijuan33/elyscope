@@ -19,6 +19,7 @@
  */
 import { errMsg, logger } from '../log.js';
 import type { ApiToken } from '../montra/api.js';
+import { safeXUrl } from '../posting/text.js';
 
 const log = logger('live-market');
 
@@ -82,34 +83,8 @@ interface Entry {
 
 const LIST_LIMIT = 100;
 const MAX_ENTRIES = 5_000;
-const X_RESERVED = new Set([
-  'i', 'intent', 'home', 'search', 'hashtag', 'share', 'explore', 'settings', 'messages', 'notifications', 'compose', 'login', 'signup', 'tos', 'privacy',
-]);
-const X_HOSTS = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']);
-
-/**
- * A project's X profile link: only a well-formed https link to x.com or
- * twitter.com naming one profile ("https://x.com/name", a query or a trailing
- * slash is fine), normalized to https://x.com/name. Anything else is null.
- */
-export function safeXUrl(v: unknown): string | null {
-  if (typeof v !== 'string') return null;
-  const s = v.trim();
-  if (!s || s.length > 200 || !/^https:\/\//i.test(s)) return null;
-  let u: URL;
-  try {
-    u = new URL(s);
-  } catch {
-    return null;
-  }
-  if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
-  if (!X_HOSTS.has(u.hostname.toLowerCase())) return null;
-  const parts = u.pathname.split('/').filter(Boolean);
-  if (parts.length !== 1) return null;
-  const handle = parts[0]!;
-  if (!/^[A-Za-z0-9_]{1,15}$/.test(handle) || X_RESERVED.has(handle.toLowerCase())) return null;
-  return `https://x.com/${handle}`;
-}
+/** A project's X profile link, normalized to https://x.com/name (pure, in src/posting/text.ts). */
+export { safeXUrl };
 
 /**
  * Current market cap over the market cap at scan time, to 4 significant

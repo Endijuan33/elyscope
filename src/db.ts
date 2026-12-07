@@ -104,6 +104,12 @@ create table if not exists posts (
 );
 create index if not exists posts_created on posts(created_at);
 
+-- the Telegram URL buttons (reply_markup JSON) of a posts row, sent with it to every chat
+create table if not exists post_markup (
+  post_id integer primary key,           -- posts.id
+  reply_markup text not null
+);
+
 -- public Telegram bot subscribers (/start, /stop): the chat id and dates only, nothing else about a user
 create table if not exists subscribers (
   chat_id integer primary key,

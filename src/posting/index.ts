@@ -37,6 +37,7 @@ import {
   formatRecap,
   formatSettlement,
   formatSignal,
+  buttonsToPlain,
   htmlToPlain,
   type Formatted,
 } from './format.js';
@@ -45,7 +46,8 @@ import { signalView, type SignalRow } from './signal-view.js';
 import { countPostsSince, findPost, recordPost, type Channel } from './store.js';
 import { enqueueBroadcast, kickBroadcasts, resetBroadcastStateForTest, waitForBroadcast } from './broadcast.js';
 import { activeSubscriberCount } from './subscribers.js';
-import { botConfigured, sendMessage } from './telegram.js';
+import { botConfigured, sendMessage, type InlineKeyboard } from './telegram.js';
+import { launchAgeSec, storedTokenFacts } from './token-facts.js';
 import { hasLink, isAddress } from './text.js';
 import type { PayloadByKind, PostKind, PublishResult } from './types.js';
 import { postTweet, xCredentials, XError } from './x.js';
@@ -147,17 +149,18 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
       // Owner rule (2026-12-07): no GitHub link, no signal. A red flag is never posted as a signal.
       if (!v.builder.githubUrl) return refuse(kind, ref, 'no GitHub link: signals need one');
       if (v.builder.verdict === 'red_flag') return refuse(kind, ref, 'builder red flag: never posted as a signal');
-      msg = formatSignal(v, ctx);
+      const facts = storedTokenFacts(ref);
+      msg = formatSignal(v, ctx, { xUrl: facts.xUrl, launchAgeSec: launchAgeSec(facts.launchedAt, now()) });
       break;
     }
     case 'call':
       msg = formatCall(payload as PayloadByKind['call'], ctx);
       break;
     case 'exit':
-      msg = formatExit(payload as PayloadByKind['exit']);
+      msg = formatExit(payload as PayloadByKind['exit'], ctx);
       break;
     case 'buyback':
-      msg = formatBuyback(payload as PayloadByKind['buyback']);
+      msg = formatBuyback(payload as PayloadByKind['buyback'], ctx);
       break;
     case 'settlement': {
       let split = { buybackPct: 60, costsPct: 10, staysPct: 30 };
@@ -167,7 +170,7 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
       } catch (err) {
         return refuse(kind, ref, `risk config invalid: ${errMsg(err)}`, 'warn');
       }
-      msg = formatSettlement(payload as PayloadByKind['settlement'], split);
+      msg = formatSettlement(payload as PayloadByKind['settlement'], split, ctx);
       break;
     }
     case 'recap':
@@ -203,7 +206,10 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
 
   // Telegram first: for a call, its row must exist before the buy can go.
   if (!tgDone) {
-    const r = kind === 'alert' ? await deliverOwner(kind, ref, msg.telegram, dryRun) : await deliverPublic(kind, ref, msg.telegram, dryRun);
+    const r =
+      kind === 'alert'
+        ? await deliverOwner(kind, ref, msg.telegram, dryRun)
+        : await deliverPublic(kind, ref, msg.telegram, msg.buttons, dryRun);
     if (r.ok) {
       if (r.id !== null) postIds.push(r.id);
       if (r.note) failures.push(r.note);
@@ -261,11 +267,12 @@ async function deliverOwner(kind: PostKind, ref: string, html: string, dryRun: b
 }
 
 /**
- * Everything public: the optional extra chat first (best effort), then the row,
- * then the subscriber broadcast in the background. The extra chat never decides
- * whether the post counts.
+ * Everything public: the optional extra chat first (best effort), then the row
+ * (with its URL buttons in post_markup), then the subscriber broadcast in the
+ * background, which sends the same buttons to every chat. The extra chat never
+ * decides whether the post counts.
  */
-async function deliverPublic(kind: PostKind, ref: string, html: string, dryRun: boolean): Promise<Delivery> {
+async function deliverPublic(kind: PostKind, ref: string, html: string, buttons: InlineKeyboard | null, dryRun: boolean): Promise<Delivery> {
   const chat = config.telegram.chatId?.trim() || null;
   if (dryRun) {
     // Printed once for the whole audience, never once per subscriber.
@@ -275,8 +282,9 @@ async function deliverPublic(kind: PostKind, ref: string, html: string, dryRun: 
     } catch {
       // the count is only for the print
     }
-    printPost(kind, ref, 'telegram', chat ? `${audience} and the chat ${chat}` : audience, htmlToPlain(html));
-    const id = recordPost(kind, ref, 'telegram', true, null, html);
+    const plain = [htmlToPlain(html), buttonsToPlain(buttons)].filter(Boolean).join('\n\n');
+    printPost(kind, ref, 'telegram', chat ? `${audience} and the chat ${chat}` : audience, plain);
+    const id = recordPost(kind, ref, 'telegram', true, null, html, buttons);
     return id === null ? { ok: false, reason: 'duplicate' } : { ok: true, id };
   }
   if (!botConfigured()) return { ok: false, reason: 'telegram bot not configured' };
@@ -288,7 +296,7 @@ async function deliverPublic(kind: PostKind, ref: string, html: string, dryRun: 
       note = 'telegram chat: backing off after errors, skipped';
     } else {
       try {
-        messageId = (await sendMessage(chat, html)).messageId;
+        messageId = (await sendMessage(chat, html, { replyMarkup: buttons })).messageId;
         tgFailures = 0;
         tgBlockedUntil = 0;
       } catch (err) {
@@ -299,7 +307,7 @@ async function deliverPublic(kind: PostKind, ref: string, html: string, dryRun: 
     }
   }
 
-  const id = recordPost(kind, ref, 'telegram', false, messageId, html);
+  const id = recordPost(kind, ref, 'telegram', false, messageId, html, buttons);
   if (id === null) return { ok: false, reason: 'duplicate' };
   enqueueBroadcast(id);
   log.info('posted', { kind, ref, channel: 'telegram', messageId, broadcast: 'queued' });

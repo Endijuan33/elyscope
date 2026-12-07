@@ -87,18 +87,65 @@ async function call<T>(method: string, body: Record<string, unknown>, timeoutMs:
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/** One inline keyboard URL button. */
+export interface InlineButton {
+  text: string;
+  url: string;
+}
+
+/** Telegram reply_markup with URL buttons only: rows of buttons, top to bottom. */
+export interface InlineKeyboard {
+  inline_keyboard: InlineButton[][];
+}
+
 /**
- * Sends one HTML message. Retries once after a short 429 wait, unless
+ * A reply_markup that is safe to send: https URL buttons with a short label,
+ * empty rows dropped. Null when nothing is left (the message goes without buttons).
+ */
+export function cleanKeyboard(m: unknown): InlineKeyboard | null {
+  const rows = m && typeof m === 'object' ? (m as { inline_keyboard?: unknown }).inline_keyboard : null;
+  if (!Array.isArray(rows)) return null;
+  const out: InlineButton[][] = [];
+  for (const row of rows.slice(0, 8)) {
+    if (!Array.isArray(row)) continue;
+    const r = row
+      .filter(
+        (b): b is InlineButton =>
+          !!b &&
+          typeof b === 'object' &&
+          typeof (b as InlineButton).text === 'string' &&
+          (b as InlineButton).text.trim().length > 0 &&
+          (b as InlineButton).text.length <= 64 &&
+          typeof (b as InlineButton).url === 'string' &&
+          /^https:\/\/[^\s"<>]+$/.test((b as InlineButton).url) &&
+          (b as InlineButton).url.length <= 512,
+      )
+      .slice(0, 4)
+      .map((b) => ({ text: b.text, url: b.url }));
+    if (r.length) out.push(r);
+  }
+  return out.length ? { inline_keyboard: out } : null;
+}
+
+/**
+ * Sends one HTML message, with link previews off and, when given, URL buttons
+ * under it (reply_markup). Retries once after a short 429 wait, unless
  * `retry429` is false (the broadcaster honours retry_after itself). Returns the message id.
  */
-export async function sendMessage(chatId: string, html: string, opts: { retry429?: boolean } = {}): Promise<{ messageId: string }> {
+export async function sendMessage(
+  chatId: string,
+  html: string,
+  opts: { retry429?: boolean; replyMarkup?: InlineKeyboard | null } = {},
+): Promise<{ messageId: string }> {
   const retry429 = opts.retry429 ?? true;
-  const body = {
+  const markup = cleanKeyboard(opts.replyMarkup);
+  const body: Record<string, unknown> = {
     chat_id: chatId,
     text: html,
     parse_mode: 'HTML',
     link_preview_options: { is_disabled: true },
   };
+  if (markup) body.reply_markup = markup;
   for (let attempt = 0; ; attempt++) {
     try {
       const r = await call<{ message_id: number }>('sendMessage', body, 15_000);

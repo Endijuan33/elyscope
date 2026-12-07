@@ -25,6 +25,7 @@ import { tokenBalance } from '../montra/pool.js';
 import { publish } from '../posting/index.js';
 import type { ExitPayload } from '../posting/types.js';
 import type { TickContext } from './context.js';
+import { exitContext } from './exit-post.js';
 import { big, getPosition, insertDecision, recordSell, TOKENS_UNKNOWN } from './journal.js';
 import { metaOf, signalByToken } from './signals.js';
 
@@ -221,6 +222,15 @@ async function confirmedSell(t: TradeRow, out: bigint | null, gas: bigint, ctx: 
     pnlPct: pnl === null || cost <= 0n ? null : Number((pnl * 1_000_000n) / cost) / 10_000,
     txHash: t.tx_hash,
     dryRun: false,
+    ...exitContext({
+      token: t.token,
+      position: rec.position,
+      closed: rec.closed,
+      tokensSold: big(t.amount_in),
+      amountOut: out,
+      exitKind: sale?.kind ?? null,
+      usdPerHype: usd?.usd ?? null,
+    }),
   };
   try {
     await publish('exit', `${t.position_id}:${t.id}`, payload);

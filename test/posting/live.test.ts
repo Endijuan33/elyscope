@@ -110,8 +110,10 @@ describe('publish, sending', () => {
     const [tg, xMain, xReply] = calls;
     expect(tg!.url).toBe(`https://api.telegram.org/bot${fake.tg}/sendMessage`);
     expect(tg!.body).toMatchObject({ chat_id: '@elyscope_test', parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
-    expect(String(tg!.body.text)).toContain('Not financial advice. Automated checks, not a guarantee.');
-    expect(String(tg!.body.text)).toContain(`<a href="https://dexscreener.com/elysium/${POOL.good}">View on DexScreener</a>`);
+    expect(String(tg!.body.text)).toContain('Public testing. Not financial advice.');
+    expect(tg!.body.reply_markup).toMatchObject({
+      inline_keyboard: [[{ url: `https://dexscreener.com/elysium/${POOL.good}` }, { url: `https://montramarkets.xyz/token/${T.good}` }], [{}], [{}]],
+    });
 
     expect(xMain!.body.reply).toBeUndefined();
     expect(String(xMain!.body.text)).not.toMatch(/https?:\/\//);

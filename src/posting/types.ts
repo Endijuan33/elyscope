@@ -33,6 +33,25 @@ export interface CallPayload {
   builderVerdict: 'ok' | 'weak' | 'none' | 'unknown' | 'red_flag';
   githubUrl: string | null;
   dryRun: boolean;
+  /** Montra pool id (bytes32) for the DexScreener link. Null or missing: no link. */
+  poolId?: string | null;
+  /** The project's X profile (x.com or twitter.com profile link). Null or missing: no button. */
+  xUrl?: string | null;
+  /** The top builder reason stored on the signal. */
+  builderReason?: string | null;
+  /** Seconds since the launch at the moment of the call. */
+  launchAgeSec?: number | null;
+  /** Key on-chain numbers from the stored scan; each null when unknown (left out of the post). */
+  facts?: TokenFactsPayload | null;
+}
+
+export interface TokenFactsPayload {
+  holders: number | null;
+  top10Pct: number | null;
+  creatorPct: number | null;
+  liquidityUsd: number | null;
+  /** HYPE (decimal string) on the quote side of the pool. */
+  liquidityHype: string | null;
 }
 
 export interface ExitPayload {
@@ -48,6 +67,29 @@ export interface ExitPayload {
   pnlPct: number | null;
   txHash: string | null;
   dryRun: boolean;
+  // Optional context for the post (all filled from stored rows; unknown stays null):
+  name?: string | null;
+  /** The exit rule that fired: 'take_profit', 'trailing_stop', 'stop_loss', 'time_stop', 'liquidity_break'. */
+  exitKind?: string | null;
+  poolId?: string | null;
+  githubUrl?: string | null;
+  xUrl?: string | null;
+  /** Price multiple of this sale vs the entry (HYPE per token received over HYPE per token paid). */
+  multiple?: number | null;
+  /** HYPE spent on the position (fees included), decimal string. */
+  costHype?: string | null;
+  /** HYPE received from every sale of the position so far (after gas), decimal string. */
+  proceedsTotalHype?: string | null;
+  /** Tokens still held after this sale, decimal string. */
+  tokensLeft?: string | null;
+  /** The position is closed after this sale. */
+  closed?: boolean | null;
+  /** Closed with tokens kept in the wallet as a moonbag. */
+  moonbag?: boolean | null;
+  /** Market cap in USD from the pool's spot price read for this exit. */
+  mcapUsd?: number | null;
+  /** USD per HYPE used for the USD figures. */
+  usdPerHype?: number | null;
 }
 
 export interface BuybackPayload {

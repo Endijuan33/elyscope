@@ -34,7 +34,8 @@ import {
 } from '../../src/posting/broadcast.js';
 import { ALREADY_SUBSCRIBED, handleUpdate, NOT_SUBSCRIBED, PUBLIC_HELP, STOPPED, WELCOME } from '../../src/posting/commands.js';
 import { publish, resetPostingStateForTest } from '../../src/posting/index.js';
-import { recordPost } from '../../src/posting/store.js';
+import { BUTTON } from '../../src/posting/format.js';
+import { postMarkup, recordPost } from '../../src/posting/store.js';
 import { activeSubscriberCount, subscribe } from '../../src/posting/subscribers.js';
 import type { TgUpdate } from '../../src/posting/telegram.js';
 import type { CallPayload } from '../../src/posting/types.js';
@@ -47,6 +48,10 @@ const STRANGER = 777;
 interface Sent {
   chatId: string;
   text: string;
+  /** reply_markup as Telegram got it (undefined: none was sent). */
+  markup?: unknown;
+  /** Link previews off on every message. */
+  preview?: unknown;
 }
 let sent: Sent[] = [];
 /** chat id -> queued failures for that chat (first in, first out). */
@@ -61,7 +66,7 @@ const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit
   const json = (status: number, j: unknown) => new Response(JSON.stringify(j), { status, headers: { 'content-type': 'application/json' } });
   if (!url.startsWith('https://api.telegram.org/') || !url.endsWith('/sendMessage')) throw new Error(`unexpected request to ${url}`);
   const chatId = String(body.chat_id);
-  sent.push({ chatId, text: String(body.text) });
+  sent.push({ chatId, text: String(body.text), markup: body.reply_markup, preview: body.link_preview_options });
   const f = failFor.get(chatId)?.shift();
   if (f) {
     return json(f.code, { ok: false, error_code: f.code, description: f.description, parameters: f.retry_after !== undefined ? { retry_after: f.retry_after } : undefined });
@@ -357,6 +362,89 @@ describe('broadcasts', () => {
     kvSet(LEASE_KEY, `other-process ${Date.now() - 1}`); // expired: the holder died
     expect((await drainBroadcasts(fakeClock().deps)).sent).toBe(1);
     expect(broadcastRow(post).status).toBe('done');
+  });
+});
+
+describe('URL buttons', () => {
+  const POOL_ID = `0x${'cd'.repeat(32)}`;
+  const withLinks: CallPayload = {
+    ...call,
+    githubUrl: 'https://github.com/zelysium-labs/zelysium-protocol',
+    poolId: POOL_ID,
+    xUrl: 'https://twitter.com/zelysium',
+  };
+  const expected = {
+    inline_keyboard: [
+      [
+        { text: BUTTON.dexscreener, url: `https://dexscreener.com/elysium/${POOL_ID}` },
+        { text: BUTTON.montra, url: `https://montramarkets.xyz/token/${T.good}` },
+      ],
+      [
+        { text: BUTTON.github, url: 'https://github.com/zelysium-labs/zelysium-protocol' },
+        { text: BUTTON.x, url: 'https://x.com/zelysium' },
+      ],
+      [{ text: BUTTON.terminal, url: `${config.siteUrl}/terminal` }],
+    ],
+  };
+
+  it('a call goes to every subscriber and the optional chat with the same buttons, previews off', async () => {
+    (config.telegram as { chatId: string | undefined }).chatId = '@extra_chat';
+    addSubscribers([8001, 8002, 8003]);
+    const r = await publish('call', T.good, withLinks);
+    expect(r.posted).toBe(true);
+    await broadcastIdle();
+    expect(sent.map((s) => s.chatId).sort()).toEqual(['8001', '8002', '8003', '@extra_chat']);
+    for (const s of sent) {
+      expect(s.markup, s.chatId).toEqual(expected);
+      expect(s.preview).toEqual({ is_disabled: true });
+      expect(s.text).not.toContain('<a href'); // the links are buttons, not text
+    }
+    // Stored with the post, so a broadcast resumed by another process sends them too.
+    expect(postMarkup(r.postIds[0]!)).toEqual(expected);
+  });
+
+  it('a broadcast picked up later (restart) still sends the stored buttons', async () => {
+    addSubscribers([8101, 8102]);
+    const markup = { inline_keyboard: [[{ text: 'Montra', url: `https://montramarkets.xyz/token/${T.good}` }]] };
+    const id = recordPost('exit', '9:9', 'telegram', false, null, '<b>Exit</b> test', markup)!;
+    enqueueBroadcast(id);
+    const got: unknown[] = [];
+    await drainBroadcasts({ ...fakeClock().deps, send: async (_chatId, _html, m) => void got.push(m) });
+    expect(got).toEqual([markup, markup]);
+  });
+
+  it('posts without buttons (and alerts) send no reply_markup', async () => {
+    addSubscribers([8201]);
+    queued('9:10');
+    await drainBroadcasts(fakeClock().deps);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.markup).toBeUndefined();
+    sent = [];
+    await publish('alert', 'a1', { level: 'warn', message: 'test' });
+    expect(sent.map((s) => s.chatId)).toEqual(['424242']);
+    expect(sent[0]!.markup).toBeUndefined();
+  });
+
+  it('exits carry the token buttons too', async () => {
+    addSubscribers([8301]);
+    const r = await publish('exit', '3:4', {
+      positionId: 3,
+      token: T.good,
+      symbol: 'ZELYSIUM',
+      reason: 'take profit 3x (the initial + 10%)',
+      soldTokens: '100',
+      proceedsHype: '0.25',
+      pnlHype: null,
+      pnlPct: null,
+      txHash: null,
+      dryRun: false,
+      exitKind: 'take_profit',
+      poolId: POOL_ID,
+    });
+    expect(r.posted).toBe(true);
+    await broadcastIdle();
+    const rows = (sent[0]!.markup as { inline_keyboard: Array<Array<{ text: string }>> }).inline_keyboard;
+    expect(rows.map((row) => row.map((b) => b.text))).toEqual([[BUTTON.dexscreener, BUTTON.montra], [BUTTON.terminal]]);
   });
 });
 

@@ -4,6 +4,7 @@
  * across restarts. dry_run = 1 rows are POST_DRY_RUN prints.
  */
 import { db, now } from '../db.js';
+import { cleanKeyboard, type InlineKeyboard } from './telegram.js';
 import type { PostKind } from './types.js';
 
 export type Channel = 'telegram' | 'x' | 'x_reply' | 'console';
@@ -25,7 +26,10 @@ export function findPost(kind: PostKind, ref: string, channel: Channel, dryRun: 
     .get(kind, ref, channel, dryRun ? 1 : 0) as PostRow | undefined;
 }
 
-/** Inserts a post row. Returns its id, or null when the same (kind, ref, channel, dry_run) already exists. */
+/**
+ * Inserts a post row, with its Telegram URL buttons (post_markup) when given.
+ * Returns its id, or null when the same (kind, ref, channel, dry_run) already exists.
+ */
 export function recordPost(
   kind: PostKind,
   ref: string,
@@ -33,15 +37,37 @@ export function recordPost(
   dryRun: boolean,
   messageId: string | null,
   body: string,
+  replyMarkup: InlineKeyboard | null = null,
 ): number | null {
-  const r = db()
-    .prepare(
-      `insert into posts (kind, ref, channel, dry_run, message_id, body, created_at)
-       values (?, ?, ?, ?, ?, ?, ?)
-       on conflict (kind, ref, channel, dry_run) do nothing`,
-    )
-    .run(kind, ref, channel, dryRun ? 1 : 0, messageId, body, now());
-  return r.changes === 1 ? Number(r.lastInsertRowid) : null;
+  const markup = cleanKeyboard(replyMarkup);
+  return db().transaction((): number | null => {
+    const r = db()
+      .prepare(
+        `insert into posts (kind, ref, channel, dry_run, message_id, body, created_at)
+         values (?, ?, ?, ?, ?, ?, ?)
+         on conflict (kind, ref, channel, dry_run) do nothing`,
+      )
+      .run(kind, ref, channel, dryRun ? 1 : 0, messageId, body, now());
+    if (r.changes !== 1) return null;
+    const id = Number(r.lastInsertRowid);
+    if (markup) db().prepare('insert or replace into post_markup (post_id, reply_markup) values (?, ?)').run(id, JSON.stringify(markup));
+    return id;
+  })();
+}
+
+/** The URL buttons stored with a posts row, or null. */
+export function postMarkup(postId: number): InlineKeyboard | null {
+  const r = db().prepare('select reply_markup from post_markup where post_id = ?').get(postId) as { reply_markup: string } | undefined;
+  return parseMarkup(r?.reply_markup);
+}
+
+export function parseMarkup(json: unknown): InlineKeyboard | null {
+  if (typeof json !== 'string' || !json) return null;
+  try {
+    return cleanKeyboard(JSON.parse(json));
+  } catch {
+    return null;
+  }
 }
 
 /** Posts of `kind` on `channel` created at or after `since` (unix seconds). */

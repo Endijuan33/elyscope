@@ -25,6 +25,7 @@ import { errMsg } from '../log.js';
 import { minOut } from '../montra/core.js';
 import { buildBuy, deadlineIn, getPoolInfo, quoteBuy, quoteSell, type PoolInfo } from '../montra/pool.js';
 import { publish } from '../posting/index.js';
+import { launchAgeSec, storedTokenFacts } from '../posting/token-facts.js';
 import type { CallPayload } from '../posting/types.js';
 import { sendTx, type TxOutcome } from '../sender.js';
 import { tripKillAndAlert } from './alerts.js';
@@ -273,6 +274,8 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext): Promise<
 
   // (e) the call goes out first, then the buy.
   const entryMcapUsd = spotMarketCapUsd(token, info.sqrtPriceX96, ctx.price.usd);
+  // Post context only (links and stored facts for the call message); never read by the buy logic.
+  const facts = storedTokenFacts(token);
   const payload: CallPayload = {
     token,
     symbol: sig.symbol,
@@ -285,6 +288,17 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext): Promise<
     builderVerdict: gate.verdict,
     githubUrl: sig.github_url,
     dryRun: ctx.dryRun,
+    poolId: info.poolId ?? facts.poolId,
+    xUrl: facts.xUrl,
+    builderReason: facts.builderReason,
+    launchAgeSec: launchAgeSec(facts.launchedAt, ctx.now),
+    facts: {
+      holders: facts.numbers.holders,
+      top10Pct: facts.numbers.top10Pct,
+      creatorPct: facts.numbers.creatorPct,
+      liquidityUsd: facts.numbers.liquidityUsd,
+      liquidityHype: facts.numbers.liquidityHype,
+    },
   };
   const call = await ensureCallPost(token, payload, ctx);
   if (!call.ok) return stop('post', 'refused', call.reason, { stable: call.stable, sizeWei, sizeUsd });
