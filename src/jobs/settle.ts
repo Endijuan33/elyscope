@@ -245,12 +245,17 @@ export function currentHwm(dryRun: boolean): bigint {
   return toBig(r?.hwm_after_wei) ?? 0n;
 }
 
-function transferMade(id: number, to: Address, dryRun: boolean): { tx_hash: string | null } | undefined {
+/**
+ * The transfer of this settlement to `to`, when one was made or may have been:
+ * 'simulated' or 'confirmed' is final, 'sent' left this machine without a receipt
+ * and is not settled yet (it may be mined, still pending, or dropped).
+ */
+function transferMade(id: number, to: Address, dryRun: boolean): { tx_hash: string | null; status: string } | undefined {
   return db()
     .prepare(
-      `select tx_hash from sends where purpose = 'settle_transfer' and ref = ? and lower(to_addr) = ? and dry_run = ? and status in ('simulated','sent','confirmed') order by id desc limit 1`,
+      `select tx_hash, status from sends where purpose = 'settle_transfer' and ref = ? and lower(to_addr) = ? and dry_run = ? and status in ('simulated','sent','confirmed') order by id desc limit 1`,
     )
-    .get(String(id), to.toLowerCase(), dryRun ? 1 : 0) as { tx_hash: string | null } | undefined;
+    .get(String(id), to.toLowerCase(), dryRun ? 1 : 0) as { tx_hash: string | null; status: string } | undefined;
 }
 
 interface RowFields {
@@ -704,12 +709,22 @@ export async function executeSettlement(id: number, linesSoFar: string[] = []): 
   for (const [label, to, amount] of transfers) {
     if (amount <= 0n) continue;
     const made = transferMade(id, to, dryRun);
-    if (made) {
+    if (made && made.status !== 'sent') {
       res.txs[label] = made.tx_hash ?? res.txs[label];
       continue;
     }
+    // Not made yet, or sent earlier without a receipt. An unsettled 'sent' transfer never counts
+    // as made: it may have been dropped. sendTx settles it from the chain before anything else
+    // (mined: this call is refused as already made; dropped: it is sent again; still pending:
+    // refused), so asking again can never pay twice.
     const out = await sendTx({ role: 'AGENT', purpose: 'settle_transfer', to, value: amount, settlementId: id });
     if (!out.ok) {
+      const settled = transferMade(id, to, dryRun);
+      if (settled && settled.status !== 'sent') {
+        res.txs[label] = settled.tx_hash ?? res.txs[label];
+        say(`${label}: ${h(amount)} to ${to} ${settled.status} (settled from the chain after a receipt timeout)${settled.tx_hash ? `, tx ${settled.tx_hash}` : ''}`);
+        continue;
+      }
       const reason = `${label} transfer of ${h(amount)} ${out.status}: ${out.reason ?? ''}`;
       const anyMade = transfers.some(([, addr, amt]) => amt > 0n && transferMade(id, addr, dryRun));
       if (!anyMade && attempts >= MAX_ATTEMPTS_WITHOUT_TRANSFER) {

@@ -16,6 +16,10 @@ const m = vi.hoisted(() => ({
   supply: 1_000_000_000n * 10n ** 18n,
   posts: [] as Array<{ kind: string; ref: string; payload: Record<string, unknown> }>,
   refuse: null as null | ((req: { purpose: string; to: string }) => string | null),
+  /** A transfer to this address leaves without a receipt once (sends row 'sent', outcome ok: false). */
+  noReceiptTo: null as string | null,
+  /** What the chain says about a 'sent' row when the wallet sends again (the send function's reconcilePending). */
+  fate: 'pending' as 'pending' | 'mined' | 'dropped',
   n: 0,
 }));
 
@@ -50,12 +54,42 @@ vi.mock('../../src/sender.js', async () => {
   return {
     liveAllowedNow: () => true,
     sendTx: vi.fn(async (req: import('../../src/sender.js').TxRequest) => {
-      const reason = m.refuse?.(req) ?? null;
-      if (reason) {
+      const { db } = await import('../../src/db.js');
+      const refused = (reason: string) => {
         recordSend(req, 'refused', false, null);
         return { ok: false, status: 'refused', dryRun: false, sendId: 0, reason };
+      };
+      // Like the real send function: before a wallet sends again, its 'sent' rows are settled from the chain.
+      const unsettled = db().prepare(`select id, to_addr, value_wei from sends where role = ? and status = 'sent' and dry_run = 0 order by id`).all(req.role) as Array<{
+        id: number;
+        to_addr: string;
+        value_wei: string;
+      }>;
+      for (const u of unsettled) {
+        if (m.fate === 'pending') return refused(`an earlier ${req.role} transaction is not confirmed yet`);
+        db().prepare('update sends set status = ? where id = ?').run(m.fate === 'mined' ? 'confirmed' : 'failed', u.id);
+        if (m.fate === 'mined') {
+          m.balances['0x1111111111111111111111111111111111111111'] = (m.balances['0x1111111111111111111111111111111111111111'] ?? 0n) - BigInt(u.value_wei);
+          m.balances[u.to_addr] = (m.balances[u.to_addr] ?? 0n) + BigInt(u.value_wei);
+        }
       }
+      // Like the real send function: a settlement transfer is made once.
+      if (
+        req.purpose === 'settle_transfer' &&
+        db()
+          .prepare(`select 1 from sends where purpose = 'settle_transfer' and ref = ? and to_addr = ? and status in ('simulated','sent','confirmed')`)
+          .get(String(req.settlementId), req.to.toLowerCase())
+      ) {
+        return refused('this settlement transfer was already made');
+      }
+      const reason = m.refuse?.(req) ?? null;
+      if (reason) return refused(reason);
       const txHash = `0x${(++m.n).toString(16).padStart(64, '0')}` as `0x${string}`;
+      if (req.purpose === 'settle_transfer' && m.noReceiptTo && req.to.toLowerCase() === m.noReceiptTo) {
+        m.noReceiptTo = null;
+        recordSend(req, 'sent', false, txHash);
+        return { ok: false, status: 'sent', dryRun: false, sendId: 0, txHash, reason: 'sent, but no receipt within 120 s' };
+      }
       const from = req.role === 'AGENT' ? '0x1111111111111111111111111111111111111111' : '0x2222222222222222222222222222222222222222';
       const value = req.value ?? 0n;
       m.balances[from] = (m.balances[from] ?? 0n) - value;
@@ -104,6 +138,8 @@ beforeEach(() => {
   m.supply = 1_000_000_000n * 10n ** 18n;
   m.posts = [];
   m.refuse = null;
+  m.noReceiptTo = null;
+  m.fate = 'pending';
   addCapital('start', 100, false);
   addCapital('fee_in', 50, false);
 });
@@ -177,6 +213,49 @@ describe('live settlement approvals', () => {
     expect(second.status).toBe('done');
     const made = rows<{ to_addr: string; status: string }>(`select to_addr, status from sends where purpose = 'settle_transfer' and status = 'confirmed'`);
     expect(made.map((s) => s.to_addr)).toEqual([COSTS.toLowerCase(), BUYBACK.toLowerCase()]); // costs sent once
+  });
+
+  it('a transfer that left without a receipt and was dropped is sent again: never done with a transfer missing', async () => {
+    const r = await runSettlement({ slot: slot('2026-12-06T19:00:00Z') });
+    approve(r.id!);
+    m.noReceiptTo = COSTS.toLowerCase();
+    const first = await executeSettlement(r.id!);
+    expect(first.status).toBe('approved');
+    expect(first.reason).toMatch(/costs transfer of 6 HYPE sent/);
+
+    // The costs transfer never landed (its nonce was used or the node forgot it).
+    m.fate = 'dropped';
+    const second = await executeSettlement(r.id!);
+    expect(second.status).toBe('done');
+    const confirmed = rows<{ to_addr: string; value_wei: string }>(
+      `select to_addr, value_wei from sends where purpose = 'settle_transfer' and status = 'confirmed' order by id`,
+    );
+    expect(confirmed.map((t) => [t.to_addr, t.value_wei])).toEqual([
+      [COSTS.toLowerCase(), H(6).toString()],
+      [BUYBACK.toLowerCase(), H(36).toString()],
+    ]);
+    expect(m.balances[COSTS.toLowerCase()]).toBe(H(6));
+    expect(takenOutWei(false)).toBe(H(42));
+  });
+
+  it('a transfer still waiting for its receipt keeps the settlement approved and nothing else is sent', async () => {
+    const r = await runSettlement({ slot: slot('2026-12-06T19:00:00Z') });
+    approve(r.id!);
+    m.noReceiptTo = BUYBACK.toLowerCase();
+    expect((await executeSettlement(r.id!)).status).toBe('approved');
+    m.fate = 'pending';
+    const again = await executeSettlement(r.id!);
+    expect(again.status).toBe('approved');
+    expect(status(r.id!)).toBe('approved');
+    expect(rows('select * from burns')).toHaveLength(0); // no buyback before its HYPE is known to have arrived
+
+    // Its receipt shows up: the settlement finishes and the transfer is not made twice.
+    m.fate = 'mined';
+    const done = await executeSettlement(r.id!);
+    expect(done.status).toBe('done');
+    const made = rows<{ to_addr: string }>(`select to_addr from sends where purpose = 'settle_transfer' and status = 'confirmed' order by id`);
+    expect(made.map((s) => s.to_addr)).toEqual([COSTS.toLowerCase(), BUYBACK.toLowerCase()]);
+    expect(takenOutWei(false)).toBe(H(42));
   });
 
   it('gives up after repeated failures only when nothing moved; the profit rolls on', async () => {
