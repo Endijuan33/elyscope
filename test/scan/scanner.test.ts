@@ -225,6 +225,22 @@ describe('scanToken on real tokens', () => {
     expect(runs(f.token)).toBe(3);
   });
 
+  it('a light rescan that finds nothing new refreshes the signal but adds no audit row', async () => {
+    const f = load('NEWBORN');
+    await scanToken(f.token, { nowSec: f.capturedAt });
+    await scanToken(f.token, { nowSec: f.launchedAt + 180 }); // the reasons changed: audited
+    expect(runs(f.token)).toBe(2);
+    for (const at of [300, 420, 540]) {
+      const o = await scanToken(f.token, { nowSec: f.launchedAt + at });
+      expect(o).toMatchObject({ status: 'skip', changed: false });
+      expect(getSignal(f.token)!.scanned_at).toBe(f.launchedAt + at);
+    }
+    expect(runs(f.token)).toBe(2);
+    // the verdict changing is always audited
+    await scanToken(f.token, { nowSec: f.launchedAt + 3700 });
+    expect(runs(f.token)).toBe(3);
+  });
+
   it('an open anti-snipe window skips without quoting (NIO with the window open)', async () => {
     const f = load('NIO', (x) => {
       x.pool = { ...x.pool, antiSnipeActive: true, buyFeePips: 500_000, buyEffectiveTotalFeePips: 500_000, earlyBuyFeeUntil: x.launchedAt + 640 };

@@ -416,9 +416,12 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
     liquidity: liquidity ? { quoteReserve: liquidity.quoteReserve, tokenReserve: liquidity.tokenReserve, liquidityUsd: liquidity.liquidityUsd } : null,
   };
 
-  saveScan({ token, name, symbol, at: t, status: verdict.status, score: verdict.score, reasons: verdict.reasons, checks, raw });
   const summary = summaryLine(verdict.status, verdict.reasons);
   const changed = !prev || prev.onchain_status !== verdict.status || previousSummary(prev) !== summary;
+  // A light rescan that found nothing new refreshes the signals row only: most
+  // launches never get a holder, and one audit row per repeat was most of the table.
+  const audit = changed || mode === 'full' || verdict.status !== 'skip';
+  saveScan({ token, name, symbol, at: t, status: verdict.status, score: verdict.score, reasons: verdict.reasons, checks, raw }, { audit });
 
   let builder: BuilderOutcome | null = null;
   if (verdict.status === 'pass' && ctx.builder !== false) {

@@ -45,6 +45,19 @@ export const SCAN_RULES = {
   rescanEverySec: 120,
   /** ...and every 6 minutes once it needs its own API call. */
   rescanEveryUnlistedSec: 360,
+  /**
+   * Montra's indexer shows a launch a few seconds after its block. A first scan
+   * before that only costs two API calls that answer "unknown token", so a
+   * launch the newest list does not show yet waits this long for its first scan.
+   */
+  firstScanDelaySec: 20,
+  /**
+   * The newest list is read past its first page (100 cards) every this many
+   * seconds, far enough back to cover the rescan window, so a rescan reads its
+   * card from a handful of list calls instead of one detail call per token.
+   */
+  listDeepEverySec: 60,
+  listMaxPages: 8,
   /** Rescans stop 1 hour after launch: pending failures become refusals, unknowns stay skip. */
   rescanWindowSec: 3600,
   /** Launches older than this when first seen are recorded but not scanned (not "new"). */

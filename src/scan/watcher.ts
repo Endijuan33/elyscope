@@ -54,6 +54,9 @@ export class Watcher {
   private stopped = false;
   private idleMs = 0;
   private lastPruneAt = 0;
+  /** Cards of the newest list past its first page, refreshed every listDeepEverySec. */
+  private deepCards = new Map<string, api.ApiToken>();
+  private deepAt = 0;
 
   constructor(private readonly opts: WatcherOptions = {}) {}
 
@@ -116,7 +119,37 @@ export class Watcher {
       if (r.action === 'inserted') report.apiOnly += 1;
       if (r.mismatches.length) log.warn('chain and API disagree', { token, fields: r.mismatches });
     }
+    await this.refreshDeepCards(list, at);
+    for (const [token, card] of this.deepCards) if (!cards.has(token)) cards.set(token, card);
     return cards;
+  }
+
+  /**
+   * Reads the newest list past its first page, at most every listDeepEverySec,
+   * until a page reaches launches older than the rescan window (or listMaxPages).
+   * These cards only feed rescans: a token still waiting for holders reads its
+   * holder count from them instead of asking for its own detail every time. A
+   * card here is up to listDeepEverySec old; a full scan always reads the
+   * token's fresh detail. A page that fails ends the pass: the tokens past it
+   * fall back to their own slower detail calls.
+   */
+  private async refreshDeepCards(first: readonly api.ApiToken[], at: number): Promise<void> {
+    if (at - this.deepAt < SCAN_RULES.listDeepEverySec) return;
+    this.deepAt = at;
+    const cutoff = at - SCAN_RULES.rescanWindowSec;
+    const reachesCutoff = (page: readonly api.ApiToken[]): boolean => {
+      const oldest = page[page.length - 1]?.launchedAt ?? null;
+      return oldest !== null && oldest < cutoff;
+    };
+    const deep = new Map<string, api.ApiToken>();
+    let last: readonly api.ApiToken[] = first;
+    for (let page = 2; page <= SCAN_RULES.listMaxPages && last.length >= 100 && !reachesCutoff(last) && !this.stopped; page++) {
+      const cardsOfPage = await api.listTokens({ sort: 'new', limit: 100, page });
+      if (!cardsOfPage || cardsOfPage.length === 0) break;
+      for (const card of cardsOfPage) deep.set(card.address.toLowerCase(), card);
+      last = cardsOfPage;
+    }
+    this.deepCards = deep;
   }
 
   private count(report: TickReport, o: ScanOutcome): void {
@@ -213,7 +246,13 @@ export class Watcher {
       log.error('api cross-check failed', { error: errMsg(e) });
     }
     try {
-      const due = dueTokens({ nowSec: now(), latestBlock: this.latest === null ? null : Number(this.latest), listed: new Set(cards.keys()) });
+      const due = dueTokens({
+        nowSec: now(),
+        latestBlock: this.latest === null ? null : Number(this.latest),
+        listed: new Set(cards.keys()),
+        // Only while the list answers: with the API down nobody can tell indexed from not, and one pass scans everything.
+        deferUnlisted: cards.size > 0 && !this.opts.once,
+      });
       const batch = this.opts.once ? due : due.slice(0, SCAN_RULES.maxScansPerTick);
       await this.scanAll(
         batch.map((d) => d.token),
