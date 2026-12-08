@@ -21,6 +21,7 @@ import { config } from '../config.js';
 import { db, kvSet, now } from '../db.js';
 import { errMsg, logger } from '../log.js';
 import { publishPerps } from '../posting/index.js';
+import { isPaused } from '../state.js';
 import { candles, fundingHistory, metaAndAssetCtxs } from './api.js';
 import { bandPosted, bandTraded, loadPerps, type PerpsConfig } from './config.js';
 import { perpsLiveAllowedNow, protectivePrices } from './exchange.js';
@@ -158,6 +159,8 @@ export async function scoreHour(hourAt: number, src: ContextSources = NO_SOURCES
   }
 
   cands.sort((a, b) => b.score.total - a.score.total);
+  // PAUSED: scored and recorded, but no new call (and so no new position).
+  if (isPaused()) cands.length = 0;
   const at = now();
   for (const c of cands) {
     const last = lastCallAt(c.coin);

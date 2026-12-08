@@ -254,7 +254,7 @@ results (never mixed with the agent wallet or the weekly settlement). Limits:
 
    ```bash
    cd /opt/elyscope-core
-   sudo -u elyscope -H env CI=true npx -y pnpm@10 gen-perps-wallet
+   sudo -u elyscope -H env CI=true npx -y pnpm@10 run gen-perps-wallet
    ```
 2. The owner, on https://app.hyperliquid.xyz/API with the perps account
    connected, authorizes that address as an API wallet (it can trade, it cannot
