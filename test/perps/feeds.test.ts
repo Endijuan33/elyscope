@@ -202,3 +202,13 @@ describe('static: Hyperliquid orders are signed and sent in one place', () => {
     }
   });
 });
+
+describe('liquidation streams, recorded messages', () => {
+  it('Binance forceOrder (recorded, market stream path) and Bybit allLiquidation (recorded)', () => {
+    const b = parseBinance(fix('binance-force-order.json'), new Set(['STRK']));
+    expect(b).toEqual([{ exchange: 'binance', coin: 'STRK', time: 1796721067181, side: 'long', usd: 2727.7 * 0.05516 }]);
+    const y = (fix('bybit-liquidations.json') as unknown[]).flatMap((m) => parseBybit(m, new Set(['DOGE', 'SOL', 'BTC'])));
+    expect(y.map((l) => [l.coin, l.side])).toEqual([['DOGE', 'short'], ['SOL', 'short'], ['BTC', 'short']]);
+    expect(y[2]!.usd).toBeCloseTo(0.099 * 48117.1, 6);
+  });
+});

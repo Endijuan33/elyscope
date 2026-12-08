@@ -1,7 +1,7 @@
 /**
  * Live liquidations from the exchanges' own public streams (no keys), counted
  * per Hyperliquid coin, exchange, minute and the side that was liquidated:
- * - Binance USD-M futures: wss://fstream.binance.com/ws/!forceOrder@arr (every
+ * - Binance USD-M futures: wss://fstream.binance.com/market/ws/!forceOrder@arr (every
  *   symbol; Binance sends at most the latest liquidation per symbol per second,
  *   so its totals are a lower bound);
  * - Bybit v5 linear: allLiquidation.<SYMBOL> for the scored coins;
@@ -146,7 +146,7 @@ export class LiquidationStreams {
     await this.loadOkxInstruments();
     const binance = new ReconnectingSocket({
       name: 'binance',
-      url: 'wss://fstream.binance.com/ws/!forceOrder@arr',
+      url: 'wss://fstream.binance.com/market/ws/!forceOrder@arr',
       subscribe: () => [],
       ping: null,
       onMessage: (m) => saveLiqs(parseBinance(m, this.hlCoins())),
