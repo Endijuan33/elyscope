@@ -248,6 +248,8 @@
     if (v === 'none') return 'No GitHub';
     if (v === 'red_flag') return WARN + ' Builder red flag' + score;
     if (v === 'unknown') return 'Builder unknown';
+    // An ok repo the project has not confirmed (neither the repo nor its website names the token): never a plain ok.
+    if (v === 'ok' && b.confirmation === 'unconfirmed') return WARN + ' Builder not confirmed' + score;
     if (v === 'ok' || v === 'weak') return 'Builder ' + v + score;
     return 'Builder check pending';
   }
@@ -256,6 +258,7 @@
     const v = b && b.verdict;
     if (b && b.listStatus === 'removed') return 'bad';
     if (b && b.listStatus === 'flagged') return 'warn';
+    if (v === 'ok' && b.confirmation === 'unconfirmed') return 'warn';
     return v === 'ok' ? 'good' : v === 'weak' ? 'warn' : v === 'red_flag' ? 'bad' : 'muted';
   }
 

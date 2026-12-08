@@ -428,6 +428,7 @@
   function scanStatus(sg) {
     const st = sg.onchain && sg.onchain.status;
     const v = sg.builder && sg.builder.verdict;
+    if (sg.isSignal && v === 'ok' && sg.builder.confirmation === 'unconfirmed') return { text: 'Signal, not confirmed', cls: 'st-warn' };
     if (sg.isSignal) return { text: 'Signal', cls: 'st-signal' };
     if (st === 'pass') {
       if (sg.builder && sg.builder.listStatus === 'removed') return { text: 'Passed, builder removed since', cls: 'st-bad' };

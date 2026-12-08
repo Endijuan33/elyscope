@@ -12,7 +12,7 @@
  */
 import type { Address } from '../config.js';
 
-export type PostKind = 'signal' | 'call' | 'exit' | 'buyback' | 'settlement' | 'recap' | 'alert' | 'builders';
+export type PostKind = 'signal' | 'call' | 'exit' | 'buyback' | 'settlement' | 'recap' | 'alert' | 'builders' | 'confirmed';
 
 /** The poster loads the signals row itself. */
 export interface SignalPayload {
@@ -160,6 +160,12 @@ export interface PayloadByKind {
   recap: RecapPayload;
   alert: AlertPayload;
   builders: BuildersUpdatePayload;
+  /**
+   * A late confirmation (src/builder/confirm.ts): the project confirmed a token it
+   * had not named at launch and a fresh on-chain re-check passed. Posted once, like
+   * a new signal, from the stored row. Telegram only (bot subscribers and the chat).
+   */
+  confirmed: SignalPayload;
 }
 
 export interface PublishResult {

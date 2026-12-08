@@ -12,8 +12,8 @@ import { config, type Address } from '../config.js';
 import { db, now } from '../db.js';
 import { capitalInWei, paperBalanceWei, sellValueWei, takenOutWei, walletBalanceWei } from '../ledger.js';
 import { dexscreenerPoolUrl } from '../montra/dexscreener.js';
-import { asVerdict, extractNumbers, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow } from '../posting/signal-view.js';
-import { cleanText, defang, isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
+import { asVerdict, extractNumbers, isUnconfirmedOk, parseReasons, scanPoolId, signalView, verdictLabel, type SignalRow, type SignalView } from '../posting/signal-view.js';
+import { cleanText, defang, fmtAge, isAddress, isTxHash, num, safeGithubUrl, safeName, UNKNOWN } from '../posting/text.js';
 import { hypeUsd } from '../price.js';
 import { buildersConfig, loadRisk } from '../risk.js';
 import { builderListStatuses, statusHistory, type BuilderListRow } from '../builder/list.js';
@@ -104,7 +104,7 @@ export interface PostLinks {
 }
 
 /** First post of `kind` per ref (live preferred over dry-run prints). */
-function postLinks(kind: 'signal' | 'call', refs: string[]): Map<string, PostLinks> {
+function postLinks(kind: 'signal' | 'call' | 'confirmed', refs: string[]): Map<string, PostLinks> {
   const out = new Map<string, PostLinks>();
   const unique = [...new Set(refs.map((r) => r.toLowerCase()))];
   if (!unique.length) return out;
@@ -401,6 +401,45 @@ export function isSiteSignal(row: SignalFacts): boolean {
   return row.onchain_status === 'pass' && verdict !== null && verdict !== 'red_flag' && safeGithubUrl(row.github_url) !== null;
 }
 
+/** "2 h", "40 min": a short duration for the confirmation lines. */
+function shortDuration(sec: number): string {
+  if (sec < 3600) return `${Math.max(1, Math.round(sec / 60))} min`;
+  const h = sec / 3600;
+  return `${Number.isInteger(h) ? h : h.toFixed(1)} h`;
+}
+
+/**
+ * The late confirmation in plain words for a visitor (src/builder/confirm.ts), or
+ * null when there is nothing to say. Unconfirmed: not confirmed by the project yet,
+ * re-checked for confirmWindowHours after the launch. Confirmed later: when, and
+ * that the on-chain checks ran again at that moment.
+ */
+export function confirmationText(
+  b: SignalView['builder'],
+  state: string | null | undefined,
+  launchedAt: number | null,
+  nowSec: number,
+  cfg: { confirmWindowHours: number; confirmEveryMin: number },
+): string | null {
+  const windowSec = Math.round(cfg.confirmWindowHours * 3600);
+  if (b.verdict === 'ok' && b.confirmation === 'unconfirmed') {
+    const base = 'Not confirmed by the project yet: neither the repo nor its website names this token, so the agent does not buy it.';
+    if (windowSec <= 0) return base;
+    if (launchedAt !== null && nowSec - launchedAt >= windowSec) {
+      return `Not confirmed by the project within ${shortDuration(windowSec)} of the launch: never bought.`;
+    }
+    return `${base} Checked again every ${shortDuration(Math.round(cfg.confirmEveryMin * 60))} until ${shortDuration(windowSec)} after the launch.`;
+  }
+  if (b.confirmation !== 'confirmed') return null;
+  const how = b.confirmedWhy ? ` (${b.confirmedWhy})` : '';
+  if (state === 'onchain_failed') return `Confirmed by the project${how}, but the on-chain checks failed when they ran again at that moment: not bought.`;
+  if (b.confirmedAt !== null) {
+    const after = launchedAt !== null && b.confirmedAt >= launchedAt ? ` ${fmtAge(b.confirmedAt - launchedAt)} after the launch` : '';
+    return `Confirmed by the project${after}${how}. The on-chain checks ran again at that moment and passed.`;
+  }
+  return `Confirmed by the project${how}.`;
+}
+
 /** The Builders List status of every listed token in `tokens` (lowercase), from builders_list. */
 function listStatuses(tokens: string[]): Map<string, { status: string; reason: string | null; at: number }> {
   if (!tokens.length) return new Map();
@@ -522,11 +561,24 @@ function elysiumSignalRows(q: SignalsQuery) {
     'signal',
     rows.map((r) => r.token),
   );
+  // A late confirmation can be the only post of a token (src/posting/loop.ts): its link stands in for the signal's.
+  const confirmedPosts = postLinks(
+    'confirmed',
+    rows.filter((r) => r.confirm_state === 'confirmed').map((r) => r.token),
+  );
   const launched = launchTimes(rows.map((r) => r.token));
   const xLinks = storedXLinks(rows.map((r) => r.token));
   const calls = callMarketCaps(rows.map((r) => r.token));
+  let bcfg: ReturnType<typeof buildersConfig> | null = null;
+  try {
+    bcfg = buildersConfig(loadRisk());
+  } catch {
+    bcfg = null;
+  }
+  const t = now();
   return rows.map((row) => {
     const v = signalView(row);
+    const launchedAt = num(launched.get(v.token) ?? null);
     const n = v.numbers;
     const isSignal = isSiteSignal(row);
     const m = marketNow(v.token, n.marketCapUsd, calls.get(v.token) ?? null);
@@ -560,7 +612,16 @@ function elysiumSignalRows(q: SignalsQuery) {
         checked: v.builder.checked,
         /** The verdict of the builder check at scan time. */
         verdict: v.builder.verdict,
-        label: listed.get(v.token)?.status === 'removed' ? 'removed from the Builders List' : verdictLabel(v.builder.verdict),
+        label: listed.get(v.token)?.status === 'removed' ? 'removed from the Builders List' : verdictLabel(v.builder.verdict, v.builder.confirmation),
+        /**
+         * 'confirmed' (the repo or the project's website names the token), 'unconfirmed'
+         * (an ok repo only the token points at: never bought, never shown as a plain ok),
+         * or null.
+         */
+        confirmation: v.builder.confirmation,
+        confirmedAt: v.builder.confirmedAt ?? null,
+        /** The confirmation in plain words, null when there is nothing to say. */
+        confirmText: bcfg ? confirmationText(v.builder, row.confirm_state ?? null, launchedAt, t, bcfg) : null,
         /** The Builders List status now (re-checked every few hours): 'active', 'flagged', 'removed', or null when not listed. */
         listStatus: listed.get(v.token)?.status ?? null,
         listStatusReason: publicText(listed.get(v.token)?.reason ?? null, 300),
@@ -574,7 +635,7 @@ function elysiumSignalRows(q: SignalsQuery) {
       dexscreenerUrl: dexscreenerPoolUrl(v.poolId),
       /** The project's X profile (from its Montra card), not an Elyscope post. */
       xUrl: xUrlOf(v.token, xLinks),
-      post: posts.get(v.token) ?? null,
+      post: posts.get(v.token) ?? confirmedPosts.get(v.token) ?? null,
     };
   });
 }
@@ -671,6 +732,7 @@ export function notListedReason(row: Pick<SignalRow, 'builder_verdict' | 'builde
   if (v === 'red_flag') return publicText(parseReasons(row.builder_reasons, 1, 160)[0], 160) ?? 'builder red flag';
   if (v === 'weak') return firstFailedCheck(row.builder_facts) ?? 'too little builder evidence on GitHub';
   if (v === 'ok' && safeGithubUrl(row.github_url) === null) return 'no usable GitHub link';
+  if (isUnconfirmedOk(row.builder_verdict, row.builder_facts)) return 'not confirmed by the project yet: neither the repo nor its website names this token';
   return UNKNOWN;
 }
 

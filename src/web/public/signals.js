@@ -47,7 +47,7 @@
     const v = b && b.verdict;
     if (b && b.listStatus === 'removed') return 'removed';
     if (b && b.listStatus === 'flagged') return 'flagged';
-    const word = VERDICT[v] || 'pending';
+    const word = v === 'ok' && b.confirmation === 'unconfirmed' ? 'not confirmed' : VERDICT[v] || 'pending';
     return typeof b.score === 'number' ? word + ', ' + b.score : word;
   }
 
@@ -111,7 +111,8 @@
         E.fact('Liquidity', liquidity(n)),
       ),
       listWarning(b),
-      firstReason ? h('p', { class: 'card-note', text: E.plain(firstReason) }) : null,
+      b.confirmText ? h('p', { class: 'card-note' + (b.confirmation === 'unconfirmed' ? ' tone-warn' : ''), role: 'note', text: E.plain(b.confirmText) }) : null,
+      firstReason && !(b.confirmText && /^not confirmed:/i.test(firstReason)) ? h('p', { class: 'card-note', text: E.plain(firstReason) }) : null,
       why.length ? h('details', { class: 'mini' }, h('summary', { text: 'All checks' }), h('ul', { class: 'reasons' }, why.map((r) => h('li', { text: E.plain(r) })))) : null,
       h(
         'div',
@@ -148,6 +149,7 @@
   function scanStatus(sg) {
     const st = sg.onchain && sg.onchain.status;
     const v = sg.builder && sg.builder.verdict;
+    if (sg.isSignal && v === 'ok' && sg.builder.confirmation === 'unconfirmed') return { text: 'Signal, not confirmed by the project', cls: 'tone-warn' };
     if (sg.isSignal) return { text: 'Signal', cls: 'tone-accent' };
     if (st === 'pass') {
       if (sg.builder && sg.builder.listStatus === 'removed') return { text: 'Passed, builder removed since', cls: 'tone-bad' };

@@ -57,6 +57,7 @@ export const PROJECT_TICKER = '$ESCOPE';
 const TELEGRAM_MAX = 4000;
 const BULLET = String.fromCodePoint(0x2022);
 const WARN = String.fromCodePoint(0x26a0, 0xfe0f);
+const CHECK = String.fromCodePoint(0x2705);
 /** One small marker in front of each title. */
 const MARK = {
   signal: String.fromCodePoint(0x1f4e1), // satellite antenna
@@ -270,9 +271,32 @@ function numbersLine(v: SignalView, html: boolean): string {
   return html ? `<b>Key numbers:</b> ${e(parts.join(', '))}` : parts.join(', ');
 }
 
+/** The builder line every message shows for a token the project has not confirmed (never a plain "ok"). */
+export const UNCONFIRMED_TITLE = 'Builder: not confirmed by the project yet';
+export const UNCONFIRMED_NOTE = 'The repo looks fine, but neither the repo nor its website names this token yet. Anyone can launch a token that points at a real project.';
+/** The stored reason that says the same (src/builder/score.ts UNCONFIRMED_REASON), left out next to the line above. */
+const isUnconfirmedReason = (r: string): boolean => /^not confirmed:/i.test(r);
+
 function builderTelegram(b: SignalView['builder']): string[] {
   const out: string[] = [];
-  const reasons = b.reasons.slice(0, 2);
+  const unconfirmed = b.verdict === 'ok' && b.confirmation === 'unconfirmed';
+  const reasons = b.reasons.filter((r) => !isUnconfirmedReason(r)).slice(0, 2);
+  if (unconfirmed) {
+    out.push(`${WARN} <b>${e(UNCONFIRMED_TITLE)}${e(builderScore(b.score))}</b>`);
+    out.push(e(UNCONFIRMED_NOTE));
+    for (const r of reasons) out.push(`${BULLET} ${t(r)}`);
+    const repo = repoLine(b.githubUrl);
+    if (repo) out.push(repo);
+    return out;
+  }
+  if (b.confirmation === 'confirmed' && (b.verdict === 'ok' || b.verdict === 'weak')) {
+    out.push(`<b>Builder: ${b.verdict}${e(builderScore(b.score))}</b>`);
+    out.push(`${CHECK} Confirmed by the project${b.confirmedWhy ? `: ${t(b.confirmedWhy)}` : ''}`);
+    for (const r of reasons.filter((x) => x !== b.confirmedWhy)) out.push(`${BULLET} ${t(r)}`);
+    const repo = repoLine(b.githubUrl);
+    if (repo) out.push(repo);
+    return out;
+  }
   switch (b.verdict) {
     case 'red_flag':
       out.push(`${WARN} <b>Builder red flag${e(builderScore(b.score))}</b>`);
@@ -304,6 +328,12 @@ export interface SignalExtras {
   launchAgeSec?: number | null;
   /** What the repo contains (src/builder/snapshot.ts repoLines): untrusted repo text, escaped here. */
   repoLines?: string[] | null;
+  /**
+   * A late confirmation post ('confirmed'): seconds from the launch to the
+   * project's confirmation (null when the launch time is unknown). Undefined for
+   * a plain signal.
+   */
+  confirmedAfterSec?: number | null;
 }
 
 /** The repo snapshot lines (untrusted repo text): cleaned, defanged, escaped, at most 3. */
@@ -329,8 +359,17 @@ export function formatSignal(v: SignalView, ctx: FormatContext, extra: SignalExt
   const dexscreener = dexscreenerPoolUrl(v.poolId);
   const mcap = num(v.numbers.marketCapUsd) === null ? null : `Market cap at scan: ${e(fmtUsd(v.numbers.marketCapUsd))}`;
 
+  const late = extra.confirmedAfterSec !== undefined;
+  const after = late && num(extra.confirmedAfterSec) !== null && (extra.confirmedAfterSec as number) >= 0 ? ` ${fmtAge(extra.confirmedAfterSec)} after launch` : '';
+  const head = late
+    ? [
+        `${CHECK} <b>Confirmed by the project: ${e(label)}</b>`,
+        `<code>${e(v.token)}</code>`,
+        e(`The project confirmed this token${after}. On-chain checks run again at the confirmation: passed.`),
+      ]
+    : [`${MARK.signal} <b>Signal: ${e(label)}</b>`, `<code>${e(v.token)}</code>`];
   const tg = blocks(
-    [`${MARK.signal} <b>Signal: ${e(label)}</b>`, `<code>${e(v.token)}</code>`],
+    head,
     [mcap, launchLine(extra.launchAgeSec), ...factLines(v.numbers)],
     [`<b>On-chain: ${e(v.onchain.status)}, score ${e(score)}</b>`, ...onchainReasons.map((r) => `${BULLET} ${t(r)}`)],
     builderTelegram(v.builder),
@@ -339,9 +378,12 @@ export function formatSignal(v: SignalView, ctx: FormatContext, extra: SignalExt
   );
 
   const b = v.builder;
-  const firstReason = b.reasons[0] ? cleanText(b.reasons[0], 90) : null;
+  const unconfirmed = b.verdict === 'ok' && b.confirmation === 'unconfirmed';
+  const shownReason = b.reasons.find((r) => !isUnconfirmedReason(r));
+  const firstReason = shownReason ? cleanText(shownReason, 90) : null;
   let builderLine: string;
-  if (b.verdict === 'none') builderLine = 'No builder evidence (no GitHub found)';
+  if (unconfirmed) builderLine = `Builder not confirmed by the project yet${builderScore(b.score)}`;
+  else if (b.verdict === 'none') builderLine = 'No builder evidence (no GitHub found)';
   else if (b.verdict === 'red_flag') builderLine = `Builder red flag${builderScore(b.score)}`;
   else if (b.verdict === null) builderLine = 'Builder check pending';
   else builderLine = `Builder ${b.verdict}${builderScore(b.score)}`;

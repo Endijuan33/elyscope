@@ -25,6 +25,7 @@ const soft = <T extends z.ZodTypeAny>(t: T) => t.nullable().optional().catch(nul
 
 const schemas: Record<PostKind, z.ZodTypeAny> = {
   signal: z.object({ token: address }),
+  confirmed: z.object({ token: address }),
   call: z.object({
     token: address,
     symbol: text(200).nullable(),

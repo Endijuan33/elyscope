@@ -11,6 +11,12 @@
  * - alert: the owner's private chat (TELEGRAM_OWNER_ID) only, never a subscriber.
  * - builders (a Builders List status change): the bot subscribers and the optional
  *   extra chat, never X; at most posting.maxPostsPerHour an hour, deduped per ref.
+ * - confirmed (a late confirmation, src/builder/confirm.ts): the bot subscribers
+ *   and the optional extra chat, never X; once per token, like a new signal.
+ *
+ * A signal whose builder check is ok but not confirmed by the project is posted
+ * capped: "not confirmed by the project yet", never as a plain ok. When a later
+ * re-check confirms it, the 'confirmed' post goes out once.
  *
  * Gates, in order: payload check, PAUSED (signal, call, recap), KILL (call: no buy
  * can follow), the stored-row gate for signals (on-chain pass, min score, builder
@@ -60,7 +66,7 @@ export type * from './types.js';
 const log = logger('posting');
 
 const X_KINDS: ReadonlySet<PostKind> = new Set<PostKind>(['signal', 'call', 'recap']);
-const PAUSABLE: ReadonlySet<PostKind> = new Set<PostKind>(['signal', 'call', 'recap']);
+const PAUSABLE: ReadonlySet<PostKind> = new Set<PostKind>(['signal', 'call', 'recap', 'confirmed']);
 /** How long publish('call') waits for its broadcast before it returns anyway. */
 export const CALL_BROADCAST_WAIT_MS = 10_000;
 
@@ -152,7 +158,7 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
 
   let ref = String(rawRef ?? '').trim();
   if (!ref || ref.length > 120) return refuse(kind, rawRef, 'invalid ref');
-  if (kind === 'signal' || kind === 'call') {
+  if (kind === 'signal' || kind === 'call' || kind === 'confirmed') {
     if (!isAddress(ref)) return refuse(kind, ref, 'ref must be the token address');
     ref = ref.toLowerCase();
     const token = (payload as PayloadByKind['signal']).token.toLowerCase();
@@ -166,7 +172,8 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
   let msg: Formatted;
   const ctx = { siteUrl: config.siteUrl };
   switch (kind) {
-    case 'signal': {
+    case 'signal':
+    case 'confirmed': {
       const row = db().prepare('select * from signals where token = ?').get(ref) as SignalRow | undefined;
       if (!row) return refuse(kind, ref, 'no stored signal for this token');
       const v = signalView(row);
@@ -184,8 +191,23 @@ async function publishLocked<K extends PostKind>(kind: K, rawRef: string, payloa
       // Owner rule (2026-12-07): no GitHub link, no signal. A red flag is never posted as a signal.
       if (!v.builder.githubUrl) return refuse(kind, ref, 'no GitHub link: signals need one');
       if (v.builder.verdict === 'red_flag') return refuse(kind, ref, 'builder red flag: never posted as a signal');
+      const late = row.confirm_state ?? null;
+      if (kind === 'signal') {
+        // A late confirmation is posted as 'confirmed' (once); one whose fresh on-chain re-check failed is not posted again.
+        if (late === 'confirmed') return refuse(kind, ref, 'confirmed by the project later: posted as the confirmation');
+        if (late === 'onchain_failed') return refuse(kind, ref, 'confirmed by the project, but the fresh on-chain re-check refused it');
+      } else if (late !== 'confirmed' || v.builder.confirmedAt === null || v.builder.confirmation !== 'confirmed') {
+        return refuse(kind, ref, 'not a late confirmation with a fresh on-chain pass');
+      }
       const facts = storedTokenFacts(ref);
-      msg = formatSignal(v, ctx, { xUrl: facts.xUrl, launchAgeSec: launchAgeSec(facts.launchedAt, now()), repoLines: storedRepoLines(ref, now()) });
+      const t = now();
+      msg = formatSignal(v, ctx, {
+        xUrl: facts.xUrl,
+        launchAgeSec: launchAgeSec(facts.launchedAt, t),
+        repoLines: storedRepoLines(ref, t),
+        confirmedAfterSec: kind === 'confirmed' ? launchAgeSec(facts.launchedAt, v.builder.confirmedAt ?? t) : undefined,
+      });
+      if (kind === 'confirmed') msg = { ...msg, x: null, xReply: null };
       break;
     }
     case 'call':
@@ -237,7 +259,7 @@ async function deliverFormatted(kind: PostKind, ref: string, msg: Formatted, dry
   const xDone = !wantX || !!findPost(kind, ref, 'x', dryRun);
   if (tgDone && xDone) return refuse(kind, ref, 'duplicate');
 
-  if ((kind === 'signal' || kind === 'builders') && !tgDone) {
+  if ((kind === 'signal' || kind === 'builders' || kind === 'confirmed') && !tgDone) {
     let maxPerHour: number;
     try {
       maxPerHour = loadRisk().posting.maxPostsPerHour;
@@ -246,7 +268,7 @@ async function deliverFormatted(kind: PostKind, ref: string, msg: Formatted, dry
     }
     // Builders List updates have their own hourly budget, the same size as the signals'.
     if (countPostsSince(kind, 'telegram', dryRun, now() - 3600) >= maxPerHour) {
-      return refuse(kind, ref, `rate limited: ${maxPerHour} ${kind === 'signal' ? 'signal' : 'Builders List'} posts per hour`);
+      return refuse(kind, ref, `rate limited: ${maxPerHour} ${kind === 'builders' ? 'Builders List' : kind} posts per hour`);
     }
   }
 
