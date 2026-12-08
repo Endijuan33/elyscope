@@ -43,12 +43,12 @@
  * moves its HYPE only to the configured AGENT_ADDRESS. KILL and DRY_RUN apply.
  *   9. simulation (eth_call) succeeds.
  *  10. it is sent only if DRY_RUN=false at startup AND DRY_RUN=false in .env
- *      right now AND KILL is still absent. Otherwise it is recorded as
- *      'simulated' and nothing leaves the machine.
+ *      right now AND KILL is still absent. The live switches and PAUSED are
+ *      checked again immediately before broadcast.
  *
  * Live sending: the transaction is signed locally with an explicit nonce, its
  * hash is written to the ledger as 'sent' BEFORE it is broadcast, and nothing
- * that happens after signing is ever recorded as 'refused' (it may be on
+ * that happens after submission is ever recorded as 'refused' (it may be on
  * chain). reconcilePending() settles 'sent' rows from the chain (src/tx-status.ts)
  * and blocks the wallet while one could still land.
  */
@@ -112,6 +112,8 @@ export type Purpose =
 export interface TxRequest {
   role: WalletRole;
   purpose: Purpose;
+  /** When a caller planned the transaction using a specific ledger mode. */
+  expectedDryRun?: boolean;
   to: Address;
   data?: Hex;
   value?: bigint;
@@ -768,6 +770,7 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
 
   try {
     if (isKilled()) return refuse('KILL file present: no transaction may be sent');
+    if (req.expectedDryRun !== undefined && req.expectedDryRun !== dryRun) return refuse('transaction mode changed before submission');
     let risk: Risk;
     try {
       risk = loadRisk();
@@ -853,11 +856,12 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
       note = [note, sim.note].filter(Boolean).join('; ');
     }
 
-    if (dryRun || !liveAllowedNow()) {
+    if (dryRun) {
       const sendId = record(req, value, true, 'simulated', note, { usd });
       log.info('simulated', { role: req.role, purpose: req.purpose, ref: req.ref, value: formatEther(value), note });
       return { ok: true, status: 'simulated', dryRun: true, note, sendId, quoted, amountOut: quoted, usd };
     }
+    if (!liveAllowedNow()) return refuse('live mode was switched off before signing');
 
     // Live.
     const key = heldPrivateKey(req.role);
@@ -902,6 +906,8 @@ async function sendLocked(input: TxRequest): Promise<TxOutcome> {
       return refuse(`signing failed, nothing was broadcast: ${errMsg(e)}`);
     }
     if (isKilled()) return refuse('KILL file appeared before sending');
+    if (BLOCKED_WHEN_PAUSED.has(req.purpose) && isPaused()) return refuse('PAUSED: no new buys, buybacks, settlements or launches');
+    if (!liveAllowedNow()) return refuse('live mode was switched off before broadcast');
 
     // The hash is known before the broadcast: the 'sent' row exists before anything
     // can reach the chain, so a crash from here on still leaves a row to reconcile.

@@ -20,11 +20,12 @@ import { config } from '../../src/config.js';
 import { db, useTestDb } from '../../src/db.js';
 import { resetPostingStateForTest } from '../../src/posting/index.js';
 import { setPaused } from '../../src/state.js';
-import type { AssetCtx, Universe } from '../../src/perps/api.js';
+import type { AssetCtx, ClearinghouseState, OpenOrder, Universe, UserFill } from '../../src/perps/api.js';
 import { loadPerps, resetPerpsConfigCache } from '../../src/perps/config.js';
 import { HOUR_MS, type Candle } from '../../src/perps/outcome.js';
 import { actionHash, AGENT_TYPES, L1_DOMAIN } from '../../src/perps/sign.js';
-import { getPosition, insertCall, saveCtxs } from '../../src/perps/store.js';
+import { getPosition, insertCall, saveCtxs, updatePosition } from '../../src/perps/store.js';
+import type { OrderWire } from '../../src/perps/wire.js';
 
 const api = vi.hoisted(() => ({
   candles: vi.fn(),
@@ -205,18 +206,19 @@ describe('the order function refuses anything outside the rules', () => {
 
 describe('the live path (network replaced)', () => {
   it('signs with the API wallet, opens IOC, places reduce-only stop and take profit, books the stop from the fills', async () => {
-    const sent: Array<{ action: { type: string; orders?: Array<Record<string, unknown>> }; nonce: number; signature: { r: `0x${string}`; s: `0x${string}`; v: number }; vaultAddress: null }> = [];
+    const sent: Array<{ action: { type: string; orders?: Array<Record<string, unknown>> }; nonce: number; expiresAfter?: number; signature: { r: `0x${string}`; s: `0x${string}`; v: number }; vaultAddress: null }> = [];
     let oid = 100;
     const post = async (url: string, body: unknown) => {
       expect(url).toBe('https://api.hyperliquid.xyz/exchange');
       const b = body as (typeof sent)[number];
       sent.push(b);
       if (b.action.type === 'updateLeverage') return { status: 'ok', response: { type: 'default' } };
+      if (b.action.type === 'cancel') return cancelStatus('success');
       const o = b.action.orders![0]!;
       if ('limit' in (o.t as object)) return { status: 'ok', response: { type: 'order', data: { statuses: [{ filled: { totalSz: o.s, avgPx: '90000.0', oid: ++oid } }] } } };
       return { status: 'ok', response: { type: 'order', data: { statuses: [{ resting: { oid: ++oid } }] } } };
     };
-    api.clearinghouseState.mockResolvedValue({ withdrawable: '50', marginSummary: { accountValue: '50', totalNtlPos: '0', totalMarginUsed: '0' }, assetPositions: [], time: 0 });
+    api.clearinghouseState.mockResolvedValue(accountState('0'));
     const deps = { post, live: true, key: KEY, account: ACCOUNT, nowSec: NOW };
     const posId = await openForCall(seedCall('BTC'), deps);
     const p = getPosition(posId!)!;
@@ -225,6 +227,7 @@ describe('the live path (network replaced)', () => {
     expect(sent[0]!.action).toEqual({ type: 'updateLeverage', asset: 0, isCross: false, leverage: 3 });
     const [entry, stop, take] = [sent[1]!, sent[2]!, sent[3]!].map((s) => s.action.orders![0]!);
     expect(entry).toMatchObject({ a: 0, b: true, r: false, t: { limit: { tif: 'Ioc' } } });
+    expect(sent[1]?.expiresAfter).toBeGreaterThan(NOW * 1000);
     const btcMark = Number(ctxs[meta.universe.findIndex((u) => u.name === 'BTC')]!.markPx);
     expect(Number(entry!.s) * btcMark).toBeLessThanOrEqual(30.01);
     expect(Number(entry!.s) * btcMark).toBeGreaterThan(29);
@@ -236,25 +239,27 @@ describe('the live path (network replaced)', () => {
         domain: L1_DOMAIN,
         types: AGENT_TYPES,
         primaryType: 'Agent',
-        message: { source: 'a', connectionId: actionHash(s.action, null, s.nonce) },
+        message: { source: 'a', connectionId: actionHash(s.action, null, s.nonce, s.expiresAfter) },
         signature: { r: s.signature.r, s: s.signature.s, v: BigInt(s.signature.v) },
       });
       expect(signer).toBe(privateKeyToAddress(KEY));
     }
     // The stop fired on the exchange: the position is gone, the take profit is cancelled, the result comes from the fills.
-    api.clearinghouseState.mockResolvedValue({ withdrawable: '40', marginSummary: { accountValue: '40', totalNtlPos: '0', totalMarginUsed: '0' }, assetPositions: [], time: 0 });
-    api.frontendOpenOrders.mockResolvedValue([{ coin: 'BTC', oid: 103, side: 'A', sz: '0.00033', limitPx: '1', timestamp: 0 }]);
+    const size = String(p.size);
+    const pnl = (85480 - 90000) * p.size!;
+    api.clearinghouseState.mockResolvedValue(accountState('0', NOW + 1));
+    api.frontendOpenOrders.mockResolvedValue([{ coin: 'BTC', oid: 103, side: 'A', sz: size, limitPx: '1', timestamp: 0 }]);
     api.userFillsByTime.mockResolvedValue([
-      { coin: 'BTC', px: '90000', sz: '0.00033', side: 'B', time: NOW * 1000, dir: 'Open Long', closedPnl: '0', oid: 101, fee: '0.0134', tid: 1, crossed: true },
-      { coin: 'BTC', px: '85480', sz: '0.00033', side: 'A', time: NOW * 1000 + 1, dir: 'Close Long', closedPnl: '-1.4916', oid: 102, fee: '0.0127', tid: 2, crossed: true },
+      { coin: 'BTC', px: '90000', sz: size, side: 'B', time: NOW * 1000, dir: 'Open Long', closedPnl: '0', oid: 101, fee: '0.0134', tid: 1, crossed: true },
+      { coin: 'BTC', px: '85480', sz: size, side: 'A', time: NOW * 1000 + 1, dir: 'Close Long', closedPnl: String(pnl), oid: 102, fee: '0.0127', tid: 2, crossed: true },
     ]);
-    api.userFunding.mockResolvedValue([{ time: NOW * 1000, delta: { type: 'funding', coin: 'BTC', usdc: '-0.002', szi: '0.00033', fundingRate: '0.00001' } }]);
+    api.userFunding.mockResolvedValue([{ time: NOW * 1000, delta: { type: 'funding', coin: 'BTC', usdc: '-0.002', szi: size, fundingRate: '0.00001' } }]);
     const w = await watchPositions(deps);
     expect(w.closed).toEqual([posId]);
     expect(sent.at(-1)!.action).toEqual({ type: 'cancel', cancels: [{ a: 0, o: 103 }] });
     const closed = getPosition(posId!)!;
     expect(closed).toMatchObject({ status: 'closed', exit_reason: 'stop_loss', exit_px: 85480 });
-    expect(closed.pnl_usd).toBeCloseTo(-1.4916 - 0.0261 - 0.002, 4);
+    expect(closed.pnl_usd).toBeCloseTo(pnl - 0.0261 - 0.002, 4);
   });
 });
 
@@ -263,7 +268,9 @@ describe('restart safety', () => {
     const callId = seedCall('BTC');
     const pos = seedPosition(callId, 0);
     db().prepare('update perps_positions set created_at = ? where id = ?').run(NOW - 900, pos);
-    api.clearinghouseState.mockResolvedValue({ withdrawable: '20', marginSummary: { accountValue: '30', totalNtlPos: '30', totalMarginUsed: '10' }, assetPositions: [{ type: 'oneWay', position: { coin: 'BTC', szi: '0.00063', entryPx: '47600', leverage: { type: 'isolated', value: 3 }, positionValue: '30', unrealizedPnl: '0', liquidationPx: '32000', marginUsed: '10' } }], time: 0 });
+    const state = accountState('0.00063');
+    state.assetPositions[0]!.position.entryPx = '47600';
+    api.clearinghouseState.mockResolvedValue(state);
     api.frontendOpenOrders.mockResolvedValue([]);
     const sent: string[] = [];
     const post = async (_u: string, body: unknown) => {
@@ -275,5 +282,231 @@ describe('restart safety', () => {
     expect(w.restoredStops).toBe(1);
     expect(sent).toEqual(['sl', 'tp']);
     expect(getPosition(pos)).toMatchObject({ status: 'open', entry_px: 47600, size: 0.00063, sl_px: 45220, sl_oid: 1, tp_oid: 2 });
+  });
+});
+
+function accountState(size: string, at = NOW): ClearinghouseState {
+  return {
+    withdrawable: '40',
+    marginSummary: { accountValue: '50', totalNtlPos: '30', totalMarginUsed: '10' },
+    assetPositions: size === '0' ? [] : [{ type: 'oneWay', position: { coin: 'BTC', szi: size, entryPx: '90000', leverage: { type: 'isolated', value: 3 }, positionValue: '30', unrealizedPnl: '0', liquidationPx: '60000', marginUsed: '10' } }],
+    time: at * 1000,
+  };
+}
+
+function orderStatus(status: unknown): unknown {
+  return { status: 'ok', response: { type: 'order', data: { statuses: [status] } } };
+}
+
+function cancelStatus(status: unknown): unknown {
+  return { status: 'ok', response: { type: 'cancel', data: { statuses: [status] } } };
+}
+
+function liveOrders() {
+  const actions: Array<{ type: string; orders?: OrderWire[]; cancels?: Array<{ a: number; o: number }> }> = [];
+  const reply = vi.fn<(action: (typeof actions)[number]) => unknown>();
+  const post = async (_url: string, body: unknown) => {
+    const { action } = body as { action: (typeof actions)[number] };
+    actions.push(action);
+    return reply(action);
+  };
+  return { actions, reply, deps: { post, live: true, key: KEY, account: ACCOUNT, nowSec: NOW } };
+}
+
+const STOP: OpenOrder = { coin: 'BTC', oid: 102, side: 'A', sz: '0.00033', limitPx: '85500', reduceOnly: true, isTrigger: true, timestamp: NOW * 1000 };
+const TAKE: OpenOrder = { ...STOP, oid: 103, limitPx: '99000' };
+const OPENED = NOW - 72 * 3600;
+
+function seedDuePosition(): number {
+  const id = seedPosition(seedCall(), 0);
+  updatePosition(id, { status: 'open', size: 0.00033, entry_px: 90000, opened_at: OPENED, sl_px: 85500, sl_oid: STOP.oid, tp_oid: TAKE.oid });
+  api.frontendOpenOrders.mockResolvedValue([STOP, TAKE]);
+  api.userFillsByTime.mockResolvedValue([]);
+  api.userFunding.mockResolvedValue([]);
+  return id;
+}
+
+function closingFill(size: string, oid: number, pnl: string, fee: string): UserFill {
+  return { coin: 'BTC', px: '88000', sz: size, side: 'A', time: NOW * 1000, dir: 'Close Long', closedPnl: pnl, oid, fee, tid: oid, crossed: true };
+}
+
+function openingFill(): UserFill {
+  return { ...closingFill('0.00033', 101, '0', '0'), dir: 'Open Long', side: 'B', px: '90000', time: OPENED * 1000 };
+}
+
+describe('live IOC close reconciliation', () => {
+  it('keeps the triggers and position on a partial fill, then closes only the residual on the next watch', async () => {
+    const id = seedDuePosition();
+    const { actions, deps, reply } = liveOrders();
+    api.clearinghouseState.mockResolvedValueOnce(accountState('0.00033')).mockResolvedValue(accountState('0.00022', NOW + 1));
+    reply.mockReturnValueOnce(orderStatus({ filled: { totalSz: '0.00011', avgPx: '88000', oid: 104 } }));
+    const firstFill = closingFill('0.00011', 104, '-0.22', '0.01');
+    api.userFillsByTime.mockResolvedValue([firstFill]);
+
+    expect((await watchPositions(deps)).closed).toEqual([]);
+    expect(actions).toHaveLength(1);
+    expect(actions[0]?.orders?.[0]).toMatchObject({ r: true, s: '0.00033', t: { limit: { tif: 'Ioc' } } });
+    expect(getPosition(id)).toMatchObject({ status: 'open', sl_oid: STOP.oid, tp_oid: TAKE.oid, closed_at: null, pnl_usd: null });
+    expect(api.userFillsByTime).not.toHaveBeenCalled();
+
+    api.clearinghouseState.mockResolvedValueOnce(accountState('0.00022', NOW + 60)).mockResolvedValue(accountState('0', NOW + 61));
+    reply.mockReturnValueOnce(orderStatus({ filled: { totalSz: '0.00022', avgPx: '88000', oid: 105 } })).mockReturnValue(cancelStatus('success'));
+    api.userFillsByTime.mockResolvedValue([openingFill(), firstFill, firstFill, closingFill('0.00022', 105, '-0.44', '0.02')]);
+
+    expect((await watchPositions({ ...deps, nowSec: NOW + 60 })).closed).toEqual([id]);
+    expect(actions[1]?.orders?.[0]).toMatchObject({ r: true, s: '0.00022' });
+    expect(actions.slice(2)).toEqual([STOP, TAKE].map((o) => ({ type: 'cancel', cancels: [{ a: 0, o: o.oid }] })));
+    expect(getPosition(id)).toMatchObject({ status: 'closed', exit_reason: 'time', pnl_usd: -0.69 });
+  });
+
+  it.each([
+    ['zero-fill acknowledgement', 'success'],
+    ['explicit rejection', { error: 'IOC could not immediately match' }],
+  ])('keeps protection and accounting open after %s', async (_label, status) => {
+    const id = seedDuePosition();
+    const { actions, deps, reply } = liveOrders();
+    api.clearinghouseState.mockResolvedValueOnce(accountState('0.00033')).mockResolvedValue(accountState('0.00033', NOW + 1));
+    reply.mockReturnValue(orderStatus(status));
+
+    expect((await watchPositions(deps)).closed).toEqual([]);
+    expect(actions.map((a) => a.type)).toEqual(['order']);
+    expect(getPosition(id)).toMatchObject({ status: 'open', sl_oid: STOP.oid, tp_oid: TAKE.oid, pnl_usd: null });
+  });
+
+  it('restores a missing stop for the confirmed residual after a partial close', async () => {
+    const id = seedDuePosition();
+    const { actions, deps, reply } = liveOrders();
+    api.clearinghouseState.mockResolvedValueOnce(accountState('0.00033')).mockResolvedValue(accountState('0.00022', NOW + 1));
+    api.frontendOpenOrders.mockResolvedValueOnce([STOP, TAKE]).mockResolvedValue([TAKE]);
+    reply.mockReturnValueOnce(orderStatus({ filled: { totalSz: '0.00011', avgPx: '88000', oid: 104 } }))
+      .mockReturnValueOnce(orderStatus({ resting: { oid: 106 } }));
+
+    expect((await watchPositions(deps)).closed).toEqual([]);
+    expect(actions.map((a) => a.type)).toEqual(['order', 'order']);
+    expect(actions[1]?.orders?.[0]).toMatchObject({ r: true, s: '0.00022', t: { trigger: { tpsl: 'sl' } } });
+    expect(getPosition(id)).toMatchObject({ status: 'open', sl_oid: 106, tp_oid: TAKE.oid, pnl_usd: null });
+  });
+
+  it.each([
+    ['missing', null],
+    ['stale', accountState('0', NOW - 600)],
+  ])('keeps protection when the post-close account snapshot is %s', async (_label, state) => {
+    const id = seedDuePosition();
+    const { actions, deps, reply } = liveOrders();
+    api.clearinghouseState.mockResolvedValueOnce(accountState('0.00033')).mockResolvedValue(state);
+    reply.mockReturnValue(orderStatus({ filled: { totalSz: '0.00033', avgPx: '88000', oid: 104 } }));
+
+    expect((await watchPositions(deps)).closed).toEqual([]);
+    expect((await watchPositions({ ...deps, nowSec: NOW + 60 })).closed).toEqual([]);
+    expect(actions.map((a) => a.type)).toEqual(['order']);
+    expect(getPosition(id)).toMatchObject({ status: 'open', sl_oid: STOP.oid, tp_oid: TAKE.oid, pnl_usd: null });
+  });
+
+  it.each(['unknown', 'sent'])('reconciles a timed out close recorded as %s before retrying', async (status) => {
+    const id = seedDuePosition();
+    const { actions, deps, reply } = liveOrders();
+    api.clearinghouseState.mockResolvedValue(accountState('0.00033'));
+    reply.mockImplementationOnce(() => { throw new Error('submission timed out'); }).mockReturnValue(cancelStatus('success'));
+
+    expect((await watchPositions(deps)).closed).toEqual([]);
+    // A restart can leave the original 'sent' row before the handler records the timeout.
+    if (status === 'sent') db().prepare("update perps_orders set status = 'sent' where position_id = ? and kind = 'close'").run(id);
+    api.clearinghouseState.mockResolvedValue(accountState('0.00033', NOW + 1));
+    expect((await watchPositions({ ...deps, nowSec: NOW + 1 })).closed).toEqual([]);
+    expect(actions.map((a) => a.type)).toEqual(['order']);
+    expect(getPosition(id)?.status).toBe('open');
+
+    api.clearinghouseState.mockResolvedValue(accountState('0', NOW + 60));
+    api.userFillsByTime.mockResolvedValue([openingFill(), closingFill('0.00033', 104, '-0.66', '0.03')]);
+    expect((await watchPositions({ ...deps, nowSec: NOW + 60 })).closed).toEqual([id]);
+    expect(actions.map((a) => a.type)).toEqual(['order', 'cancel', 'cancel']);
+    expect(getPosition(id)).toMatchObject({ status: 'closed', exit_reason: 'time', pnl_usd: -0.69 });
+  });
+
+  it('retries only the failed trigger cancellation on a later watch', async () => {
+    const id = seedDuePosition();
+    const { actions, deps, reply } = liveOrders();
+    api.clearinghouseState.mockResolvedValueOnce(accountState('0.00033')).mockResolvedValue(accountState('0', NOW + 1));
+    api.userFillsByTime.mockResolvedValue([openingFill(), closingFill('0.00033', 104, '-0.66', '0.03')]);
+    reply.mockReturnValueOnce(orderStatus({ filled: { totalSz: '0.00033', avgPx: '88000', oid: 104 } }))
+      .mockReturnValueOnce(cancelStatus({ error: 'cancellation rejected' }))
+      .mockReturnValue(cancelStatus('success'));
+
+    expect((await watchPositions(deps)).closed).toEqual([]);
+    expect(getPosition(id)).toMatchObject({ status: 'open', pnl_usd: null });
+
+    api.clearinghouseState.mockResolvedValue(accountState('0', NOW + 60));
+    api.frontendOpenOrders.mockResolvedValue([STOP]);
+    expect((await watchPositions({ ...deps, nowSec: NOW + 60 })).closed).toEqual([id]);
+    expect(actions.slice(1).map((a) => a.cancels?.[0]?.o)).toEqual([STOP.oid, TAKE.oid, STOP.oid]);
+    expect(getPosition(id)).toMatchObject({ status: 'closed', exit_reason: 'time', pnl_usd: -0.69 });
+  });
+
+  it('leaves PnL unknown when flat but some closing fills are missing', async () => {
+    const id = seedDuePosition();
+    const { deps, reply } = liveOrders();
+    api.clearinghouseState.mockResolvedValueOnce(accountState('0.00033')).mockResolvedValue(accountState('0', NOW + 1));
+    api.userFillsByTime.mockResolvedValue([closingFill('0.00011', 104, '-0.22', '0.01')]);
+    reply.mockReturnValueOnce(orderStatus({ filled: { totalSz: '0.00033', avgPx: '88000', oid: 105 } })).mockReturnValue(cancelStatus('success'));
+
+    expect((await watchPositions(deps)).closed).toEqual([id]);
+    expect(getPosition(id)).toMatchObject({ status: 'closed', exit_reason: 'time', pnl_usd: null });
+  });
+
+  it('blocks new risk while today’s realized PnL is unknown', async () => {
+    const id = seedDuePosition();
+    updatePosition(id, { status: 'closed', closed_at: NOW, pnl_usd: null });
+    const { actions, deps, reply } = liveOrders();
+    api.clearinghouseState.mockResolvedValue(accountState('0'));
+    reply.mockReturnValue(orderStatus({ filled: { totalSz: '0.00033', avgPx: '2500', oid: 104 } }));
+
+    const other = seedPosition(seedCall('ETH'), 0);
+    const result = await sendPerps({ kind: 'open', positionId: other }, deps);
+    expect(result).toMatchObject({ status: 'refused', reason: expect.stringContaining('daily loss unknown') });
+    expect(actions).toEqual([]);
+  });
+});
+
+describe('ambiguous live entry', () => {
+  it('keeps the entry eligible for recovery after a timeout and protects the exchange fill', async () => {
+    const { actions, deps, reply } = liveOrders();
+    const callId = seedCall();
+    api.clearinghouseState.mockResolvedValue(accountState('0'));
+    reply.mockReturnValueOnce({ status: 'ok', response: { type: 'default' } })
+      .mockImplementationOnce(() => { throw new Error('submission timed out'); });
+
+    expect(await openForCall(callId, deps)).toBeNull();
+    const { id } = db().prepare('select id from perps_positions where call_id = ?').get(callId) as { id: number };
+    expect(getPosition(id)?.status).toBe('opening');
+
+    api.clearinghouseState.mockResolvedValue(accountState('0.00022', NOW + 60));
+    api.frontendOpenOrders.mockResolvedValue([]);
+    reply.mockReturnValueOnce(orderStatus({ resting: { oid: 102 } }))
+      .mockReturnValueOnce(orderStatus({ resting: { oid: 103 } }));
+    expect((await watchPositions({ ...deps, nowSec: NOW + 60 })).restoredStops).toBe(1);
+    expect(actions.slice(2).map((a) => a.orders?.[0])).toMatchObject([
+      { r: true, s: '0.00022', t: { trigger: { tpsl: 'sl' } } },
+      { r: true, s: '0.00022', t: { trigger: { tpsl: 'tp' } } },
+    ]);
+    expect(getPosition(id)).toMatchObject({ status: 'open', size: 0.00022, sl_oid: STOP.oid, tp_oid: TAKE.oid });
+  });
+});
+
+describe('live entry immediately before submission', () => {
+  it.each([
+    ['KILL', () => writeFileSync(KILL, 'test')],
+    ['pause', () => setPaused(true, 'test')],
+  ])('refuses the IOC if %s is set during the margin read', async (_label, stop) => {
+    const { actions, deps, reply } = liveOrders();
+    api.clearinghouseState.mockImplementation(async () => {
+      stop();
+      return accountState('0');
+    });
+    reply.mockReturnValueOnce({ status: 'ok', response: { type: 'default' } })
+      .mockReturnValue(orderStatus({ filled: { totalSz: '0.00033', avgPx: '90000', oid: 101 } }));
+
+    expect(await openForCall(seedCall(), deps)).toBeNull();
+    expect(actions.map((a) => a.type)).toEqual(['updateLeverage']);
+    expect(db().prepare("select status from perps_orders where kind = 'open'").pluck().get()).toBe('refused');
   });
 });

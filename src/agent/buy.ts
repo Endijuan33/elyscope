@@ -361,7 +361,7 @@ export async function evaluateSignal(sig: SignalRow, ctx: TickContext, opts: { c
 
   let out: TxOutcome;
   try {
-    out = await sendTx({ role: 'AGENT', purpose: 'trade_buy', to: tx.to, data: tx.data, value: tx.value, ref: token });
+    out = await sendTx({ role: 'AGENT', purpose: 'trade_buy', expectedDryRun: ctx.dryRun, to: tx.to, data: tx.data, value: tx.value, ref: token });
   } catch (e) {
     return stop('send', 'refused', `send error: ${errMsg(e)}`, { data: wouldBe, sizeWei, sizeUsd });
   }

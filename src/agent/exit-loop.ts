@@ -326,9 +326,11 @@ async function manageOne(row: PositionRow, ctx: TickContext): Promise<ExitOutcom
   return r;
 }
 
-async function send(req: Parameters<typeof sendTx>[0]): Promise<{ out: TxOutcome | null; error: string | null }> {
+async function send(req: Parameters<typeof sendTx>[0], dryRun: boolean): Promise<{ out: TxOutcome | null; error: string | null }> {
   try {
-    return { out: await sendTx(req), error: null };
+    const out = await sendTx({ ...req, expectedDryRun: dryRun });
+    if (out.ok && out.dryRun !== dryRun) return { out: null, error: 'transaction mode changed before submission' };
+    return { out, error: null };
   } catch (e) {
     return { out: null, error: errMsg(e) };
   }
@@ -429,7 +431,7 @@ async function executeSell(
   let approveOut: TxOutcome | null = null;
   if (needsApprove) {
     const ap = buildApprove(token, MONTRA.LaunchRouter, left);
-    const { out, error } = await send({ role: 'AGENT', purpose: 'approve', to: ap.to, data: ap.data, value: ap.value, ref: token });
+    const { out, error } = await send({ role: 'AGENT', purpose: 'approve', to: ap.to, data: ap.data, value: ap.value, ref: token }, ctx.dryRun);
     if (!out) return refuse(`approve error: ${error}`);
     await charge(out); // the approval's gas is a cost of the position whether or not the sale follows
     if (!out.ok) return refuse(`approve refused: ${out.reason ?? out.status}`, { sendId: out.sendId });
@@ -474,7 +476,7 @@ async function executeSell(
     value: tx.value,
     ref: token,
     costBasis: { positionId: p.id, costWei: cost, tokensBought: bought },
-  });
+  }, ctx.dryRun);
   if (!out) return refuse(`sell error: ${error}`, wouldBe);
   if (out.status === 'sent') {
     // Left this machine, no receipt yet: pending, never sent again. src/agent/pending.ts settles it.

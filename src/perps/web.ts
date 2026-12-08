@@ -57,7 +57,8 @@ function callView(c: CallRow, mark: number | undefined) {
 
 function positionView(p: PositionRow, mark: number | undefined, cfg: PerpsConfig | null) {
   const sign = p.direction === 'long' ? 1 : -1;
-  const est = p.status === 'open' && mark && p.size && p.entry_px ? sign * p.size * (mark - p.entry_px) - (p.fees_usd ?? 0) - (cfg ? (p.size * mark * cfg.trading.takerFeePct) / 100 : 0) : null;
+  const size = p.remaining_size ?? p.size;
+  const est = p.status === 'open' && mark && size && p.entry_px ? sign * size * (mark - p.entry_px) - (p.fees_usd ?? 0) - (cfg ? (size * mark * cfg.trading.takerFeePct) / 100 : 0) : null;
   return {
     id: p.id,
     coin: p.coin,

@@ -8,7 +8,7 @@
  * want (open the position of a call, place its stop, close it ...) and this
  * function builds the action itself from the stored rows, config/perps.json
  * and the latest mark price. Every attempt is written to perps_orders (refused,
- * simulated, sent, ok, error) before anything leaves the machine.
+ * simulated, sent, ok, error, unknown) before anything leaves the machine.
  *
  * Checks, the first failure refuses:
  *   1. config/perps.json loads and validates (fail closed).
@@ -47,7 +47,7 @@ import { db, now, toJson } from '../db.js';
 import { ENV_PATH, heldPrivateKey } from '../env.js';
 import { errMsg, logger } from '../log.js';
 import { isKilled, isPaused } from '../state.js';
-import { clearinghouseState } from './api.js';
+import { clearinghouseState, isFreshAccountState } from './api.js';
 import { bandTraded, loadPerps, type PerpsConfig } from './config.js';
 import { signL1Action } from './sign.js';
 import { getCall, getCtx, getPosition, openPositions, realizedSince, type CtxRow, type PositionRow } from './store.js';
@@ -64,6 +64,8 @@ export const MAX_MARK_AGE_SEC = 120;
 export const MAX_CALL_AGE_SEC = 900;
 /** Worst fill accepted for a triggered stop or take profit, beyond the trigger price (they must fill). */
 export const TRIGGER_SLIPPAGE_PCT = 5;
+/** Keep a timed-out IOC from executing after the watcher reconciles and retries. */
+export const IOC_LIFETIME_MS = 30_000;
 
 export type PerpsRequest =
   | { kind: 'leverage'; positionId: number }
@@ -75,7 +77,7 @@ export type PerpsRequest =
 
 export interface PerpsResult {
   ok: boolean;
-  status: 'refused' | 'simulated' | 'ok' | 'error';
+  status: 'refused' | 'simulated' | 'ok' | 'error' | 'unknown';
   dryRun: boolean;
   reason?: string;
   orderRowId: number | null;
@@ -112,13 +114,13 @@ export function perpsModeText(): string {
 // ---------------------------------------------------------------------------
 // ledger
 
-function record(kind: string, positionId: number | null, coin: string | null, dryRun: boolean, status: string, reason: string | null, request: unknown, response: unknown = null, fill: { oid?: number | null; avgPx?: number | null; filledSz?: number | null } = {}): number {
+function record(kind: string, positionId: number | null, coin: string | null, dryRun: boolean, status: string, reason: string | null, request: unknown, response: unknown = null, fill: { oid?: number | null; avgPx?: number | null; filledSz?: number | null } = {}, expiresAt: number | null = null): number {
   const r = db()
     .prepare(
-      `insert into perps_orders (at, kind, position_id, coin, dry_run, status, reason, request_json, response_json, oid, avg_px, filled_sz)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `insert into perps_orders (at, kind, position_id, coin, dry_run, status, reason, request_json, response_json, oid, avg_px, filled_sz, expires_at_ms)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-    .run(now(), kind, positionId, coin, dryRun ? 1 : 0, status, reason, request === null ? null : toJson(request), response === null ? null : toJson(response), fill.oid ?? null, fill.avgPx ?? null, fill.filledSz ?? null);
+    .run(now(), kind, positionId, coin, dryRun ? 1 : 0, status, reason, request === null ? null : toJson(request), response === null ? null : toJson(response), fill.oid ?? null, fill.avgPx ?? null, fill.filledSz ?? null, expiresAt);
   return Number(r.lastInsertRowid);
 }
 
@@ -166,6 +168,7 @@ let simOid = 0;
 function check(req: PerpsRequest, pos: PositionRow, cfg: PerpsConfig, dryRun: boolean, nowSec: number): Verdict {
   const t = cfg.trading;
   const isBuy = pos.direction === 'long';
+  const sizeLeft = pos.remaining_size ?? pos.size ?? 0;
   switch (req.kind) {
     case 'leverage':
     case 'open': {
@@ -189,10 +192,11 @@ function check(req: PerpsRequest, pos: PositionRow, cfg: PerpsConfig, dryRun: bo
         if (ctx.max_leverage !== null && t.leverage > ctx.max_leverage) return no(`${pos.coin} allows at most ${ctx.max_leverage}x`);
         return { ok: true, built: { action: updateLeverageAction(ctx.asset, false, t.leverage), sim: { oid: null, avgPx: null, filledSz: null } } };
       }
-      const others = openPositions(dryRun).filter((p) => p.id !== pos.id && p.status !== 'opening');
+      const others = openPositions(dryRun).filter((p) => p.id !== pos.id && (!dryRun || p.status !== 'opening'));
       if (others.some((p) => p.coin === pos.coin)) return no(`already a position on ${pos.coin}`);
       if (others.length >= t.maxOpenPositions) return no(`max open positions (${t.maxOpenPositions}) reached`);
       const lost = realizedSince(dayStartSec(nowSec), dryRun);
+      if (lost === null) return no('daily loss unknown: a closed position still has unknown PnL');
       if (lost <= t.dailyLossStopUsd) return no(`daily loss stop: ${lost.toFixed(2)} USD today`);
       const mark = ctx.mark_px!;
       const size = roundSizeDown((t.marginUsd * t.leverage) / mark, ctx.sz_decimals);
@@ -204,24 +208,24 @@ function check(req: PerpsRequest, pos: PositionRow, cfg: PerpsConfig, dryRun: bo
     }
     case 'stop':
     case 'take_profit': {
-      if (pos.status !== 'open' || !(pos.size! > 0) || !(pos.entry_px! > 0)) return no('position is not open with a known size and entry');
+      if (pos.status !== 'open' || !(sizeLeft > 0) || !(pos.entry_px! > 0)) return no('position is not open with a known size and entry');
       const ctx = getCtx(pos.coin);
       if (!ctx) return no(`no market data for ${pos.coin}`);
       const p = protectivePrices(pos.direction, pos.entry_px!, t, ctx.sz_decimals);
       const trigger = req.kind === 'stop' ? p.stop : p.take;
       // The closing side sells a long and buys a short; the limit is the worst fill accepted once triggered.
       const limit = roundPerpPrice(trigger * (1 + ((isBuy ? -1 : 1) * TRIGGER_SLIPPAGE_PCT) / 100), ctx.sz_decimals);
-      const wire = triggerOrderWire(ctx.asset, !isBuy, limit, pos.size!, trigger, req.kind === 'stop' ? 'sl' : 'tp');
+      const wire = triggerOrderWire(ctx.asset, !isBuy, limit, sizeLeft, trigger, req.kind === 'stop' ? 'sl' : 'tp');
       return { ok: true, built: { action: orderAction([wire]), sim: { oid: --simOid, avgPx: null, filledSz: null } } };
     }
     case 'close': {
-      if (pos.status !== 'open' || !(pos.size! > 0)) return no('position is not open');
+      if (pos.status !== 'open' || !(sizeLeft > 0)) return no('position is not open');
       const ctx = freshCtx(pos.coin, nowSec);
       if (typeof ctx === 'string') return no(ctx);
       const mark = ctx.mark_px!;
       // Closing must go through: a wider band than the entry (twice the entry slippage).
       const px = roundPerpPrice(mark * (1 + ((isBuy ? -1 : 1) * t.maxSlippagePct * 2) / 100), ctx.sz_decimals);
-      return { ok: true, built: { action: orderAction([limitOrderWire(ctx.asset, !isBuy, px, pos.size!, true, 'Ioc')]), sim: { oid: --simOid, avgPx: mark, filledSz: pos.size } } };
+      return { ok: true, built: { action: orderAction([limitOrderWire(ctx.asset, !isBuy, px, sizeLeft, true, 'Ioc')]), sim: { oid: --simOid, avgPx: mark, filledSz: sizeLeft } } };
     }
     case 'cancel': {
       if (req.oid !== pos.sl_oid && req.oid !== pos.tp_oid) return no('only this position\'s own stop or take profit can be cancelled');
@@ -241,14 +245,14 @@ interface ExchangeResponse {
 }
 
 /** The first order status of an /exchange answer: filled, resting, or an error text. */
-export function parseOrderStatus(body: unknown): { ok: boolean; reason?: string; oid?: number | null; avgPx?: number | null; filledSz?: number | null } {
+export function parseOrderStatus(body: unknown): { ok: boolean; rejected?: boolean; reason?: string; oid?: number | null; avgPx?: number | null; filledSz?: number | null } {
   const b = body as ExchangeResponse | null;
-  if (!b || b.status !== 'ok') return { ok: false, reason: `exchange: ${typeof b?.response === 'string' ? b.response.slice(0, 200) : 'not ok'}` };
+  if (!b || b.status !== 'ok') return { ok: false, rejected: b?.status === 'err', reason: `exchange: ${typeof b?.response === 'string' ? b.response.slice(0, 200) : 'not ok'}` };
   if (typeof b.response !== 'object' || !b.response) return { ok: true };
   if (b.response.type !== 'order') return { ok: true };
   const st = b.response.data?.statuses?.[0];
   if (!st || typeof st === 'string') return st === 'success' ? { ok: true } : { ok: false, reason: `exchange: ${String(st ?? 'no status')}` };
-  if (typeof st.error === 'string') return { ok: false, reason: `exchange: ${st.error.slice(0, 200)}` };
+  if (typeof st.error === 'string') return { ok: false, rejected: true, reason: `exchange: ${st.error.slice(0, 200)}` };
   const filled = st.filled as { totalSz?: string; avgPx?: string; oid?: number } | undefined;
   if (filled) return { ok: true, oid: filled.oid ?? null, avgPx: Number(filled.avgPx), filledSz: Number(filled.totalSz) };
   const resting = st.resting as { oid?: number } | undefined;
@@ -257,11 +261,11 @@ export function parseOrderStatus(body: unknown): { ok: boolean; reason?: string;
 }
 
 /** /exchange cancel answers statuses: ["success"] or [{ error }]. */
-function parseCancel(body: unknown): { ok: boolean; reason?: string } {
+function parseCancel(body: unknown, leverage: boolean): { ok: boolean; reason?: string } {
   const b = body as ExchangeResponse | null;
   if (!b || b.status !== 'ok') return { ok: false, reason: 'exchange: not ok' };
   const st = typeof b.response === 'object' ? b.response?.data?.statuses?.[0] : undefined;
-  if (st === 'success' || st === undefined) return { ok: true };
+  if (st === 'success' || (leverage && typeof b.response === 'object' && b.response?.type === 'default')) return { ok: true };
   return { ok: false, reason: `exchange: ${typeof st === 'object' && st && typeof st.error === 'string' ? st.error : String(st)}` };
 }
 
@@ -296,6 +300,7 @@ export async function sendPerps(req: PerpsRequest, deps: ExchangeDeps = {}): Pro
   const pos = getPosition(req.positionId);
   const coin = pos?.coin ?? null;
   const protective = req.kind === 'stop';
+  const entry = req.kind === 'open' || req.kind === 'leverage';
   const killed = isKilled();
   const testLive = deps.post !== undefined && deps.live === true && (!killed || protective);
   const dryRun = deps.post !== undefined ? !testLive : !perpsLiveAllowedNow({ ignoreKill: protective });
@@ -313,7 +318,7 @@ export async function sendPerps(req: PerpsRequest, deps: ExchangeDeps = {}): Pro
   }
   if (!pos) return refuse('no such position');
   if (killed && !protective) return refuse('KILL is set: no new perps orders (exchange stops stay in place)');
-  if (isPaused() && (req.kind === 'open' || req.kind === 'leverage')) return refuse('paused: no new positions');
+  if (entry && isPaused()) return refuse('paused: no new positions');
   if ((pos.dry_run === 1) !== dryRun) return refuse(`position mode (${pos.dry_run ? 'simulated' : 'live'}) does not match the order mode now`);
 
   const v = check(req, pos, cfg, dryRun, nowSec);
@@ -330,28 +335,48 @@ export async function sendPerps(req: PerpsRequest, deps: ExchangeDeps = {}): Pro
   if (!key || !account) return refuse('PERPS key or account not configured');
   if (req.kind === 'open') {
     const st = await clearinghouseState(account!);
-    const free = st ? Number(st.withdrawable) : NaN;
-    if (!(free >= cfg.trading.marginUsd * 1.02)) return refuse(`account free margin ${Number.isFinite(free) ? free.toFixed(2) : 'unknown'} USD is below ${cfg.trading.marginUsd}`);
+    const atMs = deps.nowSec === undefined ? Date.now() : deps.nowSec * 1000;
+    if (!isFreshAccountState(st, atMs)) return refuse('account state missing or stale');
+    const free = Number(st.withdrawable);
+    if (!Number.isFinite(free) || free < cfg.trading.marginUsd * 1.02) return refuse(`account free margin ${Number.isFinite(free) ? free.toFixed(2) : 'unknown'} USD is below ${cfg.trading.marginUsd}`);
+    if (st.assetPositions.some(({ position }) => position.coin === pos.coin && Number(position.szi) !== 0)) return refuse(`already exchange exposure on ${pos.coin}`);
   }
   const nonce = nextNonce();
-  const id = record(req.kind, pos.id, pos.coin, false, 'sent', null, v.built.action);
+  const ioc = req.kind === 'open' || req.kind === 'close';
+  const expiresAfter = ioc ? (deps.nowSec === undefined ? Date.now() : deps.nowSec * 1000) + IOC_LIFETIME_MS : null;
+  let signature: Awaited<ReturnType<typeof signL1Action>>;
+  try {
+    signature = await signL1Action(key, v.built.action, nonce, { mainnet: true, expiresAfter });
+  } catch (e) {
+    return refuse(`signing failed: ${errMsg(e)}`);
+  }
+  if (!protective && isKilled()) return refuse('KILL is set: no new perps orders (exchange stops stay in place)');
+  if (entry && isPaused()) return refuse('paused: no new positions');
+  if (!deps.post && !perpsLiveAllowedNow({ ignoreKill: protective })) return refuse('live perps mode was switched off before submission');
+
+  const id = record(req.kind, pos.id, pos.coin, false, 'sent', null, v.built.action, null, {}, expiresAfter);
+  const unknown = (reason: string, response: unknown): PerpsResult => {
+    updateOrder(id, 'unknown', reason, response);
+    log.error('perps submission outcome unknown', { kind: req.kind, positionId: pos.id, reason });
+    return { ok: false, status: 'unknown', dryRun: false, reason, orderRowId: id };
+  };
   let body: unknown;
   try {
-    const signature = await signL1Action(key, v.built.action, nonce, { mainnet: true });
-    const payload = { action: v.built.action, nonce, signature, vaultAddress: null };
+    const payload = { action: v.built.action, nonce, signature, vaultAddress: null, ...(expiresAfter === null ? {} : { expiresAfter }) };
     body = deps.post ? await deps.post(EXCHANGE_URL, payload) : await postExchange(payload);
   } catch (e) {
-    // Signed and maybe sent: never "refused". The monitor reconciles from the account state.
-    updateOrder(id, 'error', `send failed: ${errMsg(e)}`, null);
-    log.error('perps action send failed', { kind: req.kind, positionId: pos.id, error: errMsg(e) });
-    return { ok: false, status: 'error', dryRun: false, reason: `send failed: ${errMsg(e)}`, orderRowId: id };
+    return unknown(`send failed: ${errMsg(e)}`, null);
   }
-  const parsed: { ok: boolean; reason?: string; oid?: number | null; avgPx?: number | null; filledSz?: number | null } =
-    req.kind === 'cancel' || req.kind === 'leverage' ? parseCancel(body) : parseOrderStatus(body);
+  const parsed: ReturnType<typeof parseOrderStatus> =
+    req.kind === 'cancel' || req.kind === 'leverage' ? parseCancel(body, req.kind === 'leverage') : parseOrderStatus(body);
   if (!parsed.ok) {
+    if (ioc && !parsed.rejected) return unknown('IOC response did not establish a final order status', body);
     updateOrder(id, 'error', parsed.reason ?? 'error', body);
     log.error('perps action rejected by the exchange', { kind: req.kind, positionId: pos.id, reason: parsed.reason });
     return { ok: false, status: 'error', dryRun: false, reason: parsed.reason, orderRowId: id };
+  }
+  if (ioc && (!Number.isFinite(parsed.filledSz) || !(parsed.filledSz! > 0) || !Number.isFinite(parsed.avgPx) || !(parsed.avgPx! > 0))) {
+    return unknown('IOC response did not confirm a positive fill', body);
   }
   const fill = { oid: parsed.oid ?? null, avgPx: parsed.avgPx ?? null, filledSz: parsed.filledSz ?? null };
   updateOrder(id, 'ok', null, body, fill);

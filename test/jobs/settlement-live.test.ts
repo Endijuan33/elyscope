@@ -121,6 +121,7 @@ import { db, kvSet, useTestDb } from '../../src/db.js';
 import { takenOutWei } from '../../src/ledger.js';
 import { setHypeUsdForTest } from '../../src/price.js';
 import { setRiskOverrideForTest } from '../../src/risk.js';
+import { sendTx } from '../../src/sender.js';
 import { addCapital, AGENT, BUYBACK, COSTS, H, riskFixture, rows } from './helpers.js';
 
 const slot = (iso: string): Date => new Date(iso);
@@ -213,6 +214,19 @@ describe('live settlement approvals', () => {
     expect(second.status).toBe('done');
     const made = rows<{ to_addr: string; status: string }>(`select to_addr, status from sends where purpose = 'settle_transfer' and status = 'confirmed'`);
     expect(made.map((s) => s.to_addr)).toEqual([COSTS.toLowerCase(), BUYBACK.toLowerCase()]); // costs sent once
+  });
+
+  it('keeps a live settlement approved when the first transfer returns a simulation', async () => {
+    const r = await runSettlement({ slot: slot('2026-12-06T19:00:00Z') });
+    approve(r.id!);
+    vi.mocked(sendTx).mockResolvedValueOnce({ ok: true, status: 'simulated', dryRun: true, sendId: 0 });
+
+    const out = await executeSettlement(r.id!);
+    expect(out.status).toBe('approved');
+    expect(status(r.id!)).toBe('approved');
+    expect(m.balances[COSTS.toLowerCase()] ?? 0n).toBe(0n);
+    expect(m.balances[BUYBACK.toLowerCase()]).toBe(H(1));
+    expect((await executeSettlement(r.id!)).status).toBe('done');
   });
 
   it('a transfer that left without a receipt and was dropped is sent again: never done with a transfer missing', async () => {

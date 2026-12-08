@@ -718,14 +718,15 @@ export async function executeSettlement(id: number, linesSoFar: string[] = []): 
     // (mined: this call is refused as already made; dropped: it is sent again; still pending:
     // refused), so asking again can never pay twice.
     const out = await sendTx({ role: 'AGENT', purpose: 'settle_transfer', to, value: amount, settlementId: id });
-    if (!out.ok) {
+    if (!out.ok || out.dryRun !== dryRun) {
       const settled = transferMade(id, to, dryRun);
       if (settled && settled.status !== 'sent') {
         res.txs[label] = settled.tx_hash ?? res.txs[label];
         say(`${label}: ${h(amount)} to ${to} ${settled.status} (settled from the chain after a receipt timeout)${settled.tx_hash ? `, tx ${settled.tx_hash}` : ''}`);
         continue;
       }
-      const reason = `${label} transfer of ${h(amount)} ${out.status}: ${out.reason ?? ''}`;
+      const outcome = out.ok ? 'mode changed before submission' : `${out.status}: ${out.reason ?? ''}`;
+      const reason = `${label} transfer of ${h(amount)} ${outcome}`;
       const anyMade = transfers.some(([, addr, amt]) => amt > 0n && transferMade(id, addr, dryRun));
       if (!anyMade && attempts >= MAX_ATTEMPTS_WITHOUT_TRANSFER) {
         db().prepare(`update settlements set status = 'failed', reason = ?, txs_json = ? where id = ?`).run(

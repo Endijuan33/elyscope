@@ -61,6 +61,7 @@ export interface PositionRow {
   margin_usd: number;
   leverage: number;
   size: number | null;
+  remaining_size?: number | null;
   entry_px: number | null;
   opened_at: number | null;
   sl_px: number | null;
@@ -207,10 +208,25 @@ export function positionForCall(callId: number): PositionRow | undefined {
   return db().prepare('select * from perps_positions where call_id = ?').get(callId) as PositionRow | undefined;
 }
 
+export interface IocAttempt {
+  at: number;
+  status: 'sent' | 'unknown' | 'ok';
+  expires_at_ms: number | null;
+  filled_sz: number | null;
+}
+
+export function latestIocAttempt(positionId: number, kind: 'open' | 'close'): IocAttempt | undefined {
+  return db().prepare(
+    `select at, status, expires_at_ms, filled_sz from perps_orders
+     where position_id = ? and kind = ? and dry_run = 0 and status in ('sent', 'unknown', 'ok') order by id desc limit 1`,
+  ).get(positionId, kind) as IocAttempt | undefined;
+}
+
 /** Realized result (USD) of positions closed since `sinceSec` in this mode. */
-export function realizedSince(sinceSec: number, dryRun: boolean): number {
-  const r = db().prepare(`select coalesce(sum(pnl_usd), 0) s from perps_positions where status = 'closed' and closed_at >= ? and dry_run = ? and pnl_usd is not null`).get(sinceSec, dryRun ? 1 : 0) as { s: number };
-  return r.s;
+export function realizedSince(sinceSec: number, dryRun: boolean): number | null {
+  const r = db().prepare(`select coalesce(sum(pnl_usd), 0) s, count(*) - count(pnl_usd) unknown
+    from perps_positions where status = 'closed' and closed_at >= ? and dry_run = ?`).get(sinceSec, dryRun ? 1 : 0) as { s: number; unknown: number };
+  return r.unknown ? null : r.s;
 }
 
 export function updatePosition(id: number, fields: Partial<Omit<PositionRow, 'id'>>): void {

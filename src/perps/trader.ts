@@ -22,10 +22,10 @@
 import { config } from '../config.js';
 import { db, now } from '../db.js';
 import { errMsg, logger } from '../log.js';
-import { clearinghouseState, frontendOpenOrders, userFillsByTime, userFunding } from './api.js';
+import { clearinghouseState, frontendOpenOrders, isFreshAccountState, userFillsByTime, userFunding, type ClearinghouseState, type OpenOrder } from './api.js';
 import { loadPerps, type PerpsConfig } from './config.js';
-import { perpsLiveAllowedNow, protectivePrices, sendPerps, type ExchangeDeps } from './exchange.js';
-import { fundingBetween, getCall, getCtx, getPosition, openPositions, updatePosition, type PositionRow } from './store.js';
+import { IOC_LIFETIME_MS, perpsLiveAllowedNow, protectivePrices, sendPerps, type ExchangeDeps } from './exchange.js';
+import { fundingBetween, getCall, getCtx, getPosition, latestIocAttempt, openPositions, updatePosition, type IocAttempt, type PositionRow } from './store.js';
 
 const log = logger('perps-trader');
 
@@ -71,6 +71,10 @@ export async function openForCall(callId: number, deps: TraderDeps = {}): Promis
     return null;
   }
   const open = await sendPerps({ kind: 'open', positionId: id }, deps);
+  if (open.status === 'unknown') {
+    updatePosition(id, { note: 'entry outcome unknown: awaiting exchange reconciliation' });
+    return null;
+  }
   if (!open.ok || !(open.filledSz! > 0) || !(open.avgPx! > 0)) {
     updatePosition(id, { status: 'failed', note: `open: ${open.reason ?? 'not filled (IOC)'}` });
     return null;
@@ -114,41 +118,123 @@ function closeSim(p: PositionRow, exitPx: number, reason: string, cfg: PerpsConf
   updatePosition(p.id, { status: 'closed', exit_px: exitPx, exit_reason: reason, closed_at: atSec, fees_usd: round4(fees), funding_usd: round4(funding), pnl_usd: round4(pnl) });
 }
 
-/** Market close (reduce-only IOC), then cancels the triggers and books the result. */
-export async function closePosition(p: PositionRow, reason: string, deps: TraderDeps = {}): Promise<boolean> {
-  const cfg = loadPerps();
-  const r = await sendPerps({ kind: 'close', positionId: p.id }, deps);
-  if (!r.ok) {
-    log.error('perps close failed', { positionId: p.id, reason: r.reason });
-    updatePosition(p.id, { note: `close failed: ${r.reason ?? 'error'}` });
-    return false;
-  }
-  const at = deps.nowSec ?? now();
-  if (r.dryRun) {
-    closeSim(p, r.avgPx ?? getCtx(p.coin)?.mark_px ?? p.entry_px!, reason, cfg, at);
-    return true;
-  }
-  for (const oid of [p.sl_oid, p.tp_oid]) if (oid) await sendPerps({ kind: 'cancel', positionId: p.id, oid }, deps);
-  await settleFromFills(p, reason, deps, r.avgPx ?? null);
-  return true;
+async function readAccount(deps: TraderDeps): Promise<ClearinghouseState | null> {
+  const account = deps.account ?? config.perps.account;
+  if (!account) return null;
+  const state = await (deps.state ?? clearinghouseState)(account);
+  const atMs = deps.nowSec === undefined ? Date.now() : deps.nowSec * 1000;
+  return isFreshAccountState(state, atMs) ? state : null;
 }
 
-/** Books a live position's result from the account's fills and funding since it opened. */
-async function settleFromFills(p: PositionRow, reason: string, deps: TraderDeps, fallbackExit: number | null): Promise<void> {
+function mayStillExecute(attempt: IocAttempt | undefined, state: ClearinghouseState): boolean {
+  if (!attempt) return false;
+  // A confirmed IOC is terminal. For an uncertain one, wait for a snapshot beyond its signed expiry.
+  const uncertain = attempt.status !== 'ok';
+  const earliest = attempt.expires_at_ms === null
+    ? attempt.at * 1000 + (uncertain ? 600_000 : 0)
+    : attempt.expires_at_ms - (uncertain ? 0 : IOC_LIFETIME_MS);
+  return state.time <= earliest;
+}
+
+const exchangePosition = (p: PositionRow, state: ClearinghouseState) => state.assetPositions.find((a) => a.position.coin === p.coin && Number(a.position.szi) !== 0)?.position;
+const ownSide = (p: PositionRow, size: number): boolean => (size > 0) === (p.direction === 'long');
+
+function needsReconciliation(p: PositionRow, note: string): false {
+  updatePosition(p.id, { note });
+  log.error('perps position needs reconciliation', { positionId: p.id, note });
+  return false;
+}
+
+async function readOrders(deps: TraderDeps): Promise<OpenOrder[] | null> {
+  const account = deps.account ?? config.perps.account;
+  return account ? (deps.orders ?? frontendOpenOrders)(account) : null;
+}
+
+async function restoreMissingStop(p: PositionRow, orders: OpenOrder[] | null, deps: TraderDeps): Promise<'restored' | 'failed' | 'unchanged'> {
+  if (!orders || orders.some((o) => o.oid === p.sl_oid)) return 'unchanged';
+  const r = await sendPerps({ kind: 'stop', positionId: p.id }, deps);
+  if (!r.ok || r.oid == null) {
+    needsReconciliation(p, 'could not confirm a protective stop for the remaining exchange exposure');
+    return 'failed';
+  }
+  updatePosition(p.id, { sl_oid: r.oid });
+  return 'restored';
+}
+
+/** Only a fresh, flat exchange snapshot permits trigger cleanup and settlement. */
+async function finishFlatPosition(p: PositionRow, reason: string, orders: OpenOrder[] | null, deps: TraderDeps): Promise<boolean> {
+  updatePosition(p.id, { remaining_size: 0 });
+  const oids = [p.sl_oid, p.tp_oid].filter((oid): oid is number => oid !== null);
+  if (oids.length && !orders) return needsReconciliation(p, 'exchange is flat, waiting to verify protective orders');
+  let cancelled = true;
+  for (const oid of oids) {
+    if (orders?.some((o) => o.oid === oid)) {
+      const result = await sendPerps({ kind: 'cancel', positionId: p.id, oid }, deps);
+      if (!result.ok) cancelled = false;
+    }
+  }
+  if (!cancelled) return needsReconciliation(p, 'exchange is flat, protective trigger cancellation needs a retry');
+  return settleFromFills(p, reason, deps);
+}
+
+/** Reduce-only IOC sized from the exchange. The watcher retries once exposure is known. */
+export async function closePosition(p: PositionRow, reason: string, deps: TraderDeps = {}, snapshot?: ClearinghouseState): Promise<boolean> {
+  if (p.dry_run === 1) {
+    const cfg = loadPerps();
+    const r = await sendPerps({ kind: 'close', positionId: p.id }, deps);
+    if (!r.ok) return needsReconciliation(p, `simulated close failed: ${r.reason ?? 'error'}`);
+    closeSim(p, r.avgPx ?? getCtx(p.coin)?.mark_px ?? p.entry_px!, reason, cfg, deps.nowSec ?? now());
+    return true;
+  }
+
+  const before = snapshot ?? await readAccount(deps);
+  if (!before || mayStillExecute(latestIocAttempt(p.id, 'open'), before) || mayStillExecute(latestIocAttempt(p.id, 'close'), before)) {
+    return needsReconciliation(p, 'waiting for a fresh account snapshot after the IOC');
+  }
+  const size = Number(exchangePosition(p, before)?.szi ?? 0);
+  if (size === 0) return finishFlatPosition(p, p.exit_reason ?? 'exchange', await readOrders(deps), deps);
+  if (!ownSide(p, size)) return needsReconciliation(p, 'exchange position direction differs from the ledger');
+  updatePosition(p.id, { remaining_size: Math.abs(size) });
+
+  const r = await sendPerps({ kind: 'close', positionId: p.id }, deps);
+  if (r.ok || r.status === 'unknown') updatePosition(p.id, { exit_reason: reason });
+  const after = await readAccount(deps);
+  if (!after || after.time <= before.time || mayStillExecute(latestIocAttempt(p.id, 'close'), after)) {
+    return needsReconciliation(p, 'IOC close awaiting a fresh exchange snapshot');
+  }
+  const remaining = Number(exchangePosition(p, after)?.szi ?? 0);
+  if (remaining === 0) return finishFlatPosition(p, r.ok || r.status === 'unknown' ? reason : p.exit_reason ?? 'exchange', await readOrders(deps), deps);
+  if (!ownSide(p, remaining)) return needsReconciliation(p, 'exchange position direction differs from the ledger after closing');
+  updatePosition(p.id, { remaining_size: Math.abs(remaining) });
+  const note = r.filledSz ? `IOC filled ${r.filledSz}; exchange still has exposure` : 'IOC close did not confirm a fill; exchange still has exposure';
+  needsReconciliation(p, note);
+  await restoreMissingStop(p, await readOrders(deps), deps);
+  return false;
+}
+
+/** Books a live position's result once the exchange confirms it is flat. */
+async function settleFromFills(p: PositionRow, reason: string, deps: TraderDeps): Promise<boolean> {
   const account = deps.account ?? config.perps.account;
   const at = deps.nowSec ?? now();
-  if (!account) return;
+  if (!account) return false;
   const fills = (await (deps.fills ?? userFillsByTime)(account, ((p.opened_at ?? p.created_at) - 60) * 1000)) ?? null;
   const fund = (await (deps.funding ?? userFunding)(account, (p.opened_at ?? p.created_at) * 1000)) ?? null;
-  const mine = (fills ?? []).filter((f) => f.coin === p.coin && f.time >= (p.opened_at ?? p.created_at) * 1000 - 60_000);
-  const closing = mine.filter((f) => /^Close/.test(f.dir));
+  const side = p.direction === 'long' ? 'Long' : 'Short';
+  const mine = [...new Map((fills ?? [])
+    .filter((f) => f.coin === p.coin && f.time >= (p.opened_at ?? p.created_at) * 1000 - 60_000 && (f.dir === `Open ${side}` || f.dir === `Close ${side}`))
+    .map((f) => [f.tid, f])).values()];
+  const closing = mine.filter((f) => f.dir === `Close ${side}`);
   const closedSz = closing.reduce((s, f) => s + Number(f.sz), 0);
-  const exitPx = closedSz > 0 ? closing.reduce((s, f) => s + Number(f.px) * Number(f.sz), 0) / closedSz : fallbackExit;
-  const fees = fills === null ? null : mine.reduce((s, f) => s + Number(f.fee), 0);
-  const closedPnl = fills === null ? null : closing.reduce((s, f) => s + Number(f.closedPnl), 0);
+  const openedSz = mine.filter((f) => f.dir === `Open ${side}`).reduce((s, f) => s + Number(f.sz), 0);
+  const size = p.size ?? 0;
+  const complete = size > 0 && Math.abs(closedSz - size) <= size * 1e-9;
+  const exitPx = complete ? closing.reduce((s, f) => s + Number(f.px) * Number(f.sz), 0) / closedSz : null;
+  const fees = complete && Math.abs(openedSz - size) <= size * 1e-9 ? mine.reduce((s, f) => s + Number(f.fee), 0) : null;
+  const closedPnl = complete ? closing.reduce((s, f) => s + Number(f.closedPnl), 0) : null;
   // userFunding usdc: negative = paid. Stored as paid (+) / received (-).
   const funding = fund === null ? null : -fund.filter((f) => f.delta?.coin === p.coin).reduce((s, f) => s + Number(f.delta.usdc), 0);
   const pnl = closedPnl === null || fees === null || funding === null ? null : closedPnl - fees - funding;
+  const book = (value: number | null): number | null => value !== null && Number.isFinite(value) ? round4(value) : null;
   let why = reason;
   if (reason === 'exchange') {
     const oids = new Set(closing.map((f) => f.oid));
@@ -156,13 +242,16 @@ async function settleFromFills(p: PositionRow, reason: string, deps: TraderDeps,
   }
   updatePosition(p.id, {
     status: 'closed',
-    exit_px: exitPx,
+    exit_px: exitPx !== null && Number.isFinite(exitPx) ? exitPx : null,
     exit_reason: why,
     closed_at: at,
-    fees_usd: fees === null ? null : round4(fees),
-    funding_usd: funding === null ? null : round4(funding),
-    pnl_usd: pnl === null ? null : round4(pnl),
+    fees_usd: book(fees),
+    funding_usd: book(funding),
+    pnl_usd: book(pnl),
+    note: book(pnl) === null ? 'exchange is flat, fill or funding history is incomplete' : null,
   });
+  if (book(pnl) === null) log.error('perps close PnL unknown', { positionId: p.id });
+  return true;
 }
 
 export interface WatchResult {
@@ -184,33 +273,38 @@ export async function watchPositions(deps: TraderDeps = {}): Promise<WatchResult
     return res;
   }
   const at = deps.nowSec ?? now();
-  // A live position left in 'opening' for 10 minutes (the process stopped between the order and its record).
-  const stuck = openPositions(false).filter((p) => p.status === 'opening' && at - p.created_at > 600);
-  const positions = openPositions().filter((p) => p.status === 'open');
+  const active = openPositions();
+  const stuck = active.filter((p) => p.dry_run === 0 && p.status === 'opening');
+  const positions = active.filter((p) => p.status === 'open');
   if (!positions.length && !stuck.length) return res;
-  const account = deps.account ?? config.perps.account;
   const liveOnes = [...positions.filter((p) => p.dry_run === 0), ...stuck];
-  const state = liveOnes.length && account ? await (deps.state ?? clearinghouseState)(account) : null;
-  const orders = liveOnes.length && account ? await (deps.orders ?? frontendOpenOrders)(account) : null;
+  const state = liveOnes.length ? await readAccount(deps) : null;
+  const orders = state ? await readOrders(deps) : null;
 
   for (const p of stuck) {
-    if (!state) break;
-    const ex = state.assetPositions.find((a) => a.position.coin === p.coin && Number(a.position.szi) !== 0);
-    if (!ex || (Number(ex.position.szi) > 0) !== (p.direction === 'long')) {
+    const attempt = latestIocAttempt(p.id, 'open');
+    if (!state || (attempt ? mayStillExecute(attempt, state) : at - p.created_at <= 600)) continue;
+    if (getPosition(p.id)?.status !== 'opening') continue;
+    const ex = exchangePosition(p, state);
+    const size = Number(ex?.szi ?? 0);
+    if (size === 0) {
       updatePosition(p.id, { status: 'failed', note: 'not filled (no position on the exchange)' });
       continue;
     }
-    // It filled: adopt it and protect it at once.
-    const entry = Number(ex.position.entryPx);
+    const entry = Number(ex?.entryPx);
+    if (!ownSide(p, size) || !Number.isFinite(entry) || !(entry > 0)) {
+      needsReconciliation(p, 'entry recovery could not match the exchange position');
+      res.errors++;
+      continue;
+    }
     const ctx = getCtx(p.coin);
     const pp = protectivePrices(p.direction, entry, cfg.trading, ctx?.sz_decimals ?? 0);
-    updatePosition(p.id, { status: 'open', size: Math.abs(Number(ex.position.szi)), entry_px: entry, opened_at: at, sl_px: pp.stop, tp_px: pp.take, note: 'recovered from the exchange after a restart' });
-    const stop = await sendPerps({ kind: 'stop', positionId: p.id }, deps);
-    if (stop.ok) updatePosition(p.id, { sl_oid: stop.oid ?? null });
-    else res.errors++;
+    updatePosition(p.id, { status: 'open', size: attempt?.filled_sz ?? Math.abs(size), remaining_size: Math.abs(size), entry_px: entry, opened_at: p.created_at, sl_px: pp.stop, tp_px: pp.take, note: 'entry recovered from the exchange' });
+    const stop = await restoreMissingStop(p, orders, deps);
+    if (stop === 'restored') res.restoredStops++;
+    else if (stop === 'failed') res.errors++;
     const take = await sendPerps({ kind: 'take_profit', positionId: p.id }, deps);
     if (take.ok) updatePosition(p.id, { tp_oid: take.oid ?? null });
-    res.restoredStops++;
   }
 
   for (const p of positions) {
@@ -232,31 +326,32 @@ export async function watchPositions(deps: TraderDeps = {}): Promise<WatchResult
         res.errors++;
         continue;
       }
-      const onExchange = state.assetPositions.find((a) => a.position.coin === p.coin && Number(a.position.szi) !== 0);
-      if (!onExchange) {
-        // Closed on the exchange (stop or take profit fired): cancel the other trigger, book the result.
-        for (const oid of [p.sl_oid, p.tp_oid]) {
-          if (oid && orders?.some((o) => o.oid === oid)) await sendPerps({ kind: 'cancel', positionId: p.id, oid }, deps);
-        }
-        await settleFromFills(p, 'exchange', deps, null);
-        res.closed.push(p.id);
+      if (mayStillExecute(latestIocAttempt(p.id, 'open'), state)) {
+        res.errors++;
         continue;
       }
-      if (ageH >= cfg.trading.maxHoldHours) {
-        if (await closePosition(p, 'time', deps)) res.closed.push(p.id);
+      const size = Number(exchangePosition(p, state)?.szi ?? 0);
+      if (size !== 0 && !ownSide(p, size)) {
+        needsReconciliation(p, 'exchange position direction differs from the ledger');
+        res.errors++;
         continue;
       }
-      if (mark !== null && p.sl_px !== null && sign * (mark - p.sl_px) / p.sl_px * 100 <= -STOP_MISSED_PCT) {
-        log.error('price is past the stop and the position is still open: closing', { positionId: p.id, mark, stop: p.sl_px });
-        if (await closePosition(p, 'stop_missed', deps)) res.closed.push(p.id);
+      const waiting = mayStillExecute(latestIocAttempt(p.id, 'close'), state);
+      if (size === 0) {
+        if (!waiting && await finishFlatPosition(p, p.exit_reason ?? 'exchange', orders, deps)) res.closed.push(p.id);
+        else res.errors++;
         continue;
       }
-      if (orders && !orders.some((o) => o.oid === p.sl_oid)) {
-        const r = await sendPerps({ kind: 'stop', positionId: p.id }, deps);
-        if (r.ok) {
-          updatePosition(p.id, { sl_oid: r.oid ?? null });
-          res.restoredStops++;
-        } else res.errors++;
+      if (p.remaining_size !== Math.abs(size)) updatePosition(p.id, { remaining_size: Math.abs(size) });
+      const missedStop = mark !== null && p.sl_px !== null && sign * (mark - p.sl_px) / p.sl_px * 100 <= -STOP_MISSED_PCT;
+      const reason = p.exit_reason ?? (ageH >= cfg.trading.maxHoldHours ? 'time' : missedStop ? 'stop_missed' : null);
+      if (reason && !waiting) {
+        if (await closePosition(p, reason, deps, state)) res.closed.push(p.id);
+        else res.errors++;
+      } else {
+        const stop = await restoreMissingStop(p, orders, deps);
+        if (stop === 'restored') res.restoredStops++;
+        else if (waiting || stop === 'failed') res.errors++;
       }
     } catch (e) {
       res.errors++;

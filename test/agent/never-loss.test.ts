@@ -131,6 +131,16 @@ describe('(b): the gas of every exit attempt is charged to the position', () => 
   }
   const answer = (out: Partial<TxOutcome>): TxOutcome => ({ ok: true, status: 'confirmed', dryRun: false, sendId: 1, ...out }) as TxOutcome;
 
+  it('keeps the live position open when its sale returns a simulation', async () => {
+    const { risk, id, tokens } = liveWorld();
+    S.fakePool.tokenAllowance.mockResolvedValue(tokens);
+    vi.mocked(sendTx).mockResolvedValueOnce(answer({ status: 'simulated', dryRun: true, amountOut: S.hype(0.19) }));
+
+    expect(await manageOpenPositions(ctx(risk, false))).toMatchObject({ sold: 0, refused: 1 });
+    expect(one<Row>('select status, tokens_left, proceeds_wei from positions where id = ?', id)).toEqual({ status: 'open', tokens_left: tokens.toString(), proceeds_wei: '0' });
+    expect(one('select status from trades where side = ?', 'sell')).toBeUndefined();
+  });
+
   it('an approval followed by a reverted sale: both gas fees are added to the cost', async () => {
     const { risk } = liveWorld();
     vi.mocked(sendTx).mockImplementation(async (req) =>

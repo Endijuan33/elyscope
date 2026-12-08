@@ -327,6 +327,8 @@ create table if not exists alerts (
  * the same way, so SCHEMA above stays the original layout.
  */
 const COLUMNS: ReadonlyArray<{ table: string; column: string; type: string; backfill?: string }> = [
+  { table: 'perps_positions', column: 'remaining_size', type: 'real' },
+  { table: 'perps_orders', column: 'expires_at_ms', type: 'integer' },
   {
     // When the token first passed the on-chain checks. Set once, never overwritten
     // (triggers below): buy freshness is measured from it, not from a later rescan.
@@ -574,7 +576,8 @@ create table if not exists perps_positions (
   status text not null,                  -- 'opening' | 'open' | 'closed' | 'failed'
   margin_usd real not null,
   leverage integer not null,
-  size real,                             -- coins, after the fill
+  size real,                             -- initial filled size in coins
+  remaining_size real,                   -- latest confirmed live size, null until reconciled
   entry_px real,
   opened_at integer,
   sl_px real,
@@ -600,13 +603,14 @@ create table if not exists perps_orders (
   position_id integer,
   coin text,
   dry_run integer not null,
-  status text not null,                  -- 'refused' | 'simulated' | 'sent' | 'ok' | 'error'
+  status text not null,                  -- 'refused' | 'simulated' | 'sent' | 'ok' | 'error' | 'unknown'
   reason text,
   request_json text,                     -- the action (never a signature or a key)
   response_json text,
   oid integer,
   avg_px real,
-  filled_sz real
+  filled_sz real,
+  expires_at_ms integer
 );
 create index if not exists perps_orders_pos on perps_orders(position_id, id);
 create index if not exists perps_orders_at on perps_orders(at);

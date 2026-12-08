@@ -76,6 +76,15 @@ export interface ClearinghouseState {
   time: number;
 }
 
+export function isFreshAccountState(state: ClearinghouseState | null, atMs: number): state is ClearinghouseState {
+  return !!state && Number.isFinite(state.time) && Math.abs(atMs - state.time) <= 120_000 &&
+    Array.isArray(state.assetPositions) && state.assetPositions.every((row) => {
+      const p = row?.position;
+      return !!p && typeof p.coin === 'string' && p.coin.length > 0 && typeof p.szi === 'string' &&
+        /^-?\d+(?:\.\d+)?$/.test(p.szi) && Number.isFinite(Number(p.szi));
+    });
+}
+
 export interface OpenOrder {
   coin: string;
   oid: number;

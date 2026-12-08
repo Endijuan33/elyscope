@@ -18,12 +18,15 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { db, now } from '../../src/db.js';
 import { launchRouterAbi } from '../../src/montra/abis/index.js';
 import { liveAllowedNow, sendTx } from '../../src/sender.js';
+import { setPaused } from '../../src/state.js';
 import { DROPPED_AFTER_SEC } from '../../src/tx-status.js';
 import * as S from './support.js';
 
 const w = vi.hoisted(() => ({
   signed: '0xdeadbeef' as `0x${string}`,
   signError: null as Error | null,
+  onSign: null as (() => void) | null,
+  live: true,
   broadcastError: null as Error | null,
   steps: [] as string[],
   prepared: [] as Array<Record<string, unknown>>,
@@ -44,6 +47,7 @@ vi.mock('viem', async (importOriginal) => {
       }),
       signTransaction: vi.fn(async () => {
         w.steps.push('sign');
+        w.onSign?.();
         if (w.signError) throw w.signError;
         return w.signed;
       }),
@@ -69,7 +73,7 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>();
   const envFile = process.env.ELYSCOPE_ENV_FILE;
   const readFileSync = ((path: unknown, ...rest: unknown[]) =>
-    envFile && path === envFile ? 'DRY_RUN=false\n' : (actual.readFileSync as (...a: unknown[]) => unknown)(path, ...rest)) as typeof actual.readFileSync;
+    envFile && path === envFile ? `DRY_RUN=${!w.live}\n` : (actual.readFileSync as (...a: unknown[]) => unknown)(path, ...rest)) as typeof actual.readFileSync;
   return { ...actual, default: { ...actual, readFileSync }, readFileSync };
 });
 vi.mock('../../src/config.js', async (importOriginal) => {
@@ -120,6 +124,8 @@ beforeEach(() => {
   S.chainState.nonceLatest = 7;
   S.chainState.noncePending = 7;
   w.signError = null;
+  w.onSign = null;
+  w.live = true;
   w.broadcastError = null;
   w.steps = [];
   w.prepared = [];
@@ -190,6 +196,33 @@ describe('H2: sign locally, record, then broadcast', () => {
     expect(out.reason).toBe('signing failed, nothing was broadcast: bad key');
     expect(w.steps).toEqual(['prepare', 'sign']);
     expect(sends().map((r) => r.status)).toEqual(['refused']);
+  });
+
+  it('does not broadcast a buy when PAUSED is set during signing', async () => {
+    S.market.add(S.TOKEN_A);
+    S.insertSignal(S.TOKEN_A);
+    S.insertCallPost(S.TOKEN_A, now(), 0);
+    S.insertCapital(S.hype(1), 0);
+    w.onSign = () => setPaused(true, 'test');
+
+    const out = await sendTx(S.buyReq(S.TOKEN_A, S.hype(0.01)));
+    expect(out.reason).toMatch(/PAUSED/);
+    expect(w.steps).toEqual(['prepare', 'sign']);
+    expect(sends().map((r) => r.status)).toEqual(['refused']);
+  });
+
+  it('does not broadcast when DRY_RUN is restored during signing', async () => {
+    w.onSign = () => { w.live = false; };
+    const out = await sendTx(S.selfTestReq());
+    expect(out).toMatchObject({ ok: false, status: 'refused', reason: expect.stringContaining('live mode') });
+    expect(w.steps).toEqual(['prepare', 'sign']);
+    expect(sends().map((r) => r.status)).toEqual(['refused']);
+  });
+
+  it('refuses a transaction planned in dry run when sender mode is now live', async () => {
+    const out = await sendTx({ ...S.selfTestReq(), expectedDryRun: true });
+    expect(out).toMatchObject({ status: 'refused', reason: expect.stringContaining('mode changed') });
+    expect(w.steps).toEqual([]);
   });
 
   it('nothing is stacked on a transaction waiting in the mempool (pending nonce above the mined one)', async () => {
