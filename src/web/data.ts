@@ -2237,7 +2237,7 @@ export async function stateJson() {
     addressNotes: {
       costs: config.costsAddress ? null : 'not set yet (needed before the first payout)',
       token: config.token ? null : 'not launched yet',
-      splitter: config.splitter ? null : 'deployed with the token launch',
+      splitter: config.splitter ? null : config.token ? 'not deployed yet' : 'deployed with the token launch',
     },
     links: {
       explorer: 'https://elysium.kinetiq.xyz/explorer',
