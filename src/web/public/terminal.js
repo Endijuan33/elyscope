@@ -858,20 +858,21 @@
   function renderBuilders(data) {
     const box = E.clear($('builders'));
     const list = (data && data.builders) || [];
-    // The tab badge counts builders still verified (active or flagged), never removed ones.
-    buildersCount = list.filter((b) => b.status !== 'removed').length;
+    // Verified builders (active or flagged) are the list; removed ones are kept for the
+    // record in their own collapsed section, never under "Passed every check".
+    const verified = list.filter((b) => b.status !== 'removed');
+    const removed = list.filter((b) => b.status === 'removed');
+    buildersCount = verified.length;
     renderTabCounts();
-    $('builders-count').textContent = !list.length ? '' : list.length > BUILDER_ROWS ? 'latest ' + BUILDER_ROWS + ' of ' + list.length : String(list.length);
+    $('builders-count').textContent = !verified.length ? '' : verified.length > BUILDER_ROWS ? 'latest ' + BUILDER_ROWS + ' of ' + verified.length : String(verified.length);
     const counts = E.clear($('builders-counts'));
     const c = data && data.counters;
     if (c) {
       if (typeof c.scanned === 'number') counts.appendChild(headCount(E.int(c.scanned), 'launches scanned'));
       if (typeof c.passed === 'number') counts.appendChild(headCount(E.int(c.passed), 'passed on chain'));
       if (typeof c.buildersVerified === 'number') counts.appendChild(headCount(E.int(c.buildersVerified), c.buildersVerified === 1 ? 'builder verified' : 'builders verified', 'tone-accent'));
-      if (typeof c.removed === 'number' && c.removed > 0) counts.appendChild(headCount(E.int(c.removed), 'removed', 'tone-bad'));
     }
-    if (!list.length) return empty(box, 'No builder has passed all checks yet.');
-    for (const b of list.slice(0, BUILDER_ROWS)) {
+    const row = (b) => {
       const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
       const evidence = b.evidence && b.evidence !== E.UNKNOWN ? E.plain(b.evidence) : null;
       const status =
@@ -880,7 +881,14 @@
           : b.status === 'flagged'
             ? h('span', { class: 'tone-warn', text: '\u26a0 Flagged' + (b.statusReason ? ': ' + E.plain(b.statusReason) : '') })
             : h('span', { class: 'tone-good', text: 'Active' });
-      box.appendChild(item(E.tokenLabel(b.name, b.symbol, b.token), dots(status, repo, evidence), 'Builder ' + b.builderScore, 'On-chain ' + b.onchainScore, [E.ext(b.githubUrl, 'GitHub'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')]));
+      return item(E.tokenLabel(b.name, b.symbol, b.token), dots(status, repo, evidence), 'Builder ' + b.builderScore, 'On-chain ' + b.onchainScore, [E.ext(b.githubUrl, 'GitHub'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')]);
+    };
+    if (!verified.length) empty(box, 'No verified builder right now. A builder is listed once the project itself confirms its token and every check passes.');
+    for (const b of verified.slice(0, BUILDER_ROWS)) box.appendChild(row(b));
+    if (removed.length) {
+      const d = h('details', { class: 'mini removed-builders' }, h('summary', { text: 'Removed from the list (' + removed.length + '): rugs, dumps or copycats, never bought' }));
+      for (const b of removed.slice(0, BUILDER_ROWS)) d.appendChild(row(b));
+      box.appendChild(d);
     }
   }
 
