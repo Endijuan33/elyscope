@@ -484,7 +484,8 @@ describe('JSON endpoints', () => {
     for (let i = 1; i < 24; i++) expect(p.hourly[i].start - p.hourly[i - 1].start).toBe(3600);
     // Rolling hours: the last bar is the last 60 minutes, so it equals launches1h.
     expect(p.hourly[23].start).toBeLessThanOrEqual(t);
-    expect(t - p.hourly[23].start).toBeLessThanOrEqual(3600);
+    // The served JSON may be cached for a few seconds, so its "now" can be slightly older than t.
+    expect(t - p.hourly[23].start).toBeLessThanOrEqual(3600 + 10);
     expect(p.hourly[23].launches).toBe(p.launches1h);
   });
 
