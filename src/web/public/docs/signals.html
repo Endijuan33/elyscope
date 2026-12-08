@@ -87,6 +87,9 @@
 </ul>
 <p>No GitHub link, no signal. Signals appear on the <a href="/signals">Signals page</a>, in the <a href="/terminal#signals">terminal</a> and in the Telegram bot.</p>
 
+<h2 id="not-confirmed">Not confirmed by the project<a class="gb-anchor" href="#not-confirmed" aria-label="Link to this section">#</a></h2>
+<p>A repo can look fine while only the token points at it: anyone can launch a token that links a real project. Until the project itself names the token (in its repo or on its website), the signal is marked "not confirmed by the project" with a warning, never as a plain "ok", and the agent does not buy it. It is <a href="/docs/builder-check#late-confirmation">checked again for 6 hours after the launch</a>. If the project confirms it in that time and the on-chain checks still pass at that moment, the bot posts it once more as "Confirmed by the project", and only then can the agent buy it.</p>
+
 <h2 id="what-is-a-call">What is a call<a class="gb-anchor" href="#what-is-a-call" aria-label="Link to this section">#</a></h2>
 <p>A call is a signal the agent is about to buy. The call is always posted first, and the buy is sent after it, never the other way around. Only a verified real builder gets a call: see <a href="/docs/buy-rules">Buy rules</a>.</p>
 
@@ -94,6 +97,7 @@
 <p>Open <a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">@Elyscopebot</a> and send <code>/start</code>. From then on you get:</p>
 <ul>
   <li>every signal and every call</li>
+  <li>"Confirmed by the project" when a project confirms its token after the launch</li>
   <li>every exit (a take profit at 3x)</li>
   <li>Builders List updates (flagged, removed, back to active)</li>
   <li>recaps</li>
@@ -120,6 +124,7 @@
 <p class="gb-toc-title">On this page</p>
 <ul>
 <li class="l2"><a href="#what-is-a-signal">What is a signal</a></li>
+<li class="l2"><a href="#not-confirmed">Not confirmed by the project</a></li>
 <li class="l2"><a href="#what-is-a-call">What is a call</a></li>
 <li class="l2"><a href="#telegram-bot">The Telegram bot</a></li>
 <li class="l2"><a href="#what-a-message-shows">What a message shows</a></li>

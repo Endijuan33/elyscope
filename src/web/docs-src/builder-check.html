@@ -15,10 +15,19 @@
 <p>Anyone can launch a token that points at a real project's website, X account and repo. So the token's own links prove nothing. Elyscope looks for the other direction: the project has to name the token.</p>
 <ul>
   <li><strong>Confirmed:</strong> the repo (README, description or homepage) names the token address or the wallet that launched it, or the project's own website does. A website counts only when the repo or the GitHub owner profile links it. Market, explorer and link pages never count.</li>
-  <li><strong>Not confirmed:</strong> only the token points at the project. The score then describes the repo, not yet this token's builder. The reasons say so first, the token is not bought and not put on the Builders List.</li>
+  <li><strong>Not confirmed:</strong> only the token points at the project. The score then describes the repo, not yet this token's builder. The reasons say so first, the signal is marked "not confirmed by the project", the token is not bought and not put on the Builders List.</li>
   <li><strong>Copycat:</strong> the project's website or repo names a different contract as its token. Red flag.</li>
 </ul>
-<div class="hint info"><p class="hint-title">For builders</p><p>Put your token address in your README or on your website. You can also publish the wallet you will launch from before the launch, then the check confirms you in the first minutes.</p></div>
+
+<h3 id="late-confirmation">Checked again for 6 hours</h3>
+<p>Most real teams do not name their token in the first minutes. So a token that is not confirmed yet is checked again every 10 minutes for 6 hours after its launch. The moment the repo or the website names it:</p>
+<ul>
+  <li>the on-chain checks run again right then (pool, entry price at most 2x the launch, liquidity, sell test). If they fail now, there is no buy.</li>
+  <li>if they pass, the token becomes a buy candidate for 5 minutes from that moment, like a brand-new pass, and every buy rule still applies.</li>
+  <li>the Telegram bot posts it once as "Confirmed by the project".</li>
+</ul>
+<p>A token that is still not confirmed 6 hours after its launch is never bought. A re-check that finds a red flag (for example the real project's website names another contract) ends the re-checks.</p>
+<div class="hint info"><p class="hint-title">For builders</p><p>Put your token address in your README or on your website, within 6 hours of the launch. You can also publish the wallet you will launch from before the launch, then the check confirms you in the first minutes.</p></div>
 
 <div class="hint warning"><p class="hint-title">Read only</p><p>Elyscope only reads code, it never runs it. Whether the code builds comes from the repository's own CI results.</p></div>
 
@@ -74,7 +83,7 @@
 <p>A signal needs a GitHub link and no red flag. A buy needs much more. The agent buys only a verified real builder:</p>
 <ul>
   <li>builder verdict ok, with a builder score of 70 or more</li>
-  <li>the project confirms the token: its repo or its own website names the token address or the launch wallet</li>
+  <li>the project confirms the token: its repo or its own website names the token address or the launch wallet, at launch or <a href="#late-confirmation">within 6 hours</a></li>
   <li>the GitHub owner account is at least 30 days old</li>
   <li>not a fork without real own work, no LARP sign</li>
   <li>not flagged or removed on the Builders List</li>
