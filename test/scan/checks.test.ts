@@ -16,6 +16,7 @@ import {
   fmtPct,
   fmtX,
   launchMultiple,
+  launchWave,
   type BundleInput,
   type EntryInput,
   type BundleValue,
@@ -23,6 +24,7 @@ import {
 } from '../../src/scan/checks.js';
 import { clean } from '../../src/scan/format.js';
 import { SCAN_RULES } from '../../src/scan/rules.js';
+import type { ApiTrade } from '../../src/montra/api.js';
 import { loadTokenFixture, type FixtureName } from '../fixtures/scan/load.js';
 
 const hypeIn = parseEther((10 / 62.6).toFixed(18));
@@ -223,6 +225,67 @@ describe('bundles: share of supply bought in the launch block + 3 (real /trades)
   it('is unknown without a launch block or a supply', () => {
     expect(checkBundles(bundleInput('NIO', { launchBlock: null, firstBuyOut: null })).pass).toBeNull();
     expect(checkBundles(bundleInput('NIO', { supply: null })).pass).toBeNull();
+  });
+});
+
+describe('launch wave: buys in the first minute (recorded, decides nothing)', () => {
+  const supply = 1_000n * 10n ** 18n;
+  const L = 1_000_000;
+  const trade = (block: number, at: number, trader: string, side: 'buy' | 'sell', tokens: bigint, tx = `0x${block.toString(16).padStart(63, '0')}${side === 'buy' ? 'b' : 'a'}`): ApiTrade => ({
+    txHash: tx as ApiTrade['txHash'],
+    token: null,
+    blockNumber: block,
+    timestamp: at,
+    trader: trader as ApiTrade['trader'],
+    side,
+    quoteAmount: '1',
+    tokenAmount: (tokens * 10n ** 18n).toString(),
+    raw: null,
+  });
+  const A = '0x00000000000000000000000000000000000000a1';
+  const B = '0x00000000000000000000000000000000000000b2';
+  const C = '0x00000000000000000000000000000000000000c3';
+  const D = '0x00000000000000000000000000000000000000d4';
+  // newest first: the creator buys in the launch tx, three wallets buy together when a 10 s anti-snipe window ends
+  const trades: ApiTrade[] = [
+    trade(700, L + 200, D, 'buy', 50n),
+    trade(650, L + 90, B, 'sell', 60n),
+    trade(101, L + 10, D, 'buy', 40n),
+    trade(100, L + 10, C, 'buy', 80n),
+    trade(100, L + 10, B, 'buy', 100n),
+    trade(5, L, A, 'buy', 20n, `0x${'e'.repeat(64)}`),
+  ];
+  const input = { trades, pageLimit: 200, totalSwaps: 6, launchBlock: 5, launchTx: `0x${'e'.repeat(64)}`, supply, launchedAt: L, nowSec: L + 300 };
+
+  it('counts what the 4-block bundle window misses: the buyers who wait for the anti-snipe window to end', () => {
+    // the bundle window (blocks 5 to 8) sees the creator's 2% only
+    const bundles = checkBundles({ ...input, trades, firstBuyOut: null, creator: A, prior: null });
+    expect(bundles.value).toMatchObject({ sharePct: 2, buys: 1 });
+    // the wave: 20 + 100 + 80 + 40 = 24% bought by 4 wallets; B sold 60 of its 100 later, D's later buy is not the wave
+    expect(launchWave(input)).toEqual({ boughtPct: 24, heldPct: 18, wallets: 4, maxWalletsInBlock: 2, windowSec: 60 });
+  });
+
+  it('is unknown, never zero, until the first minute is over and indexed', () => {
+    expect(launchWave({ ...input, nowSec: L + SCAN_RULES.waveWindowSec + SCAN_RULES.waveSettleSec - 1 })).toBeNull();
+    expect(launchWave({ ...input, nowSec: L + SCAN_RULES.waveWindowSec + SCAN_RULES.waveSettleSec })).not.toBeNull();
+  });
+
+  it('is unknown when the trades do not reach the launch, or a fact is missing', () => {
+    expect(launchWave({ ...input, trades: trades.slice(0, 3), pageLimit: 3, totalSwaps: 6 })).toBeNull();
+    expect(launchWave({ ...input, trades: null })).toBeNull();
+    expect(launchWave({ ...input, supply: null })).toBeNull();
+    expect(launchWave({ ...input, launchedAt: null })).toBeNull();
+    expect(launchWave({ ...input, trades: [{ ...trades[0]!, timestamp: null }, ...trades.slice(1)] })).toBeNull();
+  });
+
+  it('reads a real token (NIO, 60 trades back to the launch)', () => {
+    const f = loadTokenFixture('NIO');
+    const b = bundleInput('NIO');
+    const w = launchWave({ ...b, nowSec: f.launchedAt + 1800 })!;
+    const bundled = (checkBundles(b).value as BundleValue).sharePct;
+    expect(w.boughtPct).toBeGreaterThanOrEqual(bundled);
+    expect(w.heldPct).toBeLessThanOrEqual(w.boughtPct);
+    expect(w.wallets).toBeGreaterThanOrEqual(2);
   });
 });
 

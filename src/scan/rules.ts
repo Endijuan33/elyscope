@@ -20,6 +20,13 @@ export const SCAN_RULES = {
   /** Seconds after launch before an empty or short launch window is trusted as fully indexed. */
   bundleSettleSec: 120,
   /**
+   * Launch wave (recorded, decides nothing): buys in the first minute, which
+   * covers both anti-snipe windows Montra offers (10 s and 30 s) and the buyers
+   * who wait for them to end. Read once that minute and this margin are over.
+   */
+  waveWindowSec: 60,
+  waveSettleSec: 30,
+  /**
    * Trades fetched to decide the launch window: the token's trade count plus a
    * margin (the API layer pages back 200 at a time), at least one page, capped
    * lower for light scans so a wash-traded dud cannot cost many calls.

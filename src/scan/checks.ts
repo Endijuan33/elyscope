@@ -187,6 +187,31 @@ function bundleVerdict(v: BundleValue, max: number, note = ''): CheckResult<Bund
   };
 }
 
+/**
+ * True when the list provably holds every trade back to the launch: the
+ * oldest row is the launch transaction itself (the creator's first buy), or
+ * the page came back short of what was asked (nothing older exists) and, when
+ * the token's trade count is known, holds at least that many. The count alone
+ * proves nothing: the card can lag the trade list, so a full page that merely
+ * matches a stale count may stop short of the launch block.
+ */
+export function tradesReachLaunch(i: {
+  trades: readonly ApiTrade[];
+  pageLimit: number;
+  totalSwaps: number | null;
+  launchBlock: number;
+  launchTx: string | null;
+}): boolean {
+  const oldest = i.trades[i.trades.length - 1];
+  const reachesLaunch =
+    oldest !== undefined &&
+    oldest.blockNumber !== null &&
+    (oldest.blockNumber < i.launchBlock ||
+      (oldest.blockNumber === i.launchBlock && !!i.launchTx && oldest.txHash.toLowerCase() === i.launchTx.toLowerCase()));
+  const countComplete = i.trades.length < i.pageLimit && (i.totalSwaps === null || i.trades.length >= i.totalSwaps);
+  return reachesLaunch || countComplete;
+}
+
 export function checkBundles(i: BundleInput): CheckResult<BundleValue | null> {
   const max = i.maxPct ?? SCAN_RULES.maxBundlePct;
   const windowBlocks = i.windowBlocks ?? SCAN_RULES.bundleWindowBlocks;
@@ -218,25 +243,12 @@ export function checkBundles(i: BundleInput): CheckResult<BundleValue | null> {
   const end = i.launchBlock + windowBlocks;
 
   const newest = i.trades[0];
-  const oldest = i.trades[i.trades.length - 1];
   const settled =
     (newest?.blockNumber != null && newest.blockNumber > end) ||
     (i.launchedAt !== null && i.nowSec - i.launchedAt >= settleSec);
   if (!settled) return unknown('bundles pending: launch window not indexed yet');
 
-  // Complete when the list provably holds every trade back to the launch: the
-  // oldest row is the launch transaction itself (the creator's first buy), or
-  // the page came back short of what was asked (nothing older exists) and, when
-  // the token's trade count is known, holds at least that many. The count alone
-  // proves nothing: the card can lag the trade list, so a full page that merely
-  // matches a stale count may stop short of the launch block.
-  const reachesLaunch =
-    oldest !== undefined &&
-    oldest.blockNumber !== null &&
-    (oldest.blockNumber < i.launchBlock ||
-      (oldest.blockNumber === i.launchBlock && !!i.launchTx && oldest.txHash.toLowerCase() === i.launchTx.toLowerCase()));
-  const countComplete = i.trades.length < i.pageLimit && (i.totalSwaps === null || i.trades.length >= i.totalSwaps);
-  const complete = reachesLaunch || countComplete;
+  const complete = tradesReachLaunch({ ...i, trades: i.trades, launchBlock: i.launchBlock });
   if (!complete) {
     return unknown(`bundles unknown: the last ${i.trades.length} trades do not reach the launch block`);
   }
@@ -264,6 +276,90 @@ export function checkBundles(i: BundleInput): CheckResult<BundleValue | null> {
     { decided: true, sharePct: pctOf(total, supply), wallets, buys, launchBlock: i.launchBlock, windowEndBlock: end, basis: 'trades' },
     max,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Launch wave: what the bundle window cannot see
+//
+// The bundle window is the launch block and the 3 after it, 0.4 seconds on
+// this chain. Most pools open with an anti-snipe fee of 10 or 30 seconds, so
+// coordinated buyers wait for it to end and buy together right after: outside
+// the window. The wave is measured over the first minute and recorded with the
+// scan. It is a fact, not a check: over 563 replayed passes the size of the
+// wave did not separate tokens that held from tokens that fell, so it decides
+// nothing until the recorded numbers say otherwise.
+
+export interface WaveValue {
+  /** Share of supply bought in the first windowSec seconds, the launch transaction included. */
+  boughtPct: number;
+  /** Share of supply those same wallets still hold of what they bought then (their later sales taken off). */
+  heldPct: number;
+  wallets: number;
+  /** The most distinct wallets buying in one block of the window. */
+  maxWalletsInBlock: number;
+  windowSec: number;
+}
+
+export interface WaveInput {
+  /** Newest first, as /trades answers. */
+  trades: readonly ApiTrade[] | null;
+  pageLimit: number;
+  totalSwaps: number | null;
+  launchBlock: number | null;
+  launchTx: string | null;
+  supply: bigint | null;
+  /** Unix seconds. */
+  launchedAt: number | null;
+  nowSec: number;
+  windowSec?: number;
+}
+
+/** The launch wave, or null when it cannot be known (window still open, trades missing or not back to the launch). */
+export function launchWave(i: WaveInput): WaveValue | null {
+  const windowSec = i.windowSec ?? SCAN_RULES.waveWindowSec;
+  if (i.trades === null || i.supply === null || i.supply <= 0n || i.launchBlock === null || i.launchedAt === null) return null;
+  // The window must be over and indexed before its buys are counted.
+  if (i.nowSec - i.launchedAt < windowSec + SCAN_RULES.waveSettleSec) return null;
+  if (!tradesReachLaunch({ trades: i.trades, pageLimit: i.pageLimit, totalSwaps: i.totalSwaps, launchBlock: i.launchBlock, launchTx: i.launchTx })) {
+    return null;
+  }
+  const end = i.launchedAt + windowSec;
+  const bought = new Map<string, bigint>();
+  const soldLater = new Map<string, bigint>();
+  const perBlock = new Map<number, Set<string>>();
+  // oldest first, so a wallet's sales count only once it is in the wave
+  for (let k = i.trades.length - 1; k >= 0; k--) {
+    const t = i.trades[k]!;
+    if (t.timestamp === null || t.trader === null) return null;
+    let amount: bigint;
+    try {
+      amount = BigInt(t.tokenAmount ?? '');
+    } catch {
+      return null;
+    }
+    const who = t.trader.toLowerCase();
+    if (t.side === 'buy') {
+      if (t.timestamp > end) continue;
+      bought.set(who, (bought.get(who) ?? 0n) + amount);
+      if (t.blockNumber !== null) {
+        const set = perBlock.get(t.blockNumber) ?? new Set<string>();
+        set.add(who);
+        perBlock.set(t.blockNumber, set);
+      }
+    } else if (bought.has(who)) {
+      soldLater.set(who, (soldLater.get(who) ?? 0n) + amount);
+    }
+  }
+  let total = 0n;
+  let held = 0n;
+  for (const [who, b] of bought) {
+    total += b;
+    const s = soldLater.get(who) ?? 0n;
+    if (b > s) held += b - s;
+  }
+  let maxWalletsInBlock = 0;
+  for (const set of perBlock.values()) maxWalletsInBlock = Math.max(maxWalletsInBlock, set.size);
+  return { boughtPct: pctOf(total, i.supply), heldPct: pctOf(held, i.supply), wallets: bought.size, maxWalletsInBlock, windowSec };
 }
 
 // ---------------------------------------------------------------------------
