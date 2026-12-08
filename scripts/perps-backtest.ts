@@ -5,6 +5,7 @@
  *
  *   pnpm perps-backtest                     # fetch (paced, cached in data/perps-backtest) and report
  *   pnpm perps-backtest --data <dir> --coins 50 --json out.json
+ *   pnpm perps-backtest --sqd data/perps-sqd     # also the whale flow study on the SQD history
  *
  * The universe is today's top coins by volume (--coins, default 50), from which
  * every hour takes the top 30 by trailing 24 h volume: coins that were big
@@ -15,7 +16,7 @@
  * and then checked on the second half (walk forward), so the numbers reported
  * for the second half are out of sample.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from '../src/config.js';
 import { candles, fundingHistory, metaAndAssetCtxs } from '../src/perps/api.js';
@@ -23,6 +24,7 @@ import { hasEdge, runBacktest, stats, type BtCall, type BtStats } from '../src/p
 import { HOUR_MS, type Candle } from '../src/perps/outcome.js';
 import { simulatePaper, type FundingPoint, type PaperRules } from '../src/perps/paper.js';
 import { BANDS } from '../src/perps/config.js';
+import { addBuckets, whaleStudy, type FlowByCoinHour } from '../src/perps/whale-backtest.js';
 
 function arg(name: string): string | null {
   const i = process.argv.indexOf(name);
@@ -214,6 +216,41 @@ async function main(): Promise<void> {
     report.chosen = { sl: best.sl, tp: best.tp, hold: best.hold };
   } else out('no band has an edge: nothing to trade');
   report.grid = grid.slice(0, 40);
+
+  // Whale flow from the SQD portal history (scripts/perps-sqd-backfill.ts), only where it exists.
+  const sqdDir = arg('--sqd');
+  if (sqdDir && existsSync(join(sqdDir, 'chunks'))) {
+    const flow: FlowByCoinHour = new Map();
+    let from = Infinity;
+    let to = -Infinity;
+    let fills = 0;
+    for (const f of readdirSync(join(sqdDir, 'chunks'))) {
+      const ch = JSON.parse(readFileSync(join(sqdDir, 'chunks', f), 'utf8')) as { fromTime: number | null; toTime: number | null; fills: number; buckets: Array<{ coin: string; minute: number; buy: number; sell: number }> };
+      if (ch.fromTime === null || ch.toTime === null) continue;
+      addBuckets(flow, ch.buckets);
+      from = Math.min(from, ch.fromTime);
+      to = Math.max(to, ch.toTime);
+      fills += ch.fills;
+    }
+    // Whole hours only, and only hours with 24 h of candles after them.
+    const start = Math.ceil(from / HOUR_MS) * HOUR_MS;
+    const end = Math.min(Math.floor(to / HOUR_MS) * HOUR_MS, base.to - 25 * HOUR_MS);
+    out('');
+    out(`## whale flow (SQD hyperliquid-fills, tracked wallets): ${fills} fills, ${day(start)} ${new Date(start).toISOString().slice(11, 16)} to ${day(end)} ${new Date(end).toISOString().slice(11, 16)} UTC (${Math.round((end - start) / HOUR_MS)} hours)`);
+    for (const minUsd of [100_000, 500_000]) {
+      const w = whaleStudy(data.candles, base.calls, flow, start, end, minUsd);
+      out(`# net flow of at least $${minUsd.toLocaleString('en-US')} in the hour before`);
+      out(line('  calls, whales agree', w.calls.agree));
+      out(line('  calls, whales disagree', w.calls.disagree));
+      out(line('  calls, whales quiet', w.calls.quiet));
+      out(line('  whales alone long', w.alone.long));
+      out(line('  whales alone short', w.alone.short));
+      out(line('  window baseline long', w.baseline.long));
+      out(line('  window baseline short', w.baseline.short));
+      const whales = (report.whales ??= {}) as Record<string, unknown>;
+      whales[String(minUsd)] = w;
+    }
+  }
   const jf = arg('--json');
   if (jf) writeFileSync(jf, JSON.stringify(report, null, 1));
 }
