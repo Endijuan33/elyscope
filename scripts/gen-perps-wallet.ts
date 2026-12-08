@@ -54,7 +54,7 @@ if (!KEY_RE.test(key)) {
   state = 'new';
 }
 // Never the same key as a role wallet of the Elysium agent.
-for (const other of ['AGENT', 'AGENT_OLD', 'BUYBACK', 'DEPLOYER']) {
+for (const other of ['AGENT', 'BUYBACK', 'DEPLOYER']) {
   if (readVar(env, `${other}_PRIVATE_KEY`).toLowerCase() === key.toLowerCase()) {
     throw new Error(`PERPS would share a key with ${other}. Refusing; fix .env by hand.`);
   }
