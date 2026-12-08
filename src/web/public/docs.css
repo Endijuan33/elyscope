@@ -163,3 +163,8 @@
   .gb-lead { font-size: 17px; }
 }
 @media (prefers-reduced-motion: reduce) { .gb-side { transition: none; } }
+
+/* Social links with icons (top bar, sidebar foot) */
+.social { display: inline-flex; align-items: center; gap: 6px; }
+.social .ico { width: 16px; height: 16px; flex: none; }
+.gb-links a.social { padding: 6px 8px; }

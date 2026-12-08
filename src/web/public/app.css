@@ -1046,3 +1046,7 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .pp-h90 { height: 90%; }
 .pp-h95 { height: 95%; }
 .pp-h100 { height: 100%; }
+
+/* Social links with icons (footer) */
+.social { display: inline-flex; align-items: center; gap: 6px; }
+.social .ico { width: 16px; height: 16px; flex: none; }

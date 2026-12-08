@@ -29,6 +29,10 @@ interface Page extends DocMeta {
 }
 
 const REPO = 'https://github.com/elyscope/elyscope';
+const X_URL = 'https://x.com/elyscope_ai';
+const ICON_X = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>';
+const ICON_TG = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21.94 4.33 18.9 19.1c-.23 1.03-.84 1.29-1.7.8l-4.7-3.46-2.27 2.18c-.25.25-.46.46-.94.46l.34-4.8 8.73-7.89c.38-.34-.08-.53-.59-.19L7.0 13.0 2.36 11.55c-1.01-.32-1.03-1.01.21-1.5L20.6 3.1c.84-.31 1.57.19 1.34 1.23z"/></svg>';
+const ICON_GH = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.81 1.18 1.83 1.18 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>';
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const stripTags = (s: string): string =>
@@ -131,8 +135,9 @@ ${scripts}
     <a href="/terminal">Terminal</a>
     <a href="/builders">Builders</a>
     <a href="/signals">Signals</a>
-    <a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram</a>
-    <a href="${REPO}" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a class="social" href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer" aria-label="Telegram bot" title="Telegram bot">${ICON_TG}</a>
+    <a class="social" href="${X_URL}" target="_blank" rel="noopener noreferrer" aria-label="X (@elyscope_ai)" title="@elyscope_ai on X">${ICON_X}</a>
+    <a class="social" href="${REPO}" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="Source on GitHub">${ICON_GH}</a>
   </nav>
 </header>
 <div class="gb-scrim" id="gb-scrim" hidden></div>
@@ -143,8 +148,9 @@ ${sidebar(pages, p)}
 </nav>
 <div class="gb-side-foot">
 <a href="/terminal">Live terminal</a>
-<a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Telegram bot</a>
-<a href="${REPO}" target="_blank" rel="noopener noreferrer">GitHub</a>
+<a class="social" href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">${ICON_TG}<span>Telegram bot</span></a>
+<a class="social" href="${X_URL}" target="_blank" rel="noopener noreferrer">${ICON_X}<span>@elyscope_ai</span></a>
+<a class="social" href="${REPO}" target="_blank" rel="noopener noreferrer">${ICON_GH}<span>GitHub</span></a>
 </div>
 </aside>
 <main class="gb-main" id="content">
