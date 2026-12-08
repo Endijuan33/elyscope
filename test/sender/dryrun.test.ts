@@ -77,9 +77,10 @@ function offenders(pattern: RegExp, allowed: readonly string[]): string[] {
 describe('static: only the send function can sign', () => {
   const SIGNING = /\b(createWalletClient|privateKeyToAccount|sendTransaction|writeContract|signTransaction)\b/;
 
-  it('the signing APIs appear nowhere in src/ or scripts/ outside src/sender.ts and the two key scripts', () => {
-    // gen-wallets and rotate-agent only derive public addresses from the keys they write to .env.
-    expect(offenders(SIGNING, ['src/sender.ts', 'scripts/gen-wallets.ts', 'scripts/rotate-agent.ts'])).toEqual([]);
+  it('the signing APIs appear nowhere in src/ or scripts/ outside src/sender.ts, the perps signer and the key scripts', () => {
+    // gen-wallets, gen-perps-wallet and rotate-agent only derive public addresses from the keys they write to .env.
+    // src/perps/sign.ts signs Hyperliquid actions for src/perps/exchange.ts only (test/perps/static.test.ts).
+    expect(offenders(SIGNING, ['src/sender.ts', 'scripts/gen-wallets.ts', 'scripts/rotate-agent.ts', 'scripts/gen-perps-wallet.ts', 'src/perps/sign.ts'])).toEqual([]);
     expect(readFileSync(join(ROOT, 'scripts/rotate-agent.ts'), 'utf8')).not.toMatch(/\b(createWalletClient|sendTransaction|writeContract|signTransaction|sendTx)\b/);
   });
 
@@ -116,7 +117,8 @@ describe('static: only the send function can sign', () => {
 
   it('other ways to sign or send appear nowhere at all', () => {
     const OTHER = /\b(signMessage|signTypedData|mnemonicToAccount|hdKeyToAccount|walletActions)\b/;
-    expect(offenders(OTHER, [])).toEqual([]);
+    // The one exception: the Hyperliquid EIP-712 signature (src/perps/sign.ts, called only by src/perps/exchange.ts).
+    expect(offenders(OTHER, ['src/perps/sign.ts'])).toEqual([]);
   });
 
   it('a raw broadcast (sendRawTransaction) appears only in src/sender.ts, after the signed hash is recorded', () => {
@@ -124,8 +126,8 @@ describe('static: only the send function can sign', () => {
     expect(readFileSync(join(ROOT, 'src/sender.ts'), 'utf8')).toMatch(/\bsendRawTransaction\b/);
   });
 
-  it('only src/sender.ts reads a held key (heldPrivateKey is defined in src/env.ts)', () => {
-    expect(offenders(/\bheldPrivateKey\b/, ['src/sender.ts', 'src/env.ts'])).toEqual([]);
+  it('only src/sender.ts (and the perps order function, PERPS key only) reads a held key (heldPrivateKey is defined in src/env.ts)', () => {
+    expect(offenders(/\bheldPrivateKey\b/, ['src/sender.ts', 'src/env.ts', 'src/perps/exchange.ts'])).toEqual([]);
   });
 });
 

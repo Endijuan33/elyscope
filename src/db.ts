@@ -712,7 +712,8 @@ create table if not exists perps_context_hist (
 export function migrate(d: DB): void {
   for (const c of COLUMNS) {
     const cols = d.pragma(`table_info(${c.table})`) as Array<{ name: string }>;
-    if (cols.some((x) => x.name === c.column)) continue;
+    // A table this (old or minimal) database does not have yet gets the column with its SCHEMA later.
+    if (!cols.length || cols.some((x) => x.name === c.column)) continue;
     d.exec(`alter table ${c.table} add column ${c.column} ${c.type}`);
     if (c.backfill) d.exec(c.backfill);
   }

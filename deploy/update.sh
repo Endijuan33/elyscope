@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Update Elyscope on the server to origin/main: pull, install, build, test, then
-# restart ALL five units (plus elyscope-hl once enabled) and refuse to report success while any unit still runs
+# restart ALL five units (plus elyscope-hl and elyscope-perps once enabled) and refuse to report success while any unit still runs
 # code older than the build (seen live: two units kept running an old build
 # that could not read the new config/risk.json).
 #
@@ -14,7 +14,7 @@ set -euo pipefail
 APP=/opt/elyscope-core
 UNITS=(elyscope-web elyscope-scan elyscope-poster elyscope-agent elyscope-jobs)
 # Optional units: restarted and checked only once installed (systemctl enable).
-for u in elyscope-hl; do
+for u in elyscope-hl elyscope-perps; do
   if systemctl is-enabled --quiet "$u" 2>/dev/null; then UNITS+=("$u"); fi
 done
 PNPM=(env CI=true npx -y pnpm@10)

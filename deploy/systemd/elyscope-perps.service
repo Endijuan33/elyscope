@@ -1,0 +1,53 @@
+# /etc/systemd/system/elyscope-perps.service
+# Elyscope Hyperliquid perps: hourly perps signals and the perps account's
+# positions. Holds ONLY the PERPS key (a Hyperliquid API wallet: it can trade
+# the perps account, it cannot withdraw) and never the agent, buyback or
+# deployer keys: ELYSCOPE_KEY_ROLES below is the only place that grants keys
+# (src/env.ts ignores any value in .env), and the service refuses to run with
+# any other role. Orders stay simulated until PERPS_DRY_RUN=false in .env.
+# Install: see deploy/VPS.md (section "Hyperliquid perps").
+[Unit]
+Description=Elyscope Hyperliquid perps: signals and the perps account (PERPS key only)
+Documentation=file:/opt/elyscope-core/deploy/VPS.md
+Wants=network-online.target
+After=network-online.target
+# Restart=always must never give up.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=elyscope
+Group=elyscope
+WorkingDirectory=/opt/elyscope-core
+ExecStart=/usr/bin/node dist/src/services/perps.js
+Environment=NODE_ENV=production
+Environment=ELYSCOPE_KEY_ROLES=PERPS
+# Absolute paths: the compiled code would otherwise resolve these under dist/.
+# Not secrets. dotenv never overrides them, so .env cannot move them either.
+Environment=ELYSCOPE_ENV_FILE=/opt/elyscope-core/.env
+Environment=DB_PATH=/opt/elyscope-core/data/elyscope.sqlite
+Environment=RISK_FILE=/opt/elyscope-core/config/risk.json
+Environment=PERPS_FILE=/opt/elyscope-core/config/perps.json
+Environment=KILL_FILE=/opt/elyscope-core/KILL
+Restart=always
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+# data/ only (SQLite needs to write its WAL files). This process never creates
+# KILL, so the repo root, the code and .env stay read-only.
+ReadWritePaths=/opt/elyscope-core/data
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

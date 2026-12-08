@@ -13,6 +13,7 @@ yourself; never paste a private key into a chat, a ticket or a screenshot.
 | `elyscope-web` | the public terminal on `127.0.0.1:3044` (nginx in front) | none |
 | `elyscope-agent` | the trading agent | `AGENT` |
 | `elyscope-jobs` | fee collection, buyback and burn, weekly settlement, recap, alerts | `AGENT`, `BUYBACK` |
+| `elyscope-perps` | Hyperliquid perps: hourly calls (posted to the bot), outcomes, and the perps account's positions (see "Hyperliquid perps" below) | `PERPS` only (a Hyperliquid API wallet: trades, cannot withdraw) |
 
 The keys a process may hold come only from `ELYSCOPE_KEY_ROLES` in its unit file
 (`deploy/systemd/`), never from `.env`. `DEPLOYER` and the `TEST_*` keys are only
@@ -128,6 +129,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now elyscope-web elyscope-scan elyscope-poster
 sudo systemctl enable --now elyscope-jobs elyscope-agent
 sudo systemctl enable --now elyscope-hl   # optional: Hyperliquid signals (no keys, never traded)
+sudo systemctl enable --now elyscope-perps   # optional: Hyperliquid perps (see "Hyperliquid perps" below)
 systemctl status 'elyscope-*' --no-pager
 ```
 
@@ -238,6 +240,41 @@ Remove it (only a human ever does; the code never removes it):
 3. When you are satisfied, `/resume`.
 
 Check: `ls -l /opt/elyscope-core/KILL` (no such file means not tripped).
+
+## Hyperliquid perps
+
+`elyscope-perps` scores the 30 largest Hyperliquid perps every hour, posts the
+calls (subscribers mute them with `/perps off`), tracks every call's outcome and
+runs the perps account: a separate Hyperliquid account, its own USDC, its own
+results (never mixed with the agent wallet or the weekly settlement). Limits:
+`config/perps.json` (validated; `config/risk.json` is not used by it).
+
+1. Generate the API wallet on the server (the key goes to `.env` only, the
+   address is printed):
+
+   ```bash
+   cd /opt/elyscope-core
+   sudo -u elyscope -H env CI=true npx -y pnpm@10 gen-perps-wallet
+   ```
+2. The owner, on https://app.hyperliquid.xyz/API with the perps account
+   connected, authorizes that address as an API wallet (it can trade, it cannot
+   withdraw) and funds the account with USDC (perps balance).
+3. In `.env`: `PERPS_ACCOUNT_ADDRESS=<the perps account>`; keep
+   `PERPS_DRY_RUN=true` for the first start.
+4. Start it (orders are simulated while `PERPS_DRY_RUN` is not `false`):
+
+   ```bash
+   sudo cp deploy/systemd/elyscope-perps.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now elyscope-perps
+   journalctl -u elyscope-perps -f
+   ```
+   `/status` in the bot shows "Hyperliquid perps" with the heartbeat and the order mode.
+5. Live: set `PERPS_DRY_RUN=false` in `.env` and `sudo systemctl restart elyscope-perps`.
+   `/status` then shows `orders: LIVE`.
+
+KILL blocks every new perps order; the stop loss and take profit already on
+Hyperliquid stay there and still fire. PAUSED blocks new positions only.
 
 ## 12. Backups
 
