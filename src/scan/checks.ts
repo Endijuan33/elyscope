@@ -226,13 +226,16 @@ export function checkBundles(i: BundleInput): CheckResult<BundleValue | null> {
 
   // Complete when the list provably holds every trade back to the launch: the
   // oldest row is the launch transaction itself (the creator's first buy), or
-  // the count matches the token's trade count (or, with no count, a short page).
+  // the page came back short of what was asked (nothing older exists) and, when
+  // the token's trade count is known, holds at least that many. The count alone
+  // proves nothing: the card can lag the trade list, so a full page that merely
+  // matches a stale count may stop short of the launch block.
   const reachesLaunch =
     oldest !== undefined &&
     oldest.blockNumber !== null &&
     (oldest.blockNumber < i.launchBlock ||
       (oldest.blockNumber === i.launchBlock && !!i.launchTx && oldest.txHash.toLowerCase() === i.launchTx.toLowerCase()));
-  const countComplete = i.totalSwaps !== null ? i.trades.length >= i.totalSwaps : i.trades.length < i.pageLimit;
+  const countComplete = i.trades.length < i.pageLimit && (i.totalSwaps === null || i.trades.length >= i.totalSwaps);
   const complete = reachesLaunch || countComplete;
   if (!complete) {
     return unknown(`bundles unknown: the last ${i.trades.length} trades do not reach the launch block`);

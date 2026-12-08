@@ -186,6 +186,18 @@ describe('bundles: share of supply bought in the launch block + 3 (real /trades)
     expect(checkBundles(bundleInput('NIO', { trades: f.trades, totalSwaps: 999, pageLimit: 60 })).pass).toBe(true);
   });
 
+  it('a full page that only matches a stale trade count is not proof of the launch (the card can lag the list)', () => {
+    // HYPERS has 793 trades. A card that still says 200 asks for 200 and gets 200: nothing shows the launch was reached.
+    const f = loadTokenFixture('HYPERS');
+    const page = f.trades.slice(0, 200);
+    const stale = checkBundles(bundleInput('HYPERS', { trades: page, totalSwaps: 200, pageLimit: 200, firstBuyOut: null }));
+    expect(stale.pass).toBeNull();
+    expect(stale.reason).toMatch(/do not reach the launch block/);
+    // the same 200 rows as a short page (250 were asked for) are everything there is
+    const short = checkBundles(bundleInput('HYPERS', { trades: page, totalSwaps: 200, pageLimit: 250, firstBuyOut: null }));
+    expect(short.pass).not.toBeNull();
+  });
+
   it('waits until the launch window is indexed (NEWBORN at 51 s), then passes at 0%', () => {
     const early = checkBundles(bundleInput('NEWBORN'));
     expect(early.pass).toBeNull();
