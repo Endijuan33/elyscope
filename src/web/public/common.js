@@ -9,10 +9,16 @@
   const UNKNOWN = 'unknown';
   const WARN = String.fromCodePoint(0x26a0);
 
+  /**
+   * A link target that is safe to render: https, or a path on this site. A same-site path must
+   * start with one "/" followed by a plain path character: browsers read a slash followed by a backslash or a tab
+   * like "//" (another site), so backslashes, whitespace and control characters are refused
+   * anywhere in it.
+   */
   function safeHref(u) {
     if (typeof u !== 'string') return null;
-    if (u.charAt(0) === '/' && u.charAt(1) !== '/') return u;
-    return /^https:\/\/[^\s"'<>]+$/.test(u) ? u : null;
+    if (/^\/(?![\/\\])[^\s\\"'<>\u0000-\u001f\u007f]*$/.test(u)) return u;
+    return /^https:\/\/[^\s\\"'<>\u0000-\u001f\u007f]+$/.test(u) ? u : null;
   }
 
   function append(el, c) {
@@ -235,6 +241,9 @@
   /** Builder check in a few words: "Builder ok, 72", "No GitHub", "Builder red flag". */
   function builderText(b) {
     const v = b && b.verdict;
+    // The Builders List status (re-checked every few hours) wins over the verdict from scan time.
+    if (b && b.listStatus === 'removed') return WARN + ' Builder removed';
+    if (b && b.listStatus === 'flagged') return WARN + ' Builder flagged';
     const score = b && typeof b.score === 'number' ? ', ' + b.score : '';
     if (v === 'none') return 'No GitHub';
     if (v === 'red_flag') return WARN + ' Builder red flag' + score;
@@ -245,6 +254,8 @@
 
   function builderTone(b) {
     const v = b && b.verdict;
+    if (b && b.listStatus === 'removed') return 'bad';
+    if (b && b.listStatus === 'flagged') return 'warn';
     return v === 'ok' ? 'good' : v === 'weak' ? 'warn' : v === 'red_flag' ? 'bad' : 'muted';
   }
 

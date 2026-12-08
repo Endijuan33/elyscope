@@ -243,6 +243,32 @@ describe('JSON endpoints', () => {
     expect(all.signals.map((x: { token: string }) => x.token)).toContain(T.refused);
   });
 
+  it('a builder removed from the Builders List after its scan is no signal, is shown as removed, and is not counted as verified', async () => {
+    const own = await start({ cacheTtlMs: 0 });
+    syncBuildersList();
+    const listed = db().prepare('select token, status from builders_list where token = ?').get(T.good) as { status: string } | undefined;
+    expect(listed?.status).toBe('active');
+    const reason = 'liquidity pulled from the pool; dev wallet sold 100% of its tokens';
+    db().prepare(`update builders_list set status = 'removed', status_reason = ? where token = ?`).run(reason, T.good);
+    try {
+      const sig = JSON.parse((await call(own.port, '/signals.json?status=signal')).body);
+      expect(sig.signals.map((x: { token: string }) => x.token)).not.toContain(T.good);
+      expect(sig.counts.removed).toBe(1);
+      const pass = JSON.parse((await call(own.port, '/signals.json')).body);
+      const row = pass.signals.find((x: { token: string }) => x.token === T.good);
+      expect(row.isSignal).toBe(false);
+      expect(row.builder).toMatchObject({ verdict: 'ok', listStatus: 'removed', listStatusReason: reason, label: 'removed from the Builders List' });
+      const b = JSON.parse((await call(own.port, '/builders.json')).body);
+      expect(b.counters.removed).toBe(1);
+      expect(b.counters.buildersVerified).toBe(b.counters.active + b.counters.flagged);
+      expect(isSiteSignal({ onchain_status: 'pass', builder_verdict: 'ok', github_url: 'https://github.com/a/b', list_status: 'removed' })).toBe(false);
+      expect(isSiteSignal({ onchain_status: 'pass', builder_verdict: 'ok', github_url: 'https://github.com/a/b', list_status: 'flagged' })).toBe(true);
+    } finally {
+      db().prepare(`update builders_list set status = 'active', status_reason = null where token = ?`).run(T.good);
+      await own.close();
+    }
+  });
+
   it('/signals.json?status=signal: only passes with a GitHub link and no builder red flag (no GitHub link, no signal)', async () => {
     const j = JSON.parse((await call(srv.port, '/signals.json?status=signal')).body);
     expect(j.status).toBe('signal');
@@ -254,7 +280,7 @@ describe('JSON endpoints', () => {
       expect(s.montraUrl).toMatch(/^https:\/\/montramarkets\.xyz\/token\//);
     }
     // Every other scan is only counted: the nasty row's javascript: link is not a GitHub link.
-    expect(j.counts).toEqual({ scanned: 7, passed: 6, signals: 2, noGithub: 3, redFlag: 1, pending: 0, refused: 1, skipped: 0 });
+    expect(j.counts).toEqual({ scanned: 7, passed: 6, signals: 2, removed: 0, noGithub: 3, redFlag: 1, pending: 0, refused: 1, skipped: 0 });
     // The default stays every on-chain pass, flagged per row.
     const pass = JSON.parse((await call(srv.port, '/signals.json')).body);
     expect(pass.status).toBe('pass');
@@ -456,8 +482,10 @@ describe('JSON endpoints', () => {
     expect(p.hourly).toHaveLength(24);
     expect(p.hourly.reduce((a: number, x: { launches: number }) => a + x.launches, 0)).toBe(2);
     for (let i = 1; i < 24; i++) expect(p.hourly[i].start - p.hourly[i - 1].start).toBe(3600);
+    // Rolling hours: the last bar is the last 60 minutes, so it equals launches1h.
     expect(p.hourly[23].start).toBeLessThanOrEqual(t);
-    expect(t - p.hourly[23].start).toBeLessThan(3600);
+    expect(t - p.hourly[23].start).toBeLessThanOrEqual(3600);
+    expect(p.hourly[23].launches).toBe(p.launches1h);
   });
 
   it('/trades.json: every trade with time, side, size, price, tx link, call link and builder verdict', async () => {
@@ -517,12 +545,17 @@ describe('JSON endpoints', () => {
       if (x.start + 3600 <= firstSeen) expect(x.launches).toBe('unknown');
       else expect(typeof x.launches).toBe('number');
     }
-    // The launch Montra dated before the watcher started is outside the window.
+    // The launch Montra dated before the watcher started is outside the window, and in no bar.
     expect(p.launches24h).toBe(0);
+    const sum = (q: { hourly: Array<{ launches: unknown }> }) => q.hourly.reduce((a, x) => a + (typeof x.launches === 'number' ? x.launches : 0), 0);
+    expect(sum(p)).toBe(p.launches24h);
     // A watcher older than a day covers the full 24 hours.
     const now24 = pulseJson();
     expect(now24.windowSec).toBe(86_400);
     expect(now24.hourly.every((x) => typeof x.launches === 'number')).toBe(true);
+    // The bars add up to the headline exactly (public report: 6,374 in the bars vs 6,261).
+    expect(sum(now24)).toBe(now24.launches24h);
+    expect(now24.hourly[23]!.launches).toBe(now24.launches1h);
   });
 
   it('/signals.json: newest launch first (launch time, else first seen), never by the latest re-scan', async () => {

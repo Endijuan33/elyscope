@@ -384,12 +384,30 @@ export interface SignalsQuery {
   chain?: SignalsChain;
 }
 
-type SignalFacts = Pick<SignalRow, 'onchain_status' | 'builder_verdict' | 'github_url'>;
+type SignalFacts = Pick<SignalRow, 'onchain_status' | 'builder_verdict' | 'github_url'> & {
+  /** builders_list.status of the token ('active' | 'flagged' | 'removed'), or null when it is not on the list. */
+  list_status?: string | null;
+};
 
-/** True when a stored scan counts as a signal on the site: pass, builder checked, GitHub link, no red flag. */
+/**
+ * True when a stored scan counts as a signal on the site: pass, builder checked, GitHub link,
+ * no red flag, and not removed from the Builders List since (a removal is final: liquidity
+ * pulled, dev sold, repo gone). The builder verdict is stored at scan time; the list status is
+ * what the scheduled re-checks found later, so it wins.
+ */
 export function isSiteSignal(row: SignalFacts): boolean {
   const verdict = asVerdict(row.builder_verdict);
+  if (row.list_status === 'removed') return false;
   return row.onchain_status === 'pass' && verdict !== null && verdict !== 'red_flag' && safeGithubUrl(row.github_url) !== null;
+}
+
+/** The Builders List status of every listed token in `tokens` (lowercase), from builders_list. */
+function listStatuses(tokens: string[]): Map<string, { status: string; reason: string | null; at: number }> {
+  if (!tokens.length) return new Map();
+  const rows = db()
+    .prepare(`select lower(token) token, status, status_reason, status_at from builders_list where lower(token) in (select value from json_each(?))`)
+    .all(JSON.stringify(tokens.map((t) => t.toLowerCase()))) as Array<{ token: string; status: string; status_reason: string | null; status_at: number }>;
+  return new Map(rows.map((r) => [r.token, { status: r.status, reason: r.status_reason, at: r.status_at }]));
 }
 
 export interface SignalCounts {
@@ -399,6 +417,8 @@ export interface SignalCounts {
   passed: number;
   /** Passes that are signals (see isSiteSignal). */
   signals: number;
+  /** Passes whose builder was removed from the Builders List after the scan (never a signal). */
+  removed: number;
   /** Passes whose builder check found no usable GitHub link. */
   noGithub: number;
   /** Passes with a builder red flag. */
@@ -419,27 +439,32 @@ export function signalCounts(): SignalCounts {
   const passed = by.find((r) => r.s === 'pass')?.n ?? 0;
   const refused = by.find((r) => r.s === 'refused')?.n ?? 0;
   const passes = d
-    .prepare(`select onchain_status, builder_verdict, github_url from signals where onchain_status = 'pass'`)
+    .prepare(
+      `select s.onchain_status, s.builder_verdict, s.github_url, b.status list_status from signals s
+       left join builders_list b on lower(b.token) = lower(s.token) where s.onchain_status = 'pass'`,
+    )
     .all() as SignalFacts[];
   let signals = 0;
+  let removed = 0;
   let noGithub = 0;
   let redFlag = 0;
   let pending = 0;
   for (const r of passes) {
     const v = asVerdict(r.builder_verdict);
     if (v === 'red_flag') redFlag += 1;
+    else if (r.list_status === 'removed') removed += 1;
     else if (v === null) pending += 1;
     else if (isSiteSignal(r)) signals += 1;
     else noGithub += 1;
   }
-  return { scanned, passed, signals, noGithub, redFlag, pending, refused, skipped: scanned - passed - refused };
+  return { scanned, passed, signals, removed, noGithub, redFlag, pending, refused, skipped: scanned - passed - refused };
 }
 
 const STATUS_WHERE: Record<SignalsStatus, string> = {
   all: '',
   pass: "where s.onchain_status = 'pass'",
   signal: `where s.onchain_status = 'pass' and s.builder_verdict is not null and s.builder_verdict <> 'red_flag'
-             and coalesce(s.github_url, '') <> ''`,
+             and coalesce(s.github_url, '') <> '' and coalesce(b.status, '') <> 'removed'`,
 };
 
 /**
@@ -486,11 +511,13 @@ function elysiumSignalRows(q: SignalsQuery) {
   const rows = (
     db()
       .prepare(
-        `select s.* from signals s left join launches l on l.token = s.token ${STATUS_WHERE[q.status]}
+        `select s.*, b.status list_status from signals s left join launches l on l.token = s.token
+         left join builders_list b on lower(b.token) = lower(s.token) ${STATUS_WHERE[q.status]}
          order by coalesce(l.launched_at, l.first_seen_at, s.scanned_at) desc, s.token asc limit ?`,
       )
-      .all(q.limit) as SignalRow[]
+      .all(q.limit) as Array<SignalRow & { list_status: string | null }>
   ).filter((r) => q.status !== 'signal' || isSiteSignal(r));
+  const listed = listStatuses(rows.map((r) => r.token));
   const posts = postLinks(
     'signal',
     rows.map((r) => r.token),
@@ -531,8 +558,13 @@ function elysiumSignalRows(q: SignalsQuery) {
       },
       builder: {
         checked: v.builder.checked,
+        /** The verdict of the builder check at scan time. */
         verdict: v.builder.verdict,
-        label: verdictLabel(v.builder.verdict),
+        label: listed.get(v.token)?.status === 'removed' ? 'removed from the Builders List' : verdictLabel(v.builder.verdict),
+        /** The Builders List status now (re-checked every few hours): 'active', 'flagged', 'removed', or null when not listed. */
+        listStatus: listed.get(v.token)?.status ?? null,
+        listStatusReason: publicText(listed.get(v.token)?.reason ?? null, 300),
+        listStatusAt: listed.get(v.token)?.at ?? null,
         score: v.builder.score ?? UNKNOWN,
         reasons: v.builder.reasons.slice(0, 3),
         githubUrl: v.builder.githubUrl,
@@ -721,7 +753,8 @@ export function buildersJson(limit = 100, notListedLimit = 6) {
     scanned: c.scanned,
     passed: c.passed,
     didNotPass: c.refused + c.skipped,
-    buildersVerified: rows.length,
+    // Removed builders stay on the list for the record, but are not verified any more.
+    buildersVerified: rows.filter((r) => r.status !== 'removed').length,
     signals: c.signals,
     active: byStatus('active'),
     flagged: byStatus('flagged'),
@@ -919,35 +952,40 @@ export interface PulseHour {
 }
 
 /**
- * New launches in the last hour and the last 24 hours, one bar per hour (oldest first,
- * the last bar is the current hour so far), plus how many tokens passed the on-chain
+ * New launches in the last hour and the last 24 hours, one bar per rolling hour (oldest
+ * first, the last bar is the last 60 minutes), plus how many tokens passed the on-chain
  * checks in that window. A launch counts at its launch time, else when it was first seen.
  * Hours that ended before the watcher stored its first launch are "unknown", never 0, and
  * `windowSec` / `since` say how much of the 24 hours is really covered.
+ *
+ * The bars and the totals count the same launches: the known bars add up to launches24h
+ * exactly and the last bar is launches1h (a public report found the clock-hour bars adding
+ * up to more than the headline, because the first bar also held launches from before the
+ * watcher started).
  */
 export function pulseJson(at = now()) {
   const d = db();
-  const hourStart = at - (at % 3600);
-  const from = hourStart - 23 * 3600;
+  const from = at - 86_400;
   const firstSeen = (d.prepare('select min(first_seen_at) t from launches').get() as { t: number | null }).t;
   const times = (
-    d.prepare('select coalesce(launched_at, first_seen_at) t from launches where coalesce(launched_at, first_seen_at) >= ?').all(Math.min(from, at - 86_400)) as Array<{
+    d.prepare('select coalesce(launched_at, first_seen_at) t from launches where coalesce(launched_at, first_seen_at) > ?').all(from) as Array<{
       t: number;
     }>
   ).map((r) => r.t);
+  // The window the numbers really cover: 24 hours, or since the watcher's first stored launch.
+  const since = firstSeen !== null && firstSeen > from ? firstSeen : from;
   const known = (start: number): boolean => firstSeen !== null && start + 3600 > firstSeen;
+  // Bar i covers (start, start + 3600]: the last bar ends now.
   const hourly: PulseHour[] = Array.from({ length: 24 }, (_, i) => {
     const start = from + i * 3600;
     return { start, launches: known(start) ? 0 : UNKNOWN };
   });
   for (const t of times) {
-    if (t < from || t > at) continue;
-    const h = hourly[Math.min(23, Math.floor((t - from) / 3600))]!;
+    if (t <= since || t > at) continue;
+    const h = hourly[Math.min(23, Math.max(0, Math.ceil((t - from) / 3600) - 1))]!;
     if (typeof h.launches === 'number') h.launches += 1;
   }
-  // The window the numbers really cover: 24 hours, or since the watcher's first stored launch.
-  const since = firstSeen !== null && firstSeen > at - 86_400 ? firstSeen : at - 86_400;
-  const launches1h = times.filter((t) => t > at - 3600 && t <= at).length;
+  const launches1h = times.filter((t) => t > Math.max(at - 3600, since) && t <= at).length;
   const launches24h = times.filter((t) => t > since && t <= at).length;
   const passed24h = (
     d.prepare(`select count(distinct token) n from scan_runs where status = 'pass' and at > ?`).get(since) as { n: number }
@@ -1225,6 +1263,8 @@ export function burnsJson(q: PageQuery) {
     generatedAt: now(),
     mode: q.mode,
     token: config.token ?? UNKNOWN,
+    /** False until $ESCOPE is launched: there is nothing to burn before that. */
+    tokenLaunched: !!config.token,
     totalBurned: formatUnits(sumUnits(totals.map((t) => t.tokens_burned)), 18),
     totalHypeIn: formatUnits(sumUnits(totals.map((t) => t.hype_in_wei)), 18),
     count: rows.length,
@@ -2033,6 +2073,16 @@ export async function stateJson() {
       costs: config.costsAddress ?? UNKNOWN,
       token: config.token ?? UNKNOWN,
       splitter: config.splitter ?? UNKNOWN,
+    },
+    /**
+     * Why an address above is missing, in plain words: $ESCOPE and its fee splitter do not
+     * exist before the token launch, and the running costs wallet is set by the owner before
+     * the first settlement. Null for an address that is set.
+     */
+    addressNotes: {
+      costs: config.costsAddress ? null : 'not set yet (needed before the first payout)',
+      token: config.token ? null : 'not launched yet',
+      splitter: config.splitter ? null : 'deployed with the token launch',
     },
     links: {
       explorer: 'https://elysium.kinetiq.xyz/explorer',

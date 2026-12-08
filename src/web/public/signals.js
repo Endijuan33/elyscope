@@ -45,6 +45,8 @@
 
   function builderValue(b) {
     const v = b && b.verdict;
+    if (b && b.listStatus === 'removed') return 'removed';
+    if (b && b.listStatus === 'flagged') return 'flagged';
     const word = VERDICT[v] || 'pending';
     return typeof b.score === 'number' ? word + ', ' + b.score : word;
   }
@@ -69,6 +71,16 @@
     if (!E.isUnknown(n.liquidityUsd)) return E.usd(n.liquidityUsd);
     if (!E.isUnknown(n.liquidityHype)) return E.hype(n.liquidityHype, 2);
     return E.UNKNOWN;
+  }
+
+  /** A clear line when the builder was removed from (or flagged on) the Builders List after this scan. */
+  function listWarning(b) {
+    if (!b || (b.listStatus !== 'removed' && b.listStatus !== 'flagged')) return null;
+    const what = b.listStatus === 'removed' ? 'Removed from the Builders List' : 'Flagged on the Builders List';
+    const reason = b.listStatusReason ? ': ' + E.plain(b.listStatusReason) : '';
+    const when = typeof b.listStatusAt === 'number' ? ' (' + E.when(b.listStatusAt) + ')' : '';
+    const tail = b.listStatus === 'removed' ? '. Not a signal any more.' : '.';
+    return h('p', { class: 'card-note ' + (b.listStatus === 'removed' ? 'tone-bad' : 'tone-warn'), role: 'note', text: '\u26a0 ' + what + when + reason + tail });
   }
 
   function card(sg) {
@@ -98,6 +110,7 @@
         h('div', { class: 'fact' }, h('dt', { text: 'x', title: 'From the lowest call, or from the scan if there was no call' }), h('dd', { class: 'num' }, multipleSpan(n))),
         E.fact('Liquidity', liquidity(n)),
       ),
+      listWarning(b),
       firstReason ? h('p', { class: 'card-note', text: E.plain(firstReason) }) : null,
       why.length ? h('details', { class: 'mini' }, h('summary', { text: 'All checks' }), h('ul', { class: 'reasons' }, why.map((r) => h('li', { text: E.plain(r) })))) : null,
       h(
@@ -137,6 +150,7 @@
     const v = sg.builder && sg.builder.verdict;
     if (sg.isSignal) return { text: 'Signal', cls: 'tone-accent' };
     if (st === 'pass') {
+      if (sg.builder && sg.builder.listStatus === 'removed') return { text: 'Passed, builder removed since', cls: 'tone-bad' };
       if (v === 'red_flag') return { text: 'Passed, builder red flag', cls: 'tone-bad' };
       if (!v) return { text: 'Passed, builder check pending', cls: 'muted' };
       return { text: 'Passed, no GitHub link', cls: 'muted' };

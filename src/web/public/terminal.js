@@ -430,6 +430,7 @@
     const v = sg.builder && sg.builder.verdict;
     if (sg.isSignal) return { text: 'Signal', cls: 'st-signal' };
     if (st === 'pass') {
+      if (sg.builder && sg.builder.listStatus === 'removed') return { text: 'Passed, builder removed since', cls: 'st-bad' };
       if (v === 'red_flag') return { text: 'Builder red flag', cls: 'st-bad' };
       if (!v) return { text: 'Passed, builder pending', cls: 'st-pass' };
       return { text: 'Passed, no GitHub', cls: 'st-pass' };
@@ -524,7 +525,7 @@
     const total = counts ? counts.scanned : null;
     const shown = all ? (all.signals || []).filter(inChain).length : 0;
     const where = chain === 'hyperliquid' ? ' Hyperliquid tokens are signals only, the agent does not trade them.' : '';
-    $('feed-count').textContent = String(list.length);
+    $('feed-count').textContent = list.length ? String(list.length) : '';
     if (tab === 'all' || tab === 'refused' || tab === 'skip') note.textContent = 'Latest ' + shown + (typeof total === 'number' ? ' of ' + E.int(total) + ' scanned launches' : ' scanned launches') + (query ? ', matching your search' : '') + '.' + where;
     else note.textContent = (tab === 'signal' ? 'Launches with every check passed and a GitHub repo.' : 'Every launch that passed the on-chain checks.') + (query ? ' Matching your search.' : '') + where;
     if (!list.length) {
@@ -856,21 +857,29 @@
   function renderBuilders(data) {
     const box = E.clear($('builders'));
     const list = (data && data.builders) || [];
-    buildersCount = list.length;
+    // The tab badge counts builders still verified (active or flagged), never removed ones.
+    buildersCount = list.filter((b) => b.status !== 'removed').length;
     renderTabCounts();
-    $('builders-count').textContent = list.length > BUILDER_ROWS ? 'latest ' + BUILDER_ROWS + ' of ' + list.length : String(list.length);
+    $('builders-count').textContent = !list.length ? '' : list.length > BUILDER_ROWS ? 'latest ' + BUILDER_ROWS + ' of ' + list.length : String(list.length);
     const counts = E.clear($('builders-counts'));
     const c = data && data.counters;
     if (c) {
       if (typeof c.scanned === 'number') counts.appendChild(headCount(E.int(c.scanned), 'launches scanned'));
       if (typeof c.passed === 'number') counts.appendChild(headCount(E.int(c.passed), 'passed on chain'));
       if (typeof c.buildersVerified === 'number') counts.appendChild(headCount(E.int(c.buildersVerified), c.buildersVerified === 1 ? 'builder verified' : 'builders verified', 'tone-accent'));
+      if (typeof c.removed === 'number' && c.removed > 0) counts.appendChild(headCount(E.int(c.removed), 'removed', 'tone-bad'));
     }
     if (!list.length) return empty(box, 'No builder has passed all checks yet.');
     for (const b of list.slice(0, BUILDER_ROWS)) {
       const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
       const evidence = b.evidence && b.evidence !== E.UNKNOWN ? E.plain(b.evidence) : null;
-      box.appendChild(item(E.tokenLabel(b.name, b.symbol, b.token), dots(repo, evidence), 'Builder ' + b.builderScore, 'On-chain ' + b.onchainScore, [E.ext(b.githubUrl, 'GitHub'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')]));
+      const status =
+        b.status === 'removed'
+          ? h('span', { class: 'tone-bad', text: '\u26a0 Removed' + (b.statusReason ? ': ' + E.plain(b.statusReason) : '') })
+          : b.status === 'flagged'
+            ? h('span', { class: 'tone-warn', text: '\u26a0 Flagged' + (b.statusReason ? ': ' + E.plain(b.statusReason) : '') })
+            : h('span', { class: 'tone-good', text: 'Active' });
+      box.appendChild(item(E.tokenLabel(b.name, b.symbol, b.token), dots(status, repo, evidence), 'Builder ' + b.builderScore, 'On-chain ' + b.onchainScore, [E.ext(b.githubUrl, 'GitHub'), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')]));
     }
   }
 
@@ -884,7 +893,8 @@
   function renderTrades(data) {
     const box = E.clear($('trades'));
     const list = (data && data.trades) || [];
-    $('trades-count').textContent = String(list.length);
+    // Same rule as every other panel: an empty panel shows no count badge.
+    $('trades-count').textContent = list.length ? String(list.length) : '';
     if (!list.length) return empty(box, 'No trades yet. The agent buys only tokens with a verified real builder (score 70+, repo matches the project, account 30+ days), $10 each within hard limits, after the call is posted.');
     for (const t of list) {
       const buy = t.side === 'buy';
@@ -993,7 +1003,7 @@
     const box = E.clear($('burns'));
     const list = (data && data.burns) || [];
     $('burn-total').textContent = list.length ? E.fmtDec(data.totalBurned, 2) + ' burned' : '';
-    if (!list.length) return empty(box, 'No buyback yet. Fees and weekly profit buy $ESCOPE back and burn it.');
+    if (!list.length) return empty(box, data && data.tokenLaunched === false ? '$ESCOPE is not launched yet. After the launch, fees and weekly profit buy it back and burn it.' : 'No buyback yet. Fees and weekly profit buy $ESCOPE back and burn it.');
     for (const b of list) {
       box.appendChild(
         item(
@@ -1048,12 +1058,16 @@
     const a = st.addresses || {};
     const base = (st.links && st.links.explorer) || null;
     const link = (addr) => (base && !E.isUnknown(addr) ? base + '/address/' + addr : null);
-    const row = (label, addr) => box.appendChild(h('div', { class: 'fact' }, h('dt', { text: label }), h('dd', null, E.short(addr, link(addr), 8, 6))));
+    const notes = st.addressNotes || {};
+    const row = (label, addr, note) =>
+      box.appendChild(
+        h('div', { class: 'fact' }, h('dt', { text: label }), h('dd', null, E.isUnknown(addr) && note ? h('span', { class: 'muted', text: note }) : E.short(addr, link(addr), 8, 6))),
+      );
     row('Agent wallet', a.agent);
     row('Buyback wallet', a.buyback);
-    row('Running costs wallet', a.costs);
-    row('$ESCOPE token', a.token);
-    row('Fee splitter', a.splitter);
+    row('Running costs wallet', a.costs, notes.costs);
+    row('$ESCOPE token', a.token, notes.token);
+    row('Fee splitter', a.splitter, notes.splitter);
   }
 
   function renderState(st) {

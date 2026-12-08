@@ -74,7 +74,7 @@
     const box = E.clear($('burn-list'));
     const list = (data && data.burns) || [];
     $('burn-total').textContent = list.length ? E.fmtDec(data.totalBurned, 2) + ' $ESCOPE burned' : '';
-    if (!list.length) return empty(box, 'No buyback & burn yet. Every burn will show here with its transaction.');
+    if (!list.length) return empty(box, data && data.tokenLaunched === false ? '$ESCOPE is not launched yet, so there is nothing to burn. Every burn will show here with its transaction.' : 'No buyback & burn yet. Every burn will show here with its transaction.');
     for (const b of list) {
       box.appendChild(
         item(
