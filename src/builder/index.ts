@@ -16,11 +16,12 @@ import { errMsg, logger } from '../log.js';
 import * as api from '../montra/api.js';
 import type { ApiLinks } from '../montra/api.js';
 import { getLaunch, getSignal, saveBuilder, type BuilderRecord } from '../scan/store.js';
-import { evaluateBuilder, type BuilderContext } from './checks.js';
+import { evaluateBuilder, isSharedHost, type BuilderContext, type TokenLinkLevel } from './checks.js';
 import { collectFacts, listOwnerRepos, type BuilderFacts } from './collect.js';
 import { discoverRepo, projectWebsite, type Discovery, type PageFetcher } from './discover.js';
+import { fetchPublicText } from './safeFetch.js';
 import { GithubError, githubState, githubToken } from './github.js';
-import { pickBest, type RepoRef } from './links.js';
+import { pickBest, siteEvidence, type RepoRef, type SiteEvidence } from './links.js';
 import { collectLarpFacts } from './larp.js';
 import { listBuilder } from './list.js';
 import { scoreBuilder, type BuilderVerdict } from './score.js';
@@ -80,6 +81,7 @@ function factsSummary(f: BuilderFacts): Record<string, unknown> {
     owner: f.owner ? { login: f.owner.login, type: f.owner.type, createdAt: f.owner.createdAt } : null,
     issues: f.issues ? f.issues.length : null,
     languages: f.languages ? Object.keys(f.languages).length : null,
+    pushes: f.pushes ? { seen: f.pushes.items.length, truncated: f.pushes.truncated } : null,
     failed: f.failed,
   };
 }
@@ -90,8 +92,13 @@ function factsSummary(f: BuilderFacts): Record<string, unknown> {
  * whether a fork has real work of its own.
  */
 export interface BuyEvidence {
+  /** The project acknowledges the token (see tokenLink in checks.ts); the one-way signs alone are not enough. */
   strongMatch: boolean;
   strongWhy: string[];
+  /** acknowledged / claimed / conflict / unknown. */
+  tokenLink: TokenLinkLevel;
+  /** One-way signs: the token points at the project. */
+  claimed: string[];
   ownerLogin: string | null;
   ownerType: 'user' | 'org' | null;
   /** ISO time the GitHub owner account was created, null when unknown. */
@@ -104,11 +111,14 @@ export interface BuyEvidence {
 }
 
 export function buyEvidence(f: BuilderFacts, checks: ReturnType<typeof evaluateBuilder>): BuyEvidence {
-  const m = checks.matches.value as { strong?: unknown; strongWhy?: unknown } | null;
+  const m = checks.matches.value as { strong?: unknown; strongWhy?: unknown; tokenLink?: unknown; claimed?: unknown } | null;
+  const level = m && typeof m.tokenLink === 'string' ? (m.tokenLink as TokenLinkLevel) : 'unknown';
   const o = f.owner ?? null;
   return {
     strongMatch: checks.matches.pass === true && !!m && m.strong === true,
     strongWhy: m && Array.isArray(m.strongWhy) ? m.strongWhy.map(String) : [],
+    tokenLink: level,
+    claimed: m && Array.isArray(m.claimed) ? m.claimed.map(String) : [],
     ownerLogin: o?.login ?? null,
     ownerType: o ? (o.type === 'Organization' ? 'org' : 'user') : null,
     ownerCreatedAt: o?.createdAt || null,
@@ -139,6 +149,26 @@ export interface BuilderInput {
   launchedAt: number | null;
   /** The token contract address, when it has one (a repo that names it is a strong match). */
   token?: string | null;
+  /** The wallet that launched the token, when known (a repo or website that names it vouches for the launch). */
+  creator?: string | null;
+}
+
+/**
+ * What the project's website says about token contracts. The page discovery
+ * already read is reused; otherwise it is read once here. Null for no website,
+ * a shared host (a market, an explorer, a link page), a link that already
+ * carries an address (a token page, not a project page) or an unreadable page.
+ */
+async function readSite(site: URL | null, d: Discovery | null, ids: { name: string | null; symbol: string | null }, fetchPage: PageFetcher): Promise<SiteEvidence | null> {
+  if (!site) return null;
+  const host = site.hostname.toLowerCase().replace(/^www\./, '');
+  if (isSharedHost(host) || /0x[0-9a-fA-F]{40}/.test(site.pathname + site.search + site.hash)) return null;
+  let page = d?.sitePage ?? null;
+  if (!page) {
+    const p = await fetchPage(site.toString()).catch(() => null);
+    page = p && p.ok ? { url: p.url, text: p.text } : null;
+  }
+  return page ? siteEvidence(page.url, page.text, ids) : null;
 }
 
 /** A builder outcome with the facts to store next to it. */
@@ -168,6 +198,8 @@ export async function checkBuilderLinks(input: BuilderInput, opts: { fetchPage?:
     tokenAddress: input.token ? input.token.toLowerCase() : null,
     linkSource: null,
     claims: input.links?.description ? input.links.description.slice(0, 2000) : null,
+    creatorAddress: input.creator ? input.creator.toLowerCase() : null,
+    site: null,
   };
 
   if (!d.chosen && !d.owner) {
@@ -207,6 +239,7 @@ export async function checkBuilderLinks(input: BuilderInput, opts: { fetchPage?:
     }
     const ref = repoRef!;
     ctx.linkSource = ref.source;
+    ctx.site = await readSite(site, d, { name: input.name, symbol: input.symbol }, opts.fetchPage ?? fetchPublicText);
     const facts = await collectFacts(ref.owner, ref.repo!);
     const out = { githubUrl: ref.url, githubSource: ref.source, githubOthers: d.others };
     const core = facts.repo && (facts.commits === null || facts.contributors === null || facts.tree === null) && facts.failed.length;
@@ -217,6 +250,11 @@ export async function checkBuilderLinks(input: BuilderInput, opts: { fetchPage?:
       );
     }
     // LARP: the obvious upstream (package.json, README) compared file by file; unknown on any failure.
+    // The page the repo names as its homepage, when it is not the website already read.
+    const home = projectWebsite(facts.repo?.homepage);
+    if (home && home.hostname.replace(/^www\./, '') !== ctx.websiteHost && home.hostname.replace(/^www\./, '') !== ctx.site?.host) {
+      ctx.homepageSite = await readSite(home, null, { name: input.name, symbol: input.symbol }, opts.fetchPage ?? fetchPublicText);
+    }
     const larp = await collectLarpFacts(facts).catch(() => null);
     const checks = evaluateBuilder(facts, ctx, larp);
     const s = scoreBuilder(checks);
@@ -287,7 +325,7 @@ export async function runBuilderCheck(tokenIn: Address | string, opts: BuilderOp
   }
 
   const r = await checkBuilderLinks(
-    { name: card.name, symbol: card.symbol, links: card.links, launchedAt: launch?.launched_at ?? card.launchedAt ?? null, token },
+    { name: card.name, symbol: card.symbol, links: card.links, launchedAt: launch?.launched_at ?? card.launchedAt ?? null, token, creator: launch?.creator ?? card.creator ?? null },
     { fetchPage: opts.fetchPage, nowSec: at },
   );
   return finish(r.outcome, r.facts);

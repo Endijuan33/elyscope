@@ -3,9 +3,11 @@
  * the cached client. Bodies are trimmed to the fields used before they are
  * cached. Read-only; nothing fetched is ever executed.
  *
- * Calls per repo: repo, commits (100 newest), contributors, readme, tree,
+ * Calls per repo: repo, commits (100 newest, plus the oldest page when the
+ * history is longer, so the first commit is known), contributors, readme, tree,
  * releases, the 5 latest Actions runs on the default branch, languages, the
- * 50 newest issues and pull requests, the compare against the parent for a
+ * 50 newest issues and pull requests, the 100 newest public events (for the
+ * real push times), the compare against the parent for a
  * fork, and the profiles of the owner and up to 3 human contributors (the
  * owner's profile is one cached path, so an owner who also contributes costs
  * one call). Repo text (README, messages) is untrusted data: stored and shown
@@ -50,6 +52,8 @@ export interface CommitsInfo {
   items: CommitInfo[];
   /** Page count from the Link header at 100 a page; null when everything fit in one page. */
   lastPage: number | null;
+  /** The oldest page of a longer history (its last item is the first commit); null or missing when not read. */
+  oldest?: CommitInfo[] | null;
 }
 
 export interface ContributorInfo {
@@ -64,6 +68,8 @@ export interface UserInfo {
   createdAt: string;
   publicRepos: number;
   followers: number;
+  /** The website on the GitHub profile (the "blog" field); null when none or not read. */
+  blog?: string | null;
 }
 
 export interface TreeInfo {
@@ -105,6 +111,22 @@ export interface IssueInfo {
   createdAt: string | null;
 }
 
+/** One push to the repo, as GitHub's own event feed recorded it (a time nobody can backdate). */
+export interface PushInfo {
+  at: string;
+  actor: string | null;
+  /** "refs/heads/main" */
+  ref: string | null;
+}
+
+export interface PushesInfo {
+  items: PushInfo[];
+  /** True when the feed page was full: older events exist that were not read. */
+  truncated: boolean;
+  /** Time of the oldest event read (any kind); null when the feed is empty. */
+  oldestEventAt: string | null;
+}
+
 export interface CompareInfo {
   status: string;
   aheadBy: number;
@@ -131,6 +153,8 @@ export interface BuilderFacts {
   issues?: IssueInfo[] | null;
   /** Bytes of code per language (GitHub linguist); null when not readable. */
   languages?: Record<string, number> | null;
+  /** Pushes from the public event feed (recent weeks only); null or missing when not readable. */
+  pushes?: PushesInfo | null;
   /** Calls that did not answer (network, 5xx): the facts are incomplete. */
   failed: string[];
 }
@@ -208,6 +232,7 @@ const trimUser = (b: unknown): UserInfo => {
     createdAt: str(u.created_at) ?? '',
     publicRepos: num(u.public_repos),
     followers: num(u.followers),
+    blog: str(u.blog)?.slice(0, 200) || null,
   };
 };
 
@@ -303,6 +328,19 @@ const trimIssues = (b: unknown): IssueInfo[] =>
     };
   });
 
+const EVENTS_PAGE = 100;
+const trimEvents = (b: unknown): PushesInfo => {
+  const all = Array.isArray(b) ? b : [];
+  const times = all.map((x) => str(obj(x).created_at)).filter((t): t is string => !!t).sort();
+  const items = all
+    .filter((x) => obj(x).type === 'PushEvent')
+    .map((x): PushInfo => {
+      const e = obj(x);
+      return { at: str(e.created_at) ?? '', actor: str(obj(e.actor).login), ref: str(obj(e.payload).ref) };
+    });
+  return { items, truncated: all.length >= EVENTS_PAGE, oldestEventAt: times[0] ?? null };
+};
+
 const trimLanguages = (b: unknown): Record<string, number> => {
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(obj(b)).slice(0, 30)) {
@@ -338,8 +376,18 @@ export async function listOwnerRepos(owner: string): Promise<OwnerRepo[] | null>
   return r.status === 200 ? (r.body ?? []) : null;
 }
 
+/**
+ * GitHub accounts of coding agents. A "Co-authored-by" trailer makes them
+ * contributors of any repo that uses them (real case: `claude` and `codex`
+ * counted as two human contributors with accounts "18 years older than the
+ * repo"). They are tools, not team members.
+ */
+const AGENT_LOGINS = new Set([
+  'claude', 'codex', 'copilot', 'cursoragent', 'devin-ai-integration', 'openhands-agent', 'google-labs-jules', 'github-actions', 'web-flow',
+]);
+
 export const isBotLogin = (login: string | null, type: string | null): boolean =>
-  type === 'Bot' || (!!login && /\[bot\]$|-bot$|^dependabot|^renovate/i.test(login));
+  type === 'Bot' || (!!login && (/\[bot\]$|-bot$|^dependabot|^renovate/i.test(login) || AGENT_LOGINS.has(login.toLowerCase())));
 
 /** Throws GithubError (no token, rate limited, network) when the repo itself cannot be read. */
 export async function collectFacts(owner: string, repo: string): Promise<BuilderFacts> {
@@ -363,6 +411,7 @@ export async function collectFacts(owner: string, repo: string): Promise<Builder
     owner: null,
     issues: null,
     languages: null,
+    pushes: null,
     failed,
   };
   if (!facts.repo) return facts;
@@ -379,7 +428,7 @@ export async function collectFacts(owner: string, repo: string): Promise<Builder
     }
   };
 
-  const [commits, contributors, readme, tree, releases, runs, compare, issues, languages] = await Promise.all([
+  const [commits, contributors, readme, tree, releases, runs, compare, issues, languages, events] = await Promise.all([
     soft('commits', () => ghGet<CommitsInfo>(`${base}/commits?sha=${branch}&per_page=100`, { trim: trimCommits })),
     soft('contributors', () => ghGet<ContributorInfo[]>(`${base}/contributors?per_page=100`, { trim: trimContributors })),
     soft('readme', () => ghGet<{ size: number; text: string }>(`${base}/readme`, { trim: trimReadme })),
@@ -396,10 +445,19 @@ export async function collectFacts(owner: string, repo: string): Promise<Builder
       : Promise.resolve(null),
     soft('issues', () => ghGet<IssueInfo[]>(`${base}/issues?state=all&per_page=50`, { trim: trimIssues })),
     soft('languages', () => ghGet<Record<string, number>>(`${base}/languages`, { trim: trimLanguages })),
+    soft('events', () => ghGet<PushesInfo>(`${base}/events?per_page=${EVENTS_PAGE}`, { trim: trimEvents })),
   ]);
 
   facts.commitsStatus = commits?.status ?? null;
   facts.commits = commits ? (commits.status === 200 ? commits.body : commits.status === 409 ? { items: [], lastPage: null } : null) : null;
+  // A longer history: read its oldest page too, so the first commit and the real span are known.
+  const lastPage = facts.commits?.lastPage ?? null;
+  if (facts.commits && lastPage !== null && lastPage > 1) {
+    const old = await soft('commits (oldest)', () =>
+      ghGet<CommitsInfo>(`${base}/commits?sha=${branch}&per_page=100&page=${lastPage}`, { trim: trimCommits }),
+    );
+    facts.commits = { ...facts.commits, oldest: old?.status === 200 && old.body ? old.body.items : null };
+  }
   facts.contributors = contributors ? (contributors.status === 200 ? (contributors.body ?? []) : contributors.status === 204 ? [] : null) : null;
   facts.readmeStatus = readme?.status ?? null;
   facts.readme = readme?.status === 200 ? readme.body : null;
@@ -410,6 +468,7 @@ export async function collectFacts(owner: string, repo: string): Promise<Builder
   facts.compare = compare?.status === 200 ? compare.body : null;
   facts.issues = issues?.status === 200 ? (issues.body ?? []) : null;
   facts.languages = languages?.status === 200 ? (languages.body ?? {}) : null;
+  facts.pushes = events?.status === 200 ? events.body : null;
 
   const humans = (facts.contributors ?? []).filter((c) => !isBotLogin(c.login, c.type)).slice(0, 3);
   const users = await Promise.all(

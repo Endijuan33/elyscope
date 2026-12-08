@@ -108,14 +108,23 @@ const ctx = (over: Partial<BuilderContext> = {}): BuilderContext => ({
 });
 
 describe('strong match: the repo clearly belongs to the project', () => {
-  it('the token address, the website or the X profile in the README is strong', () => {
-    expect(strongMatch(facts({ readme: { size: 1, text: `Contract: ${TOKEN.toUpperCase().replace('0X', '0x')}` } }), ctx(), false)).toEqual({
+  it('the token address in the README is strong; the website or the X profile alone is only the token\'s claim', () => {
+    expect(strongMatch(facts({ readme: { size: 1, text: `Contract: ${TOKEN.toUpperCase().replace('0X', '0x')}` } }), ctx(), false)).toMatchObject({
       strong: true,
       why: ['the repo names the token address'],
+      link: 'acknowledged',
     });
-    expect(strongMatch(facts({ readme: { size: 1, text: 'Docs at https://www.phoenix-cover.trade/docs' } }), ctx(), false).why).toEqual(['the repo links the project website']);
-    expect(strongMatch(facts({ readme: { size: 1, text: 'Follow https://x.com/PhoenixCover_' } }), ctx(), false).why).toEqual(['the repo links the X profile @phoenixcover_']);
-    expect(strongMatch(facts({ readme: null, repo: repo({ fullName: 'phoenixcover_/app' }) }), ctx(), false).why).toEqual(['the owner is the X handle @phoenixcover_']);
+    // One-way signs: the launcher of a token picks its website and X link freely, so they are kept as claims.
+    const site = strongMatch(facts({ readme: { size: 1, text: 'Docs at https://www.phoenix-cover.trade/docs' } }), ctx(), false);
+    expect(site).toMatchObject({ strong: false, link: 'claimed', claimed: ['the repo links the project website'] });
+    expect(strongMatch(facts({ readme: { size: 1, text: 'Follow https://x.com/PhoenixCover_' } }), ctx(), false).claimed).toEqual(['the repo links the X profile @phoenixcover_']);
+    expect(strongMatch(facts({ readme: null, repo: repo({ fullName: 'phoenixcover_/app' }) }), ctx(), false).claimed).toEqual(['the owner is the X handle @phoenixcover_']);
+    // With no token address to look for (a HyperCore token id), the one-way signs still decide.
+    expect(strongMatch(facts({ readme: { size: 1, text: 'Docs at https://www.phoenix-cover.trade/docs' } }), ctx({ tokenAddress: null }), false)).toMatchObject({
+      strong: true,
+      why: ['the repo links the project website'],
+      link: 'unknown',
+    });
   });
 
   it('a lookalike website or handle is not strong', () => {
@@ -124,11 +133,14 @@ describe('strong match: the repo clearly belongs to the project', () => {
   });
 
   it("the token's own links pointing at the repo count only when the repo names the project", () => {
-    expect(strongMatch(facts({ readme: null }), ctx(), true).why).toEqual(["the token's own links point to this repo and it names the project"]);
-    expect(strongMatch(facts({ readme: null }), ctx(), false).strong).toBe(false);
+    const noAddr = (over: Partial<BuilderContext> = {}): BuilderContext => ctx({ tokenAddress: null, ...over });
+    expect(strongMatch(facts({ readme: null }), noAddr(), true).why).toEqual(["the token's own links point to this repo and it names the project"]);
+    expect(strongMatch(facts({ readme: null }), noAddr(), false).strong).toBe(false);
     // A repo found on the project's website or X bio, or resolved from a bare profile link, is not the token's own link.
-    expect(strongMatch(facts({ readme: null }), ctx({ linkSource: 'website:https://phoenix-cover.trade/' }), true).strong).toBe(false);
-    expect(strongMatch(facts({ readme: null }), ctx({ linkSource: 'api:website (profile)' }), true).strong).toBe(false);
+    expect(strongMatch(facts({ readme: null }), noAddr({ linkSource: 'website:https://phoenix-cover.trade/' }), true).strong).toBe(false);
+    expect(strongMatch(facts({ readme: null }), noAddr({ linkSource: 'api:website (profile)' }), true).strong).toBe(false);
+    // With a token address, the token's own links are a claim and never strong.
+    expect(strongMatch(facts({ readme: null }), ctx(), true)).toMatchObject({ strong: false, link: 'claimed' });
   });
 
   it('the matches check stores the strong match for the buy gate, and a name-only match is not strong', () => {
@@ -167,7 +179,8 @@ describe('deeper evidence checks', () => {
       { pr: false, state: 'open', merged: false, authorLogin: 'user9', authorType: 'User', createdAt: iso(NOW) },
       { pr: true, state: 'open', merged: false, authorLogin: 'dependabot[bot]', authorType: 'Bot', createdAt: iso(NOW) },
     ];
-    expect(checkCommunity(facts({ issues }))).toMatchObject({ pass: true, reason: '1 issue, 1 pull request (1 merged)' });
+    // dev2 is on the team (a contributor), user9 is not: outside interest counts for more.
+    expect(checkCommunity(facts({ issues }))).toMatchObject({ pass: true, reason: '1 issue, 1 pull request (1 merged), 1 from outside the team' });
     expect(checkCommunity(facts({ issues: [issues[2]!] }))).toMatchObject({ pass: false, reason: 'no issues or pull requests' });
     expect(checkCommunity(facts({ issues: null })).pass).toBeNull();
   });
@@ -287,8 +300,49 @@ describe('the legit fixture end to end (mocked GitHub)', () => {
     setGithubTokenForTest(undefined);
   });
 
+  /** The same GitHub answers, but the README also names the token address (what a builder adds to be verified). */
+  const withTokenInReadme = (address: string): typeof fetch => {
+    const base = githubFetchMock(GITHUB_CASES.map(loadGithubCase)).fetch;
+    return (async (input: string | URL | Request, init?: RequestInit) => {
+      const res = await base(input, init);
+      if (!String(input).endsWith('/repos/SocialsRising/proofofreal/readme') || res.status !== 200) return res;
+      const body = (await res.json()) as { content: string; encoding: string };
+      const text = `${Buffer.from(body.content, 'base64').toString('utf8')}\n\nToken on Elysium: ${address}\n`;
+      return new Response(JSON.stringify({ ...body, content: Buffer.from(text, 'utf8').toString('base64') }), { status: 200, headers: res.headers });
+    }) as typeof fetch;
+  };
+
+  it('as captured, the repo does not name the token: the evidence says claimed, nothing is listed, the gate refuses', async () => {
+    const card = mapToken(montraTokenFixture('legit'))!;
+    saveScan({
+      token: card.address,
+      name: card.name,
+      symbol: card.symbol,
+      at: card.launchedAt ?? 0,
+      status: 'pass',
+      score: 80,
+      reasons: ['test pass'],
+      checks: Object.fromEntries(CHECK_ORDER.map((n) => [n, notRun('test')])) as Checks,
+      raw: { card: { marketCapUsd: 9661.1 } },
+    });
+    upsertApiLaunch(card, card.launchedAt ?? 0);
+    const b = await runBuilderCheck(card.address as Address, { card, fetchPage: noPages });
+    expect(b.verdict).toBe('ok');
+    expect(b.reasons[0]).toBe('not confirmed: neither the repo nor its website names this token');
+    const f = JSON.parse(getSignal(card.address)!.builder_facts!) as { evidence: Record<string, unknown> };
+    expect(f.evidence).toMatchObject({ strongMatch: false, tokenLink: 'claimed', claimed: ['the owner is the X handle @socialsrising'] });
+    expect(getListed(card.address)).toBeUndefined();
+    const gate = realBuilderGate(
+      { verdict: b.verdict, score: b.score, facts: getSignal(card.address)!.builder_facts, list: null },
+      { buyMinScore: 70, buyRequireStrongMatch: true, buyMinAccountAgeDays: 30 },
+      NOW,
+    );
+    expect(gate).toEqual({ ok: false, reason: 'Not bought: repo does not name the project' });
+  });
+
   it('stores the evidence and the snapshot, lists the builder, and the gate passes it', async () => {
     const card = mapToken(montraTokenFixture('legit'))!;
+    vi.stubGlobal('fetch', withTokenInReadme(card.address));
     saveScan({
       token: card.address,
       name: card.name,
@@ -311,13 +365,14 @@ describe('the legit fixture end to end (mocked GitHub)', () => {
     };
     expect(f.evidence).toMatchObject({
       strongMatch: true,
-      strongWhy: ['the owner is the X handle @socialsrising'],
+      strongWhy: ['the repo names the token address', 'the owner is the X handle @socialsrising'],
+      tokenLink: 'acknowledged',
       ownerLogin: 'SocialsRising',
       ownerType: 'user',
       ownerCreatedAt: '2024-02-09T04:57:49Z',
       forkOk: true,
     });
-    expect(f.checks.community).toMatchObject({ pass: true, reason: '1 issue, 2 pull requests (2 merged)' });
+    expect(f.checks.community).toMatchObject({ pass: true, reason: '1 issue, 1 pull request (1 merged), 1 from outside the team' });
     expect(f.checks.owner).toMatchObject({ pass: true });
     expect(f.snapshot.languages[0]).toEqual({ name: 'TypeScript', pct: 77.4 });
     expect(f.snapshot.top.map((x) => x.name)).toContain('contracts');
@@ -325,7 +380,7 @@ describe('the legit fixture end to end (mocked GitHub)', () => {
     expect(f.snapshot.readme).not.toMatch(/https?:|[<>]/);
 
     const listed = getListed(card.address)!;
-    expect(listed).toMatchObject({ status: 'active', github_url: 'https://github.com/SocialsRising/proofofreal', builder_score: b.score, base_contributors: 2, base_mcap_usd: 9661.1 });
+    expect(listed).toMatchObject({ status: 'active', github_url: 'https://github.com/SocialsRising/proofofreal', builder_score: b.score, base_contributors: 1, base_mcap_usd: 9661.1 });
     expect(listed.base_head_sha).toBe('951ae37d7612571fb794e54f99fb94934a2e9129');
     expect(listed.creator).toBe('0xa823786b8417ad2d8d7318ac6f8a199017ff70f5');
     expect(JSON.parse(listed.snapshot_json!).repo).toBe('SocialsRising/proofofreal');

@@ -7,11 +7,18 @@
  * The score counts verified passes only: sum(weight x quality) over the checks
  * that apply, as a share of their weights.
  */
-import { BUILDER_ORDER, BUILDER_WEIGHTS, type BuilderCheckName, type BuilderChecks } from './checks.js';
+import { BUILDER_ORDER, BUILDER_RULES, BUILDER_WEIGHTS, type BuilderCheckName, type BuilderChecks } from './checks.js';
 
 export type BuilderVerdict = 'ok' | 'weak' | 'none' | 'unknown' | 'red_flag';
 
 export const BUILDER_SCORE = { ok: 60, redFlagCap: 20 } as const;
+
+/**
+ * Shown first when the repo looks fine but nothing ties it to this token: the
+ * score then describes a repo, not yet this token's builder (a copycat of a
+ * real project points at the real repo and gets the real repo's score).
+ */
+export const UNCONFIRMED_REASON = 'not confirmed: neither the repo nor its website names this token';
 
 /** Reasons shown first for a non-red result: who built it, how, since when. */
 const LEAD: readonly BuilderCheckName[] = ['contributors', 'commits', 'age', 'fork', 'activity', 'readme', 'ci'];
@@ -34,5 +41,7 @@ export function scoreBuilder(checks: BuilderChecks): { verdict: 'ok' | 'weak' | 
     (n) => checks[n].reason,
   );
   const negatives = BUILDER_ORDER.filter((n) => checks[n].pass === false && n !== 'popularity' && n !== 'signed').map((n) => checks[n].reason);
-  return { verdict: raw >= BUILDER_SCORE.ok ? 'ok' : 'weak', score: raw, reasons: [...positives.slice(0, 3), ...negatives].slice(0, 6) };
+  const link = (checks.matches.value as { tokenLink?: unknown } | null)?.tokenLink;
+  const unconfirmed = BUILDER_RULES.requireTokenAck && checks.matches.pass === true && link === 'claimed' ? [UNCONFIRMED_REASON] : [];
+  return { verdict: raw >= BUILDER_SCORE.ok ? 'ok' : 'weak', score: raw, reasons: [...unconfirmed, ...positives.slice(0, 3), ...negatives].slice(0, 6) };
 }

@@ -32,6 +32,8 @@ export interface Discovery {
   /** The website could not be read for a reason worth a retry (network, timeout). */
   websiteTransient: boolean;
   ids: ProjectIds;
+  /** The project's website as it was read here (for the token acknowledgement); null when it was not read. Never stored. */
+  sitePage?: { url: string; text: string } | null;
 }
 
 export type PageFetcher = (url: string) => Promise<PageResult>;
@@ -116,6 +118,7 @@ export async function discoverRepo(i: DiscoveryInput, fetchPage: PageFetcher = f
   const log: string[] = [];
   const all: RepoRef[] = [];
   let websiteTransient = false;
+  let sitePage: { url: string; text: string } | null = null;
 
   const decide = (found: RepoRef[]): Discovery | null => {
     const repos = found.filter((r) => r.repo);
@@ -129,6 +132,7 @@ export async function discoverRepo(i: DiscoveryInput, fetchPage: PageFetcher = f
       log,
       websiteTransient,
       ids,
+      sitePage,
     };
   };
 
@@ -147,6 +151,7 @@ export async function discoverRepo(i: DiscoveryInput, fetchPage: PageFetcher = f
   } else {
     const page = await fetchPage(siteUrl.toString());
     if (page.ok) {
+      sitePage = { url: page.url, text: page.text };
       const found = extractGithubLinks(page.text, `website:${page.url}`).filter(
         (r) => !all.some((x) => x.url.toLowerCase() === r.url.toLowerCase()),
       );
@@ -191,5 +196,6 @@ export async function discoverRepo(i: DiscoveryInput, fetchPage: PageFetcher = f
     log,
     websiteTransient,
     ids,
+    sitePage,
   };
 }

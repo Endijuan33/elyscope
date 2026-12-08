@@ -20,6 +20,8 @@ import { extractNumbers } from '../posting/signal-view.js';
 import { storedTokenFacts } from '../posting/token-facts.js';
 import { safeGithubUrl } from '../posting/text.js';
 import { publicText } from '../web/sanitize.js';
+import { BUILDER_RULES } from './checks.js';
+import { isBotLogin } from './collect.js';
 
 const log = logger('builders');
 
@@ -112,8 +114,7 @@ export function storedHumanContributors(factsJson: string | null): number | null
   if (!Array.isArray(list)) return null;
   return list.filter((c) => {
     const o = c as { login?: unknown; type?: unknown };
-    const login = typeof o.login === 'string' ? o.login : '';
-    return o.type !== 'Bot' && !/\[bot\]$|-bot$|^dependabot|^renovate/i.test(login);
+    return !isBotLogin(typeof o.login === 'string' ? o.login : '', typeof o.type === 'string' ? o.type : null);
   }).length;
 }
 
@@ -163,9 +164,24 @@ export function listingBaselines(token: string, sig: Pick<SignalForList, 'checks
 }
 
 /**
+ * True when the stored check found only the token's own claim that the repo is
+ * its project (or a contradiction): the repo's team has not confirmed the
+ * token. Checks stored before the acknowledgement existed are not judged.
+ */
+function tokenUnconfirmed(factsJson: string | null): boolean {
+  try {
+    const ev = (JSON.parse(factsJson ?? '{}') as { evidence?: { tokenLink?: unknown } }).evidence;
+    return !!ev && (ev.tokenLink === 'claimed' || ev.tokenLink === 'conflict');
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Puts a verified builder on the list (once; an entry is never replaced or
  * deleted). Refuses anything that is not an on-chain pass with builder verdict
- * ok and a GitHub link. Returns true when it was added now.
+ * ok and a GitHub link, and any repo that has not confirmed the token (a
+ * copycat can point at a real team's repo). Returns true when it was added now.
  */
 export function listBuilder(tokenIn: string, at: number = now()): boolean {
   const token = tokenIn.toLowerCase();
@@ -173,6 +189,8 @@ export function listBuilder(tokenIn: string, at: number = now()): boolean {
   if (!sig || sig.onchain_status !== 'pass' || sig.builder_verdict !== 'ok') return false;
   const github = safeGithubUrl(sig.github_url);
   if (!github) return false;
+  // The list names a team next to a token: only when that team's repo or website confirms the token.
+  if (BUILDER_RULES.requireTokenAck && tokenUnconfirmed(sig.builder_facts)) return false;
   const base = listingBaselines(token, sig);
   const listedAt = sig.builder_checked_at ?? at;
   const r = db()

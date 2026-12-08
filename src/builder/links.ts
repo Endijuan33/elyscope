@@ -181,3 +181,82 @@ export function pickBest(refs: readonly RepoRef[], p: ProjectIds): { best: RepoR
   }
   return { best, others: refs.filter((r) => r !== best).map((r) => r.url) };
 }
+
+// ---------------------------------------------------------------------------
+// contract addresses in project text (the token acknowledgement, src/builder/checks.ts)
+
+const ADDRESS_RE = /(?<![0-9a-zA-Z])0x[0-9a-fA-F]{40}(?![0-9a-fA-F])/g;
+
+/** Every distinct 0x address in `text`, lowercase, in order of appearance (at most `cap`). */
+export function extractAddresses(text: string, cap = 60): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of text.matchAll(ADDRESS_RE)) {
+    const a = m[0].toLowerCase();
+    if (seen.has(a)) continue;
+    seen.add(a);
+    out.push(a);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+/** The readable text of an HTML page: scripts, styles and tags dropped, entities for the usual signs undone. */
+export function visibleText(html: string): string {
+  return html
+    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#36;|&dollar;/gi, '$')
+    .replace(/\s+/g, ' ');
+}
+
+/**
+ * Addresses a text presents as THE token contract: a 0x address at most 80
+ * characters after a token label ("CA", "token address", "token contract",
+ * "contract address of the token" is not needed: the symbol or name followed by
+ * "contract", "address" or "CA" counts too). Other contract addresses on a page
+ * (a vault, a fee splitter, a router) carry no such label and are left out.
+ */
+export function labelledTokenAddresses(text: string, ids: { symbol: string | null; name: string | null }): string[] {
+  const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const names = [ids.symbol, ids.name]
+    .map((s) => (s ?? '').trim())
+    .filter((s) => s.length >= 2)
+    .map(esc);
+  const loose = ['\\btoken\\s+(?:address|contract|CA)\\b'];
+  if (names.length) loose.push(`(?:\\$|\\b)(?:${names.join('|')})\\s+(?:token\\s+)?(?:contract|address|CA)\\b`);
+  const tail = '[^]{0,80}?(0x[0-9a-fA-F]{40})(?![0-9a-fA-F])';
+  // "CA" only in capitals (a lowercase "ca" is a word in several languages).
+  const res = [new RegExp(`\\bCA\\b${tail}`, 'g'), new RegExp(`(?:${loose.join('|')})${tail}`, 'gi')];
+  const out: string[] = [];
+  for (const re of res) {
+    for (const m of text.matchAll(re)) {
+      const a = m[1]!.toLowerCase();
+      if (!out.includes(a)) out.push(a);
+      if (out.length >= 10) return out;
+    }
+  }
+  return out;
+}
+
+/** What the project's own website says about token contracts (only addresses are kept, never page text). */
+export interface SiteEvidence {
+  /** Host of the page that was read. */
+  host: string;
+  /** Every 0x address on the page (scripts included), lowercase, capped. */
+  addresses: string[];
+  /** Addresses the readable text presents as the token contract. */
+  labelled: string[];
+}
+
+export function siteEvidence(pageUrl: string, html: string, ids: { symbol: string | null; name: string | null }): SiteEvidence {
+  let host = '';
+  try {
+    host = new URL(pageUrl).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    host = '';
+  }
+  return { host, addresses: extractAddresses(html), labelled: labelledTokenAddresses(visibleText(html), ids) };
+}

@@ -42,6 +42,7 @@ import {
   saveRecheck,
   setStatus,
   statusHistory,
+  storedHumanContributors,
   unpostedChanges,
   type BuilderListRow,
   type BuilderStatus,
@@ -274,7 +275,17 @@ function storedContext(sig: StoredSignal | undefined, token: string, nowSec: num
     tokenAddress: token,
     linkSource: c.linkSource ?? sig?.github_source ?? null,
     claims: c.claims ?? null,
+    // What the first check read on the project's website is kept: a re-check reads GitHub only.
+    creatorAddress: c.creatorAddress ?? null,
+    site: c.site ?? null,
+    homepageSite: c.homepageSite ?? null,
   };
+}
+
+function baselineContributors(stored: number | null, factsJson: string | null): number | null {
+  const recount = storedHumanContributors(factsJson);
+  if (stored === null || recount === null) return stored;
+  return Math.min(stored, recount);
 }
 
 function previousReasons(lastJson: string | null): RecheckReason[] {
@@ -390,7 +401,9 @@ export async function recheckBuilder(row: BuilderListRow, cfg: BuildersConfig, d
     listedAt: row.listed_at,
     facts,
     repoMissingSince: missingSince,
-    baseContributors: row.base_contributors,
+    // The baseline as it is counted today: coding-agent accounts (claude, codex) were once counted as
+    // contributors, and a listing made then must not look like its contributors dropped.
+    baseContributors: baselineContributors(row.base_contributors, sig?.builder_facts ?? null),
     baseMcapUsd: row.base_mcap_usd,
     baseLiqHype: row.base_liq_hype,
     baseHeadSha: row.base_head_sha,

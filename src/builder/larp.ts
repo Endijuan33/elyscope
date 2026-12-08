@@ -17,7 +17,7 @@
  * package.json is parsed as text, nothing is ever run.
  */
 import type { BuilderCheck, BuilderContext } from './checks.js';
-import { BUILDER_RULES, CLAIM_WORDS, CODE_EXT, checkMatchesProject, fmtDuration } from './checks.js';
+import { BUILDER_RULES, CLAIM_WORDS, checkMatchesProject, codeFiles, fmtDuration, isPadded } from './checks.js';
 import { hasCommit, isBotLogin, readPackageJson, readRepo, readTree, type BuilderFacts, type TreeInfo } from './collect.js';
 import { extractGithubLinks } from './links.js';
 
@@ -141,7 +141,9 @@ export async function collectLarpFacts(f: BuilderFacts): Promise<LarpFacts> {
   const up = await quiet(() => readRepo(uo!, ur!));
   if (!up) return { upstream: null, packageName: pkg?.name ?? null };
   const items = f.commits?.items ?? [];
-  const first = f.commits && f.commits.lastPage === null ? items[items.length - 1]?.sha : undefined;
+  // The first commit: the last item of a one-page history, or of the oldest page of a longer one.
+  const oldest = f.commits?.oldest ?? null;
+  const first = f.commits && f.commits.lastPage === null ? items[items.length - 1]?.sha : oldest?.length ? oldest[oldest.length - 1]?.sha : undefined;
   const [tree, shares] = await Promise.all([
     quiet(() => readTree(uo!, ur!, up.defaultBranch)),
     first && /^[0-9a-f]{7,40}$/i.test(first) ? quiet(() => hasCommit(uo!, ur!, first)) : Promise.resolve(null),
@@ -181,20 +183,26 @@ export function checkLarp(f: BuilderFacts, ctx: BuilderContext, larp: LarpFacts 
   if (!r) return { pass: null, value: null, reason: 'repo not readable' };
   const hits: string[] = [];
   const blobs = f.tree ? f.tree.entries.filter((e) => e.type === 'blob') : [];
-  const code = blobs.filter((e) => CODE_EXT.has(ext(e.path)));
+  // The repo's own code: vendored dependencies and build output do not count.
+  const cf = codeFiles(f);
+  const code = cf.own;
   const commits = f.commits?.items ?? [];
   const human = commits.filter((c) => !isBotLogin(c.authorLogin, c.authorType));
   const exact = f.commits?.lastPage === null;
   const claimText = [ctx.claims, f.readme?.text, r.description].filter(Boolean).join('\n');
 
   // 1. README or docs only, a template with no own changes, or very little code for the claims.
-  if (f.tree && !f.tree.truncated && blobs.length && !code.length) hits.push('LARP: README only, no code');
+  if (f.tree && !f.tree.truncated && blobs.length && !code.length) {
+    hits.push(cf.all.length ? 'LARP: no code of its own, only vendored or build files' : 'LARP: README only, no code');
+  }
   else if (f.tree && exact && human.length > 0 && human.length <= 2 && human.every((c) => TEMPLATE_COMMIT.test(c.message))) {
     const tool = /react/i.test(human[0]!.message) ? 'create-react-app' : /vite/i.test(human[0]!.message) ? 'create-vite' : 'create-next-app';
     hits.push(`LARP: ${tool} template with no own changes`);
   } else if (f.tree && !f.tree.truncated && code.length > 0 && code.length <= LARP_RULES.tinyCodeFiles) {
     const claim = CLAIM_WORDS.exec(claimText)?.[1]?.toLowerCase();
     if (claim) hits.push(`LARP: very little code (${code.length} file${code.length === 1 ? '' : 's'}) for what it claims (${claim})`);
+  } else if (f.tree && !f.tree.truncated && isPadded(cf)) {
+    hits.push(`LARP: padded repo, ${cf.filler} of ${code.length} code files are empty stubs or copies of each other`);
   }
 
   // 2. A copy of another public repo (also without GitHub's fork button).
@@ -242,7 +250,8 @@ export function checkLarp(f: BuilderFacts, ctx: BuilderContext, larp: LarpFacts 
 
   // 5. A famous repo that does not mention the project.
   const famous = r.stars >= LARP_RULES.famousStars || (f.owner?.type === 'Organization' && f.owner.followers >= LARP_RULES.famousOrgFollowers);
-  if (famous && checkMatchesProject(f, ctx).red) hits.push(`LARP: links to ${r.fullName}, a well-known repo that does not mention the project`);
+  const match = checkMatchesProject(f, ctx);
+  if (famous && match.red && (match.value as { tokenLink?: unknown } | null)?.tokenLink !== 'conflict') hits.push(`LARP: links to ${r.fullName}, a well-known repo that does not mention the project`);
 
   // 6. Code that has nothing to do with the token's claims.
   if (ctx.claims && code.length) {

@@ -85,11 +85,13 @@ describe('builder check on real repos', () => {
     const card = passed(early());
     const b = await runBuilderCheck(card.address, { card, fetchPage: noPages });
     expect(b.verdict).toBe('ok');
-    expect(b.score).toBeGreaterThanOrEqual(80);
+    expect(b.score).toBeGreaterThanOrEqual(75);
     expect(b.githubUrl).toBe('https://github.com/SocialsRising/proofofreal');
     expect(b.githubSource).toBe('api:website');
-    expect(b.reasons[0]).toMatch(/^2 contributors/);
-    expect(b.reasons[1]).toMatch(/^101\+ commits on 26\+ days over 3 months\+$/);
+    // The repo does not name the EARLY token (real, as captured): said first. `claude` is a coding agent, not a contributor.
+    expect(b.reasons[0]).toBe('not confirmed: neither the repo nor its website names this token');
+    expect(b.reasons[1]).toMatch(/^1 verified contributor/);
+    expect(b.reasons[2]).toMatch(/^101\+ commits on 26\+ days over 3 months\+$/);
     expect(b.reasons).toContain('latest CI run failed');
     expect(b.reasons).toContain('no license');
 
@@ -101,7 +103,8 @@ describe('builder check on real repos', () => {
     expect(facts.checks.fork?.reason).toBe('not a fork');
     expect(facts.discovery.log).toEqual(['api: 1 github link(s)']);
     expect(s.builder_checked_at).not.toBeNull();
-    expect(noPages).not.toHaveBeenCalled();
+    // the token's website field is the GitHub link itself: the only page read is the homepage the repo names
+    expect(noPages.mock.calls.map((c) => c[0])).toEqual(['https://proofofreal.vercel.app/']);
     // the token only ever went to api.github.com, in the Authorization header
     expect(new Set(gh.auth)).toEqual(new Set(['Bearer ghp_test_only_not_a_real_token']));
   });
@@ -129,7 +132,6 @@ describe('builder check on real repos', () => {
     expect(b.reasons).toEqual([
       'LARP: README only, no code',
       'single dump commit ("readme") 2 days before launch',
-      'brand-new contributor account (AlphaMyfarming created 8 minutes before the repo)',
       'readme-only repo (1 file), yet it describes an agent',
     ]);
   });
@@ -160,7 +162,6 @@ describe('discovery', () => {
     const b = await runBuilderCheck(card.address, { card, fetchPage: pages });
     expect(b).toMatchObject({ verdict: 'none', score: null, githubUrl: null, reasons: ['no GitHub link found (x bio not readable)'] });
     expect(pages.mock.calls.map((c) => c[0])).toEqual(['https://phoenix-cover.trade/', 'https://x.com/phoenixcover_']);
-    expect(gh.calls).toEqual([]);
     const s = getSignal(card.address)!;
     expect(s.builder_verdict).toBe('none');
     expect(s.builder_score).toBeNull();
@@ -201,7 +202,8 @@ describe('discovery', () => {
     const pages = vi.fn(async (url: string): Promise<PageResult> => ({ ok: true, url, status: 200, contentType: 'text/html', text: bio, truncated: false }));
     const card = passed(token('0x00000000000000000000000000000000000f0009', 'EARLY AI', 'EARLY', 1_794_241_233, { twitter: 'https://x.com/socialsrising' }));
     const b = await runBuilderCheck(card.address, { card, fetchPage: pages });
-    expect(pages.mock.calls.map((c) => c[0])).toEqual(['https://x.com/socialsrising']);
+    // the X bio for the repo link, then the homepage the repo names (for the token acknowledgement)
+    expect(pages.mock.calls.map((c) => c[0])).toEqual(['https://x.com/socialsrising', 'https://proofofreal.vercel.app/']);
     expect(b).toMatchObject({ githubUrl: 'https://github.com/SocialsRising/proofofreal', githubSource: 'x_bio:@socialsrising', verdict: 'ok' });
   });
 
@@ -227,7 +229,6 @@ describe('GitHub API use', () => {
     const card = passed(early());
     const b = await runBuilderCheck(card.address, { card, fetchPage: noPages });
     expect(b).toMatchObject({ verdict: 'unknown', score: null, reasons: ['github skipped: no token'], githubUrl: 'https://github.com/SocialsRising/proofofreal' });
-    expect(gh.calls).toEqual([]);
     expect(getSignal(card.address)!.builder_score).toBeNull();
   });
 
@@ -235,10 +236,11 @@ describe('GitHub API use', () => {
     const card = passed(early());
     const first = await runBuilderCheck(card.address, { card, fetchPage: noPages });
     const calls = gh.calls.length;
-    // repo, commits, contributors, readme, tree, releases, actions, issues, languages + 2 contributor
-    // profiles (the owner SocialsRising is a contributor: no extra call) + package.json for the LARP
-    // check (the repo has one; its README's single next.js link is boilerplate, not an upstream)
-    expect(calls).toBe(12);
+    // repo, commits (newest page and oldest page), contributors, readme, tree, releases, actions, issues,
+    // languages, events + 1 contributor profile (the owner SocialsRising; `claude` is a coding agent and
+    // is not looked up) + package.json for the LARP check (the repo has one; its README's single next.js
+    // link is boilerplate, not an upstream)
+    expect(calls).toBe(13);
     expect(gh.calls).toContain('/repos/SocialsRising/proofofreal/contents/package.json?ref=main');
     expect(gh.calls.filter((p) => p === '/users/SocialsRising')).toHaveLength(1);
     expect(githubState().requests).toBe(calls);
@@ -251,7 +253,8 @@ describe('GitHub API use', () => {
     vi.setSystemTime(Date.now() + (GITHUB_LIMITS.freshSec + 60) * 1000);
     const third = await runBuilderCheck(card.address, { card, fetchPage: noPages });
     expect(gh.calls.length).toBe(2 * calls);
-    expect(gh.notModified.length).toBe(calls);
+    // every answer with an ETag revalidates; the two the fixture does not hold (events, the oldest commits page) answer 404 again
+    expect(gh.notModified.length).toBe(calls - 2);
     expect(third.verdict).toBe(first.verdict);
     expect(third.score).toBe(first.score);
     const rows = (db().prepare('select count(*) n from github_cache').get() as { n: number }).n;

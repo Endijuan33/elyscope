@@ -154,7 +154,7 @@ describe('builder checks (pure)', () => {
     expect(checkCommitHistory(paged, ctx()).reason).toBe('301+ commits on 30+ days over 3 months+');
   });
 
-  it('contributors: brand-new accounts with no history are red, aged accounts pass', () => {
+  it('contributors: brand-new accounts with no history fail (not a red flag on their own), aged accounts pass', () => {
     expect(checkContributors(facts(), ctx())).toMatchObject({ pass: true, reason: '2 contributors, accounts up to 2 years older than the repo' });
     const created = LAUNCH - 2 * DAY;
     const fresh = facts({
@@ -162,7 +162,10 @@ describe('builder checks (pure)', () => {
       contributors: [{ login: 'newbie', type: 'User', contributions: 1 }],
       users: [{ login: 'newbie', type: 'User', createdAt: iso(created - 600), publicRepos: 1, followers: 0 }],
     });
-    expect(checkContributors(fresh, ctx())).toMatchObject({ red: true, reason: 'brand-new contributor account (newbie created 10 minutes before the repo)' });
+    const f = checkContributors(fresh, ctx());
+    expect(f).toMatchObject({ pass: false, reason: 'brand-new contributor account (newbie created 10 minutes before the repo)' });
+    // Most real first launches come from a new account: it scores zero and the buy gate needs 30 days, but it is not a red flag.
+    expect(f.red).toBeFalsy();
     const mixed = facts({
       users: [
         { login: 'dev1', type: 'User', createdAt: iso(LAUNCH - 3 * 365 * DAY), publicRepos: 20, followers: 30 },
