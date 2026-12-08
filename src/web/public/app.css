@@ -996,3 +996,23 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
   .s-sum::after { grid-area: arr; }
 }
 @media (max-width: 719px) { .s-sum > :nth-child(3)::before { content: "score "; color: var(--sub); } }
+@media (max-width: 719px) { .picker + .cols .col-sub { grid-column: 1; grid-row: 1; margin: 0; } }
+/* phones: the launch feed in two short lines per launch */
+@media (max-width: 719px) {
+  #feed-table tbody tr { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) 72px; grid-template-areas: "tok tok st st" "age cap now mult" "score bld bld links"; gap: 2px 8px; padding: 8px 12px; }
+  #feed-table td.num { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #feed-table td[data-label]::before { display: inline; margin-right: 4px; font-size: 9.5px; letter-spacing: 0.08em; }
+  #feed-table .c-age::before, #feed-table .c-mult::before, #feed-table .c-bld::before { content: none; }
+  #feed-table .c-mult { text-align: right; }
+  #feed-table .c-score { grid-area: score; font-size: 12.5px; text-align: left; }
+  #feed-table .c-st { grid-area: st; text-align: right; min-width: 0; }
+  #feed-table .c-bld { font-size: 11.5px; min-width: 0; }
+  #feed-table .c-links { grid-area: links; text-align: right; }
+  #feed-table .c-links-in { justify-content: flex-end; gap: 0 10px; }
+}
+@media (max-width: 719px) {
+  #feed-table tbody tr { grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1fr) 64px; grid-template-areas: "tok tok st st" "age cap now mult" "bld bld score links"; }
+  #feed-table .c-cap::before { content: "scan"; }
+  #feed-table .c-now::before { content: "now"; }
+  #feed-table .c-score::before { content: "score"; }
+}

@@ -1022,6 +1022,10 @@
     view = VIEWS.includes(next) ? next : 'elysium';
     if (o.sub && SUBS[view] && SUBS[view].includes(o.sub)) sub[view] = o.sub;
     select(tabButtons, 'data-view', view);
+    // On a phone the tab strip scrolls sideways: keep the open tab in sight.
+    const strip = $('tabs');
+    const on = $('tab-' + view);
+    if (on.offsetLeft < strip.scrollLeft || on.offsetLeft + on.offsetWidth > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = Math.max(0, on.offsetLeft - 24);
     for (const v of VIEWS) $('view-' + v).hidden = v !== view;
     if (SUBS[view]) showSub(view, sub[view]);
     if (o.col) setCol(o.col, false);
