@@ -36,7 +36,10 @@
     "copy-discover": "tsx scripts/copy-discover.ts",
     "copy-backtest": "tsx scripts/copy-backtest.ts",
     "builders-reset": "tsx scripts/builders-reset.ts",
-    "builder-recheck": "tsx scripts/builder-recheck.ts"
+    "builder-recheck": "tsx scripts/builder-recheck.ts",
+    "perps": "ELYSCOPE_KEY_ROLES=PERPS tsx src/services/perps.ts",
+    "perps-backtest": "tsx scripts/perps-backtest.ts",
+    "gen-perps-wallet": "tsx scripts/gen-perps-wallet.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",

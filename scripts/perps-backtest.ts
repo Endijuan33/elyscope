@@ -21,7 +21,7 @@ import { config } from '../src/config.js';
 import { candles, fundingHistory, metaAndAssetCtxs } from '../src/perps/api.js';
 import { hasEdge, runBacktest, stats, type BtCall, type BtStats } from '../src/perps/backtest.js';
 import { HOUR_MS, type Candle } from '../src/perps/outcome.js';
-import type { FundingPoint, PaperRules } from '../src/perps/paper.js';
+import { simulatePaper, type FundingPoint, type PaperRules } from '../src/perps/paper.js';
 import { BANDS } from '../src/perps/config.js';
 
 function arg(name: string): string | null {
@@ -129,12 +129,16 @@ async function main(): Promise<void> {
     }
     add(`${c.at < mid ? 'h1' : 'h2'} ${c.direction} ${c.band}`, c);
     add(`${c.at < mid ? 'h1' : 'h2'} ${c.direction}`, c);
+    if (c.posted) {
+      add(`${c.at < mid ? 'posted h1' : 'posted h2'} ${c.direction}`, c);
+      add(`${c.at < mid ? 'posted h1' : 'posted h2'} ${c.direction} ${c.band}`, c);
+    }
   }
   out('');
   out(`## calls at score >= ${THRESHOLD} (paper: $30 notional, 3x, stop 5%, take profit 5%, 24 h, fees and funding)`);
   const table: Record<string, BtStats> = {};
   for (const side of ['long', 'short'] as const) {
-    for (const scope of ['all', 'posted', 'h1', 'h2']) {
+    for (const scope of ['all', 'posted', 'h1', 'h2', 'posted h1', 'posted h2']) {
       const k = `${scope} ${side}`;
       table[k] = stats(groups[k] ?? []);
       out(line(k, table[k]));
@@ -169,21 +173,45 @@ async function main(): Promise<void> {
   out('');
   out('## stop loss / take profit grid on the edge bands (posted calls), picked on the first half, checked on the second');
   const grid: Array<{ sl: number; tp: number; hold: number; h1: BtStats; h2: BtStats }> = [];
+  const postedEdge = base.calls.filter((c) => c.posted && inEdge(c));
+  // Re-simulates only the paper side of the same posted calls (the calls do not depend on the stop or the target).
+  const resim = (paper: PaperRules): BtCall[] =>
+    postedEdge.map((c) => {
+      const after = data.candles[c.coin]!.filter((x) => x.t >= c.at && x.t < c.at + (paper.maxHoldHours + 2) * HOUR_MS);
+      return { ...c, paper: simulatePaper(c.direction, c.entry, c.at, after, HOUR_MS, data.funding[c.coin] ?? [], paper, base.to) };
+    });
+  const meanSe = (rows: BtCall[]): string => {
+    const r = rows.filter((c) => c.paper.closed).map((c) => c.paper.roePct!);
+    const m = r.reduce((a, b) => a + b, 0) / Math.max(1, r.length);
+    const sd = Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, r.length - 1));
+    return `n=${r.length}, mean ROE ${m.toFixed(2)}%, standard error ${(sd / Math.sqrt(Math.max(1, r.length))).toFixed(2)}%`;
+  };
   if (edgeKeys.length) {
     for (const sl of [2, 3, 4, 5, 6, 8, 10]) {
       for (const tp of [3, 5, 8, 10, 15, 20]) {
         for (const hold of [24, 48]) {
-          const paper: PaperRules = { ...BASE_PAPER, stopLossPct: sl, takeProfitPct: tp, maxHoldHours: hold };
-          const r = runBacktest({ ...data, topN: 30, threshold: THRESHOLD, ...CAPS, paper });
-          const posted = r.calls.filter((c) => c.posted && inEdge(c));
-          grid.push({ sl, tp, hold, h1: stats(posted.filter((c) => c.at < mid)), h2: stats(posted.filter((c) => c.at >= mid)) });
+          const rows = resim({ ...BASE_PAPER, stopLossPct: sl, takeProfitPct: tp, maxHoldHours: hold });
+          grid.push({ sl, tp, hold, h1: stats(rows.filter((c) => c.at < mid)), h2: stats(rows.filter((c) => c.at >= mid)) });
         }
       }
     }
     grid.sort((a, b) => (b.h1.paperAvgRoePct ?? -1e9) - (a.h1.paperAvgRoePct ?? -1e9));
-    for (const g of grid.slice(0, 12)) {
+    for (const g of grid.slice(0, 15)) {
       out(`stop ${g.sl}% tp ${g.tp}% hold ${g.hold}h: first half ROE ${pct(g.h1.paperAvgRoePct)} (${g.h1.paperWins}/${g.h1.paperClosed}, $${g.h1.paperSumUsd}), second half ROE ${pct(g.h2.paperAvgRoePct)} (${g.h2.paperWins}/${g.h2.paperClosed}, $${g.h2.paperSumUsd})`);
     }
+    const best = grid[0]!;
+    const rows = resim({ ...BASE_PAPER, stopLossPct: best.sl, takeProfitPct: best.tp, maxHoldHours: best.hold });
+    out(`chosen on the first half: stop ${best.sl}%, take profit ${best.tp}%, hold ${best.hold} h`);
+    out(`  first half (in sample): ${meanSe(rows.filter((c) => c.at < mid))}`);
+    out(`  second half (out of sample): ${meanSe(rows.filter((c) => c.at >= mid))}`);
+    for (const k of edgeKeys) {
+      const part = rows.filter((c) => `${c.direction} ${c.band}` === k);
+      out(`  ${k}: first half ${meanSe(part.filter((c) => c.at < mid))}; second half ${meanSe(part.filter((c) => c.at >= mid))}`);
+      const closed = part.filter((c) => c.paper.closed);
+      const by = (r: string): number => closed.filter((c) => c.paper.exitReason === r).length;
+      out(`    exits: ${by('take_profit')} take profit, ${by('stop_loss')} stop loss, ${by('time')} time; result $${closed.reduce((a, c) => a + c.paper.pnlUsd!, 0).toFixed(2)} on $10 margin each`);
+    }
+    report.chosen = { sl: best.sl, tp: best.tp, hold: best.hold };
   } else out('no band has an edge: nothing to trade');
   report.grid = grid.slice(0, 40);
   const jf = arg('--json');

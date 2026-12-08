@@ -15,8 +15,11 @@
  * never used it (Glint did not either).
  *
  * Baseline: the same coins and hours, every gated (scored) coin hour, taken in
- * the direction the score gave. A band "has an edge" only when it beats that
- * baseline and its own average 24 h move and paper result are above zero.
+ * the direction the score gave. A band "has an edge" only when its average
+ * 24 h move beats that baseline and its own average 24 h move and paper result
+ * are above zero. The hit rate (+5 % in favour within 24 h, Glint's rule) is
+ * reported but not used for the edge: it rises with volatility alone (a high
+ * score means a big 24 h move, so both the best and the worst move are larger).
  */
 import { HIT_PCT, HOUR_MS, outcomeOf, type Candle, type Outcome } from './outcome.js';
 import { simulatePaper, type FundingPoint, type PaperResult, type PaperRules } from './paper.js';
@@ -184,8 +187,7 @@ export function hasEdge(s: BtStats, base: BtStats, minN = 30): boolean {
     s.paperAvgRoePct !== null &&
     s.paperAvgRoePct > 0 &&
     base.avg24hPct !== null &&
-    s.avg24hPct > base.avg24hPct &&
-    (s.hitRatePct ?? 0) > (base.hitRatePct ?? 0)
+    s.avg24hPct > base.avg24hPct
   );
 }
 

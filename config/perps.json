@@ -1,0 +1,44 @@
+{
+  "_doc": "Hyperliquid perps limits (src/perps/config.ts validates this file; keys starting with _ are comments). Separate from config/risk.json and from the Elysium agent. See /docs/perps-signals.",
+  "universe": {
+    "_doc": "Scored every hour: the top N perps by 24 h notional volume (Glint scored the top 30).",
+    "topN": 30
+  },
+  "signals": {
+    "_doc": "Glint's threshold 50. Posted bands: the ones the backtest of 2026-05-13 to 2026-12-08 showed beating the baseline in both halves (long 50-59, short 60-69). Every other band lost or showed nothing and stays off.",
+    "threshold": 50,
+    "post": { "long": ["50-59"], "short": ["60-69"] },
+    "cooldownHours": 12,
+    "maxCallsPerHour": 2,
+    "maxCallsPerDay": 8
+  },
+  "trading": {
+    "_doc": "Owner limits: $10 margin, 3x isolated, at most 3 open, one per coin. Stop 5% and take profit 10% of price, 48 h time limit: picked on the first half of the backtest, held on the second. Only long 50-59 trades by default; short 60-69 is posted but its backtest result was not clearly above zero in the first half.",
+    "enabled": true,
+    "trade": { "long": ["50-59"], "short": [] },
+    "marginUsd": 10,
+    "leverage": 3,
+    "maxOpenPositions": 3,
+    "stopLossPct": 5,
+    "takeProfitPct": 10,
+    "maxHoldHours": 48,
+    "maxSlippagePct": 0.5,
+    "dailyLossStopUsd": -20,
+    "takerFeePct": 0.045
+  },
+  "liquidations": {
+    "_doc": "Binance, Bybit and OKX public liquidation streams (no keys). Informational: not in the score.",
+    "enabled": true,
+    "keepDays": 30
+  },
+  "whales": {
+    "_doc": "Largest leaderboard accounts that traded in the last week; their open Hyperliquid positions, read one wallet at a time. Informational: not in the score.",
+    "enabled": true,
+    "topWallets": 200,
+    "minAccountUsd": 1000000,
+    "minPositionUsd": 250000,
+    "nearLiqPct": 5,
+    "refreshMinutes": 20,
+    "leaderboardHours": 12
+  }
+}
