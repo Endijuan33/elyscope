@@ -96,7 +96,6 @@ export async function openForCall(callId: number, deps: TraderDeps = {}): Promis
 }
 
 const round4 = (n: number): number => Math.round(n * 10_000) / 10_000;
-const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 /** Funding paid (+) or received (-) by a simulated position, from the stored hourly rates. */
 function simFunding(p: PositionRow, untilSec: number): number {
