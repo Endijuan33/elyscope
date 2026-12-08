@@ -224,14 +224,14 @@
 
     const mb = E.clear($('pp-maps'));
     $('pp-tracked').textContent = typeof mk.trackedWallets === 'number' && mk.trackedWallets > 0 ? E.plural(mk.trackedWallets, 'wallet') + ' checked' : '';
-    // Only coins with tracked positions liquidating within 10% of the price: an empty strip says nothing.
+    // Only coins with tracked positions liquidating within 25% of the price: an empty strip says nothing.
     const maps = (mk.liquidationMaps || []).filter((m) => (m.bands || []).some((b) => b.usd > 0));
-    if (!maps.length) empty(mb, mk.trackedWallets ? 'No tracked position on the largest coins liquidates within 10% of the price right now.' : 'The large Hyperliquid accounts are still being read. The map appears once their positions are in.');
+    if (!maps.length) empty(mb, mk.trackedWallets ? 'No tracked position on the largest coins liquidates within 25% of the price right now.' : 'The large Hyperliquid accounts are still being read. The map appears once their positions are in.');
     for (const m of maps) {
       const bands = m.bands || [];
       const max = Math.max(1, ...bands.map((b) => b.usd));
       const strip = h('div', { class: 'pp-strip', title: 'USD of tracked positions that liquidate in each 1% step from the price' });
-      for (let k = -10; k < 10; k++) {
+      for (let k = -25; k < 25; k++) {
         const b = bands.find((x) => x.fromPct === k);
         const v = b ? b.usd : 0;
         strip.appendChild(h('span', { class: 'pp-col ' + (k < 0 ? 'neg' : 'pos') + ' pp-h' + Math.min(100, Math.round(((v / max) * 100) / 5) * 5), title: (k < 0 ? k + '% to ' + (k + 1) + '%' : '+' + k + '% to +' + (k + 1) + '%') + ': ' + (bigUsd(v) || '$0') }));
@@ -242,7 +242,7 @@
           { class: 'pp-map' },
           h('div', { class: 'pp-map-top' }, h('span', { class: 'tk-sym', text: m.coin }), h('span', { class: 'muted num', text: px(m.mark) })),
           strip,
-          h('div', { class: 'pp-map-axis muted' }, h('span', { text: '-10%' }), h('span', { text: 'price' }), h('span', { text: '+10%' })),
+          h('div', { class: 'pp-map-axis muted' }, h('span', { text: '-25%' }), h('span', { text: 'price' }), h('span', { text: '+25%' })),
           h('div', { class: 'li-sub', text: (m.belowUsd > 0 ? bigUsd(m.belowUsd) : 'No') + ' longs liquidate within 5% below, ' + (m.aboveUsd > 0 ? bigUsd(m.aboveUsd) : 'no') + ' shorts within 5% above' }),
         ),
       );

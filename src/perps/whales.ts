@@ -17,6 +17,9 @@ import type { PerpsConfig } from './config.js';
 
 const log = logger('perps-whales');
 
+/** The liquidation map covers this far from the price, each side, in 1 % bands. */
+export const MAP_RANGE_PCT = 25;
+
 export async function refreshWhaleList(cfg: PerpsConfig['whales'], at = now()): Promise<number | null> {
   const rows = await leaderboard(cfg.minAccountUsd, cfg.topWallets);
   if (!rows || !rows.length) return null;
@@ -104,8 +107,8 @@ export function liqMap(coin: string, mark: number, cfg: PerpsConfig['whales'], m
     if (r.liq_px === null) continue;
     const dist = ((r.liq_px - mark) / mark) * 100;
     // A long liquidates below the mark, a short above; anything else is already past it.
-    if (r.size > 0 && dist < 0 && dist >= -10) bands.set(Math.floor(dist), (bands.get(Math.floor(dist)) ?? 0) + r.ntl_usd);
-    if (r.size < 0 && dist > 0 && dist <= 10) bands.set(Math.floor(dist), (bands.get(Math.floor(dist)) ?? 0) + r.ntl_usd);
+    if (r.size > 0 && dist < 0 && dist >= -MAP_RANGE_PCT) bands.set(Math.floor(dist), (bands.get(Math.floor(dist)) ?? 0) + r.ntl_usd);
+    if (r.size < 0 && dist > 0 && dist <= MAP_RANGE_PCT) bands.set(Math.floor(dist), (bands.get(Math.floor(dist)) ?? 0) + r.ntl_usd);
     if (Math.abs(dist) > pct) continue;
     if (r.size > 0 && dist < 0) {
       m.below += r.ntl_usd;
