@@ -922,12 +922,14 @@
 
   // ---- views, sub views and column pickers
 
-  const VIEWS = ['elysium', 'perps', 'agent', 'builders', 'journal'];
+  const VIEWS = ['elysium', 'signals', 'perps', 'agent', 'builders', 'journal'];
   const SUBS = { perps: ['calls', 'account', 'record', 'market', 'backtest'], agent: ['positions', 'trades', 'wallet'], journal: ['decisions', 'launches', 'wallets'] };
   /** Every hash the page answers to: a view, maybe a sub view and a column. Older names keep working. */
   const HASH = {
     elysium: { v: 'elysium' },
-    signals: { v: 'elysium', col: 'new' },
+    signals: { v: 'signals', status: 'signal' },
+    passes: { v: 'signals', status: 'pass' },
+    scans: { v: 'signals', status: 'all' },
     new: { v: 'elysium', col: 'new' },
     hot: { v: 'elysium', col: 'hot' },
     trending: { v: 'elysium', col: 'running' },
@@ -1083,6 +1085,7 @@
   function followHash() {
     const t = HASH[hashName()];
     if (!t) return false;
+    if (t.status && window.ElySignals) window.ElySignals.setStatus(t.status);
     setView(t.v, { sub: t.sub, col: t.col, rules: t.rules });
     store(KEY_VIEW, t.v);
     return true;
@@ -1097,6 +1100,7 @@
     new: ['/signals.json?status=pass&chain=elysium&limit=' + COL_ROWS.new, (d) => ((lists.new = d), renderCol('new')), false],
     hot: ['/signals.json?status=hot&limit=' + COL_ROWS.hot, (d) => ((lists.hot = d), renderCol('hot')), false],
     safe: ['/signals.json?status=safe&limit=' + COL_ROWS.safe, (d) => ((lists.safe = d), renderCol('safe')), false],
+    sigs: [() => window.ElySignals.path(), (d) => window.ElySignals.render(d), false],
     perps: ['/perps.json', (d) => ((lists.perps = d), renderPerpsCols(), window.ElyPerps && window.ElyPerps.render(d)), false],
     trades: ['/trades.json?limit=30', renderTrades, false],
     burns: ['/burns.json?limit=20', renderBurns, false],
@@ -1115,6 +1119,7 @@
 
   function needed() {
     if (view === 'elysium') return ['running', 'new', 'hot', 'safe'];
+    if (view === 'signals') return window.ElySignals ? ['sigs'] : [];
     if (view === 'perps') return ['perps'];
     if (view === 'builders') return ['builders'];
     if (view === 'agent') return sub.agent === 'trades' ? ['trades'] : sub.agent === 'wallet' ? ['burns', 'settlements'] : [];
@@ -1125,7 +1130,7 @@
 
   function load(key) {
     const [path, render] = SRC[key];
-    return E.getJson(path).then(
+    return E.getJson(typeof path === 'function' ? path() : path).then(
       (d) => {
         loadedAt[key] = Date.now();
         render(d);
@@ -1207,6 +1212,14 @@
     const a = state && state.agent && state.agent.address;
     if (a && a !== E.UNKNOWN) E.copy(a, ev.currentTarget);
   });
+
+  // The Signals tab: a new status loads its list at once.
+  if (window.ElySignals) {
+    window.ElySignals.onStatus = () => {
+      loadedAt.sigs = 0;
+      loadStale();
+    };
+  }
 
   // ---- start
 

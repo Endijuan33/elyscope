@@ -1,18 +1,28 @@
 /*
- * The /signals page: the full list behind the terminal's New column. Signals
- * by default (on-chain pass with a GitHub repo and no builder red flag: no
- * GitHub link, no signal), or every pass, or every scanned launch; both
- * chains or one. One row per launch, numbers first; a row opens for the
- * checks, the holders, the liquidity and the links. Refreshes every 12
- * seconds. Unknown stays "unknown".
+ * The Signals tab of the terminal (and the old /signals address, which now
+ * only sends the visitor to that tab). Signals by default (on-chain pass with
+ * a GitHub repo and no builder red flag: no GitHub link, no signal), or every
+ * pass, or every scanned launch; both chains or one. One row per launch,
+ * numbers first; a row opens for the checks, the holders, the liquidity and
+ * the links. The terminal loads it only while the tab is open and refreshes
+ * it with the tab. Unknown stays "unknown".
  */
 'use strict';
 
 (function () {
   const E = window.Ely;
   const h = E.h;
-  const $ = (id) => document.getElementById(id);
-  let backoff = 0;
+  const root = document.getElementById('sig');
+
+  // The old /signals page: one place for signals now, the terminal's Signals tab.
+  if (!root) {
+    const old = (location.hash || '').replace(/^#/, '');
+    location.replace('/terminal#' + (old === 'all' ? 'scans' : old === 'pass' ? 'passes' : 'signals'));
+    return;
+  }
+
+  const $ = (sel) => root.querySelector(sel);
+  const STATUSES = ['signal', 'pass', 'all'];
   let status = 'signal';
   let chain = 'all';
   let query = '';
@@ -138,18 +148,20 @@
   const EMPTY = { signal: 'No signals yet.', pass: 'No pass yet.', all: 'Nothing scanned yet.' };
 
   function render() {
-    const data = last;
-    const box = E.clear($('list'));
-    const line = E.clear($('count-line'));
-    const c = countsFor(data);
+    const box = E.clear($('#sig-list'));
+    const line = E.clear($('#sig-counts'));
+    const c = countsFor(last);
     if (c) {
       const part = (n, label, cls) => h('span', { class: 'pc' }, h('b', { class: cls || null, text: E.int(n) }), ' ' + label);
       line.appendChild(part(c.scanned, 'scanned'));
       line.appendChild(part(c.passed, 'passed'));
       line.appendChild(part(c.signals, c.signals === 1 ? 'signal' : 'signals', 'tone-accent'));
     }
-    if (!data) return box.appendChild(h('p', { class: 'p-empty', text: 'Loading' }));
-    let list = (data.signals || []).filter(inChain);
+    const all = last && last.chainCounts ? (Number(last.chainCounts.elysium && last.chainCounts.elysium.signals) || 0) + (Number(last.chainCounts.hyperliquid && last.chainCounts.hyperliquid.signals) || 0) : null;
+    const tn = document.getElementById('tn-signals');
+    if (tn && all !== null) tn.textContent = all > 0 ? String(all) : '';
+    if (!last) return box.appendChild(h('p', { class: 'p-empty', text: 'Loading' }));
+    let list = (last.signals || []).filter(inChain);
     if (query) {
       const q = query.toLowerCase();
       list = list.filter((x) => [x.name, x.symbol, x.token].some((v) => typeof v === 'string' && v.toLowerCase().includes(q)));
@@ -158,41 +170,53 @@
     for (const sg of list) box.appendChild(row(sg));
   }
 
-  async function refresh() {
-    const want = status;
-    const jobs = [E.getJson('/signals.json?status=' + want + '&limit=100').then((d) => {
-      if (want !== status) return;
-      last = d;
-      render();
-    })];
-    const results = await Promise.allSettled(jobs);
-    const failed = results.filter((r) => r.status === 'rejected');
-    if (failed.some((r) => r.reason && r.reason.rateLimited)) backoff = 2;
-    E.setUpdated(failed.length === 0, failed.length);
+  /** The list of the chosen status, newest launch first (both chains: the filter is on the page). */
+  const path = () => '/signals.json?status=' + status + '&limit=100';
+
+  function take(d, want) {
+    if (want !== status) return;
+    last = d;
+    render();
   }
 
-  function press(attr, b) {
-    for (const x of document.querySelectorAll('.seg-b[' + attr + ']')) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+  function press(attr, value) {
+    for (const x of root.querySelectorAll('.seg-b[' + attr + ']')) x.setAttribute('aria-pressed', x.getAttribute(attr) === value ? 'true' : 'false');
   }
 
+  /** Picks signals, passes or every scan; the terminal reloads the list. */
   function setStatus(next) {
-    status = ['signal', 'pass', 'all'].includes(next) ? next : 'signal';
-    press('data-status', document.querySelector('.seg-b[data-status="' + status + '"]'));
+    const s = STATUSES.includes(next) ? next : 'signal';
+    press('data-status', s);
+    if (s === status) return false;
+    status = s;
     last = null;
     render();
-    refresh();
+    return true;
   }
 
-  for (const b of document.querySelectorAll('.seg-b[data-status]')) b.addEventListener('click', () => setStatus(b.getAttribute('data-status')));
-  for (const b of document.querySelectorAll('.seg-b[data-chain]')) {
+  const api = {
+    path,
+    // A list that arrives after the visitor picked another status is dropped.
+    render: (d) => take(d, d && STATUSES.includes(d.status) ? d.status : status),
+    setStatus,
+    status: () => status,
+    onStatus: null,
+  };
+
+  for (const b of root.querySelectorAll('.seg-b[data-status]')) {
+    b.addEventListener('click', () => {
+      if (setStatus(b.getAttribute('data-status')) && api.onStatus) api.onStatus(status);
+    });
+  }
+  for (const b of root.querySelectorAll('.seg-b[data-chain]')) {
     b.addEventListener('click', () => {
       chain = b.getAttribute('data-chain') || 'all';
-      press('data-chain', b);
+      press('data-chain', chain);
       render();
     });
   }
   let searchTimer = 0;
-  $('search').addEventListener('input', (ev) => {
+  $('#sig-search').addEventListener('input', (ev) => {
     clearTimeout(searchTimer);
     const v = ev.currentTarget.value;
     searchTimer = setTimeout(() => {
@@ -201,19 +225,5 @@
     }, 120);
   });
 
-  // Older links: #all opened the folded list of every scanned launch.
-  const hash = (location.hash || '').replace(/^#/, '');
-  if (hash === 'all' || hash === 'pass') setStatus(hash);
-  else refresh();
-  setInterval(() => {
-    if (document.hidden) return;
-    if (backoff > 0) {
-      backoff -= 1;
-      return;
-    }
-    refresh();
-  }, 12000);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) refresh();
-  });
+  window.ElySignals = api;
 })();

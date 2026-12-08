@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Elyscope signals</title>
-<meta name="description" content="New launches on Elysium (Montra) and Hyperliquid that pass the on-chain checks and have a real GitHub repo behind them.">
+<meta name="description" content="Signals live in the Elyscope terminal: new launches on Elysium (Montra) and Hyperliquid that pass the on-chain checks and have a real GitHub repo behind them.">
 <meta name="theme-color" content="#050a14">
 <meta name="color-scheme" content="dark">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="stylesheet" href="/app.css">
+<noscript><meta http-equiv="refresh" content="0; url=/terminal#signals"></noscript>
 <script src="/common.js" defer></script>
 <script src="/signals.js" defer></script>
 </head>
@@ -27,28 +28,9 @@
     <div class="page-head">
       <div>
         <h1 id="h-list">Signals</h1>
-        <p class="page-sub">On-chain pass, a GitHub builder, no red flag. <a href="/docs/signals">How it works</a></p>
+        <p class="page-sub">Signals live in the terminal now. <a href="/terminal#signals">Open the Signals tab</a></p>
       </div>
-      <p class="page-counts num" id="count-line"></p>
     </div>
-
-    <section class="panel page-panel" aria-labelledby="h-list">
-      <div class="t-tools">
-        <div class="seg" role="group" aria-label="Which launches">
-          <button type="button" class="seg-b" data-status="signal" aria-pressed="true">Signals</button>
-          <button type="button" class="seg-b" data-status="pass" aria-pressed="false">Passed</button>
-          <button type="button" class="seg-b" data-status="all" aria-pressed="false">All scanned</button>
-        </div>
-        <div class="seg" role="group" aria-label="Which chain">
-          <button type="button" class="seg-b" data-chain="all" aria-pressed="true">All chains</button>
-          <button type="button" class="seg-b" data-chain="elysium" aria-pressed="false">Elysium</button>
-          <button type="button" class="seg-b" data-chain="hyperliquid" aria-pressed="false" title="HyperEVM and HyperCore spot. Signal only, the agent does not trade these.">Hyperliquid</button>
-        </div>
-        <input class="t-search" id="search" type="search" placeholder="Search" aria-label="Search name, ticker or address" autocomplete="off" spellcheck="false">
-      </div>
-      <div class="s-head" aria-hidden="true"><span>Token</span><span>Age</span><span class="r">Score</span><span>Builder</span><span class="r">MCap now</span><span class="r">x</span></div>
-      <div class="s-list" id="list"><p class="p-empty">Loading</p></div>
-    </section>
   </main>
 </div>
 

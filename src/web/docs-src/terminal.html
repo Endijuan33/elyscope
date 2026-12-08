@@ -5,12 +5,15 @@
 <p>Four columns of Montra launches on Elysium. On a phone one column at a time, picked in the small bar above it.</p>
 <table>
   <tr><th>Column</th><th>What it shows</th></tr>
-  <tr><td>New</td><td>Launches that passed the on-chain checks, newest launch first. A tag shows how the builder check went: the builder score, no GitHub, a red flag, not confirmed by the project, or a builder flagged or removed from the Builders List. All of them, with every scanned launch, are on the <a href="/signals">Signals page</a>.</td></tr>
+  <tr><td>New</td><td>Launches that passed the on-chain checks, newest launch first. A tag shows how the builder check went: the builder score, no GitHub, a red flag, not confirmed by the project, or a builder flagged or removed from the Builders List. All of them, with every scanned launch, are in the <a href="/terminal#passes">Signals tab</a>.</td></tr>
   <tr><td>Hot</td><td>On-chain passes of the last 12 hours, highest on-chain score first. A pass without a known score or launch time is never ranked.</td></tr>
   <tr><td>Running</td><td>Launches of the last 24 hours with a live market cap at least 1.05x the market cap at the call (else at the scan), and at most 30% under their highest multiple, highest multiple first. A launch without a live market cap is never ranked. Any scanned launch can show here; one that did not pass the on-chain checks is tagged Refused or Skipped.</td></tr>
   <tr><td>Safe</td><td>Signals whose builder check is ok with a score of 70 or more, confirmed by the project itself (its repo or website names the token), and not flagged or removed on the Builders List. This is what the agent buys.</td></tr>
 </table>
 <p>On a card, the big number on the right is the multiple: the market cap now over the market cap at the call, or at the scan when there was no call. In Hot it is the on-chain score instead. "Held" means the agent holds the token.</p>
+
+<h2 id="signals">Signals</h2>
+<p>The full list behind the columns, one row per launch, numbers first. Pick Signals (an on-chain pass with a GitHub builder and no red flag, see <a href="/docs/signals">Signals</a>), Passed (every on-chain pass) or All scanned (the latest 100 launches the scanner looked at, with the reason when one did not pass), on Elysium, Hyperliquid or both. Hyperliquid tokens are signals only: the agent does not trade them. A row opens for the holders, the liquidity, every check and the links.</p>
 
 <h2 id="perps">Hyperliquid perps</h2>
 <p>The long and short calls on the largest Hyperliquid perps (see <a href="/docs/perps-signals">Perps signals</a>). New shows the calls of the last 24 hours, newest first. Longs and Shorts show the open calls by score, then the latest finished ones with their move after 24 hours. Each card says whether the perps account trades the call or it is a signal only. Account, Record, Market and Backtest hold the perps account, every finished call, liquidations and whale positions, and the backtest.</p>

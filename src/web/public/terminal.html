@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="stylesheet" href="/app.css">
 <script src="/common.js" defer></script>
+<script src="/signals.js" defer></script>
 <script src="/perps.js" defer></script>
 <script src="/terminal.js" defer></script>
 </head>
@@ -29,6 +30,7 @@
     <div class="tbar">
       <div class="tabs" id="tabs" role="tablist" aria-label="Terminal views">
         <button type="button" role="tab" class="tab" id="tab-elysium" data-view="elysium" aria-controls="view-elysium" aria-selected="true"><i class="tab-ico ico-ely" aria-hidden="true"></i>Elysium<span class="tab-n num" id="tn-elysium"></span></button>
+        <button type="button" role="tab" class="tab" id="tab-signals" data-view="signals" aria-controls="view-signals" aria-selected="false" tabindex="-1"><i class="tab-ico ico-signals" aria-hidden="true"></i>Signals<span class="tab-n num" id="tn-signals"></span></button>
         <button type="button" role="tab" class="tab" id="tab-perps" data-view="perps" aria-controls="view-perps" aria-selected="false" tabindex="-1"><i class="tab-ico ico-perps" aria-hidden="true"></i><span class="tab-long">Hyperliquid </span>Perps<span class="tab-n num" id="tn-perps"></span></button>
         <button type="button" role="tab" class="tab" id="tab-agent" data-view="agent" aria-controls="view-agent" aria-selected="false" tabindex="-1"><i class="tab-ico ico-agent" aria-hidden="true"></i>Agent<span class="tab-n num" id="tn-agent"></span></button>
         <button type="button" role="tab" class="tab" id="tab-builders" data-view="builders" aria-controls="view-builders" aria-selected="false" tabindex="-1"><i class="tab-ico ico-builders" aria-hidden="true"></i>Builders<span class="tab-n num" id="tn-builders"></span></button>
@@ -53,7 +55,7 @@
             <p class="col-sub">Latest on-chain passes</p>
           </div>
           <div class="col-list" id="list-new"><p class="p-empty">Loading</p></div>
-          <p class="col-foot"><a href="/signals">See all</a></p>
+          <p class="col-foot"><a href="#passes">See all</a></p>
         </section>
         <section class="col" id="col-hot" data-col="hot" aria-labelledby="h-col-hot">
           <div class="col-head" title="On-chain passes of the last 12 hours, highest on-chain score first.">
@@ -78,6 +80,31 @@
         </section>
       </div>
       <p class="view-foot"><a href="/docs/terminal">How it works</a></p>
+    </section>
+
+    <!-- Signals: the full list with its filters, one row per launch that opens for the details -->
+    <section class="view" id="view-signals" role="tabpanel" aria-labelledby="tab-signals" hidden>
+      <div id="sig">
+        <div class="t-tools sig-tools">
+          <div class="seg" role="group" aria-label="Which launches">
+            <button type="button" class="seg-b" data-status="signal" aria-pressed="true" title="On-chain pass, a GitHub builder, no red flag">Signals</button>
+            <button type="button" class="seg-b" data-status="pass" aria-pressed="false">Passed</button>
+            <button type="button" class="seg-b" data-status="all" aria-pressed="false">All scanned</button>
+          </div>
+          <div class="seg" role="group" aria-label="Which chain">
+            <button type="button" class="seg-b" data-chain="all" aria-pressed="true">All chains</button>
+            <button type="button" class="seg-b" data-chain="elysium" aria-pressed="false">Elysium</button>
+            <button type="button" class="seg-b" data-chain="hyperliquid" aria-pressed="false" title="HyperEVM and HyperCore spot. Signal only, the agent does not trade these.">Hyperliquid</button>
+          </div>
+          <input class="t-search" id="sig-search" type="search" placeholder="Search" aria-label="Search name, ticker or address" autocomplete="off" spellcheck="false">
+        </div>
+        <p class="strip sig-counts num" id="sig-counts"></p>
+        <section class="panel" aria-label="Signal list">
+          <div class="s-head" aria-hidden="true"><span>Token</span><span>Age</span><span class="r">Score</span><span>Builder</span><span class="r">MCap now</span><span class="r">x</span></div>
+          <div class="s-list" id="sig-list"><p class="p-empty">Loading</p></div>
+        </section>
+      </div>
+      <p class="view-foot"><a href="/docs/signals">What makes a signal</a></p>
     </section>
 
     <!-- Hyperliquid perps: the calls in three columns, the account and the record one tap away -->

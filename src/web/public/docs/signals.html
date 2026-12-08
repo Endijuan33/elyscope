@@ -88,7 +88,7 @@
   <li>has a GitHub link</li>
   <li>has no builder red flag</li>
 </ul>
-<p>No GitHub link, no signal. Signals appear on the <a href="/signals">Signals page</a>, in the <a href="/terminal#elysium">terminal</a> and in the Telegram bot.</p>
+<p>No GitHub link, no signal. Signals appear in the <a href="/terminal#signals">Signals tab of the terminal</a> and in the Telegram bot.</p>
 
 <h2 id="not-confirmed">Not confirmed by the project<a class="gb-anchor" href="#not-confirmed" aria-label="Link to this section">#</a></h2>
 <p>A repo can look fine while only the token points at it: anyone can launch a token that links a real project. Until the project itself names the token (in its repo or on its website), the signal is marked "not confirmed by the project" with a warning, never as a plain "ok", and the agent does not buy it. It is <a href="/docs/builder-check#late-confirmation">checked again for 6 hours after the launch</a>. If the project confirms it in that time and the on-chain checks still pass at that moment, the bot posts it once more as "Confirmed by the project", and only then can the agent buy it.</p>

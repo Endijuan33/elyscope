@@ -159,12 +159,12 @@ describe('the terminal page', () => {
 
   it('browser-style tabs on top, one panel per view, nothing stacked below', () => {
     expect(html).toMatch(/<div class="tabs" id="tabs" role="tablist"/);
-    for (const v of ['elysium', 'perps', 'agent', 'builders', 'journal']) {
+    for (const v of ['elysium', 'signals', 'perps', 'agent', 'builders', 'journal']) {
       expect(html, v).toMatch(new RegExp(`role="tab" class="tab" id="tab-${v}" data-view="${v}" aria-controls="view-${v}"`));
       expect(html, v).toMatch(new RegExp(`<section class="view" id="view-${v}" role="tabpanel" aria-labelledby="tab-${v}"`));
     }
     // Only the first view is visible before the script runs; the rest are hidden panels.
-    expect(html.match(/<section class="view"[^>]*hidden>/g)).toHaveLength(4);
+    expect(html.match(/<section class="view"[^>]*hidden>/g)).toHaveLength(5);
     expect(html).toContain('<div class="tpanel">');
     // The old closed sections and the about text are gone.
     expect(html).not.toContain('<details class="more"');
@@ -181,6 +181,14 @@ describe('the terminal page', () => {
       expect(js, k).toMatch(new RegExp(`\\n    '?${k}'?: \\{ v: '`));
     }
     expect(js).toMatch(/trending: \{ v: 'elysium', col: 'running' \}/);
+    // Signals have their own tab (owner, 2026-12-08); the old /signals page sends visitors there.
+    expect(js).toMatch(/signals: \{ v: 'signals', status: 'signal' \}/);
+    expect(js).toMatch(/scans: \{ v: 'signals', status: 'all' \}/);
+    const sig = pub('signals.js');
+    expect(sig).toContain("location.replace('/terminal#' + (old === 'all' ? 'scans' : old === 'pass' ? 'passes' : 'signals'))");
+    expect(html).toContain('<script src="/signals.js" defer></script>');
+    for (const id of ['sig', 'sig-list', 'sig-search', 'sig-counts']) expect(html, id).toContain(`id="${id}"`);
+    expect(pub('signals.html')).toContain('<a href="/terminal#signals">Open the Signals tab</a>');
     expect(js).toMatch(/feed: \{ v: 'journal', sub: 'launches' \}/);
     expect(js).toMatch(/wallet: \{ v: 'agent', sub: 'wallet' \}/);
     expect(js).toMatch(/decisions: \{ v: 'journal', sub: 'decisions' \}/);

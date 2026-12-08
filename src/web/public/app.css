@@ -1016,3 +1016,8 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
   #feed-table .c-now::before { content: "now"; }
   #feed-table .c-score::before { content: "score"; }
 }
+.ico-signals { background: var(--good); }
+.sig-tools { padding: 0 0 10px; }
+.sig-counts { margin: 0 0 10px; }
+.sig-counts .pc + .pc { margin-left: 14px; }
+.page-counts .pc + .pc { margin-left: 0; }
