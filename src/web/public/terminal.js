@@ -1,15 +1,17 @@
 /*
- * The /terminal page, in tabs on every screen size. A small line in the sticky
- * header always shows the status, the wallet and the open positions. The tabs:
- * Holdings (the summary, one card per token held, closed trades, every buy and
- * sell), Signals (signal cards), Feed (launch pulse and the launch feed),
- * Perps (Hyperliquid perps calls, the perps account, outcomes, liquidations,
- * whale positions and the backtest, drawn by perps.js), Decisions (latest
- * decisions, top wallets and the journal), Builders (the
- * Builders List) and Wallet & rules (wallet, rules, capital, settlements, burns,
- * contracts). The tab is kept in the hash (#feed) and remembered per visitor.
- * Unknown stays "unknown". Refreshes every 12 seconds: the state each time, the
- * active tab's lists too (the slower ones every third time).
+ * The /terminal page: four live columns side by side on a wide screen, one at a
+ * time on a phone (picked in a small tab bar, remembered per visitor):
+ * Signals (on-chain pass with a GitHub builder and no red flag, newest first),
+ * Trending (launches running right now, see TRENDING_RULE in src/web/data.ts),
+ * Safe (signals with a confirmed builder of score 70+) and Hyperliquid perps
+ * (the calls, signal only or traded). Each card is a short line that opens for
+ * the details. A slim line in the sticky header shows the status, the wallet,
+ * the open positions and the last scan. Everything else (holdings and trades,
+ * the launch feed, the perps account and record, decisions, the Builders List,
+ * the wallet and its rules) sits in closed sections under the columns, loaded
+ * when opened; a link to #feed, #wallet, #trades and so on opens its section.
+ * Unknown stays "unknown". Refreshes every 12 seconds: the state and Trending
+ * each time, the other columns and the open sections every third time.
  */
 'use strict';
 
@@ -552,103 +554,204 @@
     return E.getJson('/signals.json?status=' + status + '&limit=100').then((d) => {
       feeds[status] = d;
       renderFeed();
-      if (status !== 'all') renderSignals();
-      else renderTabCounts();
+      if (status === 'signal') renderCol('signals');
     });
   }
 
-  // ---- phone: the Signals tab, compact cards of the latest signals
+  // ---- the four columns
 
-  const SIGNAL_CARDS = 12;
-  const PASS_CARDS = 5;
+  const COLS = ['signals', 'trending', 'safe', 'perps'];
+  const COL_ROWS = { signals: 30, trending: 20, safe: 20 };
+  const PAST_CALLS = 12;
+  /** Trending and Safe (their own /signals.json lists) and the perps calls; Signals come from feeds.signal. */
+  const lists = { trending: null, safe: null, perps: null };
+  /** Cards the visitor opened, kept open across refreshes. */
+  const openCards = new Set();
 
-  /** One small "label value" number of a signal card. */
+  /** One small "label value" number of a card. */
   function sgNum(label, value, cls, title) {
     return h('div', { class: 'sg-n' }, h('span', { class: 'sg-k', text: label }), h('span', { class: 'sg-v num' + (cls ? ' ' + cls : ''), title, text: value }));
   }
 
-  function signalCard(sg, isPass) {
+  function heldTokens() {
+    const pos = (state && state.positions) || {};
+    return new Set((pos.held || []).map((p) => String(p.token || '').toLowerCase()));
+  }
+
+  /** A card: the short line is the summary, the details open on a tap. */
+  function card(key, cls, top, meta, side, body) {
+    const d = h(
+      'details',
+      { class: 'cc' + (cls ? ' ' + cls : '') },
+      h('summary', { class: 'cc-sum' }, h('div', { class: 'cc-main' }, top, h('div', { class: 'cc-meta' }, meta)), side),
+      h('div', { class: 'cc-body' }, body),
+    );
+    if (openCards.has(key)) d.open = true;
+    d.addEventListener('toggle', () => {
+      if (d.open) openCards.add(key);
+      else openCards.delete(key);
+    });
+    return d;
+  }
+
+  /** The big number on the right of a card and what it is measured from. */
+  function sideNum(text, cls, label, title) {
+    return h('div', { class: 'cc-side' }, h('span', { class: 'cc-x num ' + (cls || ''), title, text }), h('span', { class: 'cc-xk', text: label }));
+  }
+
+  const tag = (text, cls, title) => h('span', { class: 'tag ' + (cls || ''), title, text });
+
+  /** Where a scanned launch stands, in one or two words, for the Trending cards. */
+  function stage(sg) {
+    const st = sg.onchain && sg.onchain.status;
+    if (sg.isSignal) return tag('Signal', 'tag-good', 'Passed on chain with a GitHub builder and no red flag');
+    if (st === 'pass') return tag('Passed', 'tag-eye', 'Passed the on-chain checks, no GitHub builder');
+    if (st === 'refused') return tag('Refused', 'tag-bad', 'Did not pass the on-chain checks' + (sg.why ? ': ' + E.plain(sg.why) : ''));
+    if (st === 'skip') return tag('Skipped', 'tag-muted', 'Not checked yet' + (sg.why ? ': ' + E.plain(sg.why) : ''));
+    return null;
+  }
+
+  function tokenCard(col, sg, held, live) {
     const n = sg.numbers || {};
     const b = sg.builder || {};
     const onchain = sg.onchain || {};
     const score = typeof onchain.score === 'number' ? onchain.score : null;
     const launched = E.isUnknown(sg.launchedAt) ? null : Number(sg.launchedAt);
     const mult = E.multiple(n.multiple);
-    const live = liveMarket();
-    const heldList = (state && state.positions && state.positions.held) || [];
-    const held = heldList.some((p) => p.token && sg.token && p.token.toLowerCase() === sg.token.toLowerCase());
-    const name = h('div', { class: 'sg-name', title: sg.token }, h('span', { class: 'sg-sym', text: ticker(sg) }), chainTag(sg), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'sg-full', text: sg.name }) : null);
+    const peak = E.multiple(n.peakMultiple);
+    const capNow = mcap(n.marketCapNowUsd);
+    const isHeld = sg.token && held.has(String(sg.token).toLowerCase());
+    const name = h('div', { class: 'cc-name', title: isHl(sg) ? sg.token + ' (' + HL_TITLE + ')' : sg.token }, h('span', { class: 'cc-sym', text: ticker(sg) }), chainTag(sg), sg.symbol && sg.name && sg.name !== sg.symbol ? h('span', { class: 'cc-full', text: sg.name }) : null);
+    const bld = col !== 'trending' && (b.verdict || onchain.status === 'pass') ? tag(E.builderText(b), 'tag-' + E.builderTone(b)) : null;
+    const meta = [
+      h('span', { class: 'cc-age num', title: launched ? 'Launched ' + E.when(launched) : 'Launch time unknown', text: launched ? age(launched) : E.UNKNOWN }),
+      h('span', { class: 'cc-cap num', title: capNow ? 'Market cap now, read ' + E.ago(n.mcapNowAt) : 'No fresh market cap right now', text: 'MCap ' + (capNow || E.UNKNOWN) }),
+      col === 'trending' ? stage(sg) : null,
+      bld,
+      isHeld ? tag('Held', 'tag-eye', 'The agent holds this token') : null,
+    ];
+    const base = n.multipleBase === 'call' ? 'since call' : n.multipleBase === 'scan' ? 'since scan' : 'move';
+    const side = sideNum(mult ? mult.text : E.UNKNOWN, mult ? mult.cls : 'tone-muted', base, E.multipleTitle(n, live));
     const why = sg.why && sg.why !== E.UNKNOWN ? sg.why : null;
-    const reason = isPass && why ? why : b.verdict === 'none' ? null : (b.reasons || [])[0];
-    const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(b.githubUrl, 'GitHub'), xLink(sg.xUrl)].filter(Boolean);
-    return h(
-      'article',
-      { class: 'sg' + (isPass ? ' sg-pass' : '') + (launched !== null && Date.now() / 1000 - launched < HOUR ? ' fresh' : '') },
-      h(
-        'div',
-        { class: 'sg-top' },
-        name,
-        h('div', { class: 'sg-tags' }, held ? h('span', { class: 'pill pill-open', text: 'Held' }) : null, h('span', { class: 'sg-age num', title: launched ? 'Launched ' + E.when(launched) : 'Launch time unknown', text: launched ? age(launched) + ' ago' : E.UNKNOWN })),
-      ),
+    // The confirmation line says it in full: no second reason next to the builder then.
+    const reason = b.verdict && b.verdict !== 'none' && !b.confirmText ? (b.reasons || [])[0] : null;
+    const confirm = b.confirmText ? h('p', { class: 'sg-why muted', text: E.plain(b.confirmText) }) : null;
+    const removed = b.listStatus === 'removed' || b.listStatus === 'flagged' ? h('p', { class: 'sg-why tone-' + (b.listStatus === 'removed' ? 'bad' : 'warn'), text: E.WARN_SIGN + ' ' + (b.listStatus === 'removed' ? 'Builder removed from the Builders List' : 'Builder flagged on the Builders List') + (b.listStatusReason ? ': ' + E.plain(b.listStatusReason) : '') }) : null;
+    const links = [E.ext(sg.dexscreenerUrl, 'DexScreener'), E.ext(sg.montraUrl, 'Montra'), E.ext(b.githubUrl, 'GitHub'), xLink(sg.xUrl), sg.post && sg.post.telegramUrl ? E.ext(sg.post.telegramUrl, 'Telegram post') : null, sg.post && sg.post.xUrl ? E.ext(sg.post.xUrl, 'X post') : null].filter(Boolean);
+    const body = [
       h(
         'div',
         { class: 'sg-nums' },
-        sgNum('At scan', mcap(n.marketCapUsd) || E.UNKNOWN, null, 'Market cap when Elyscope scanned it'),
-        sgNum('Now', mcap(n.marketCapNowUsd) || E.UNKNOWN, null, mcap(n.marketCapNowUsd) ? 'Market cap now, read ' + E.ago(n.mcapNowAt) : 'No fresh market cap right now'),
-        sgNum('x', mult ? mult.text : E.UNKNOWN, mult ? mult.cls : 'tone-muted', E.multipleTitle(n, live)),
+        sgNum(n.multipleBase === 'call' ? 'At call' : 'At scan', mcap(n.multipleBase === 'call' ? n.callMarketCapUsd : n.marketCapUsd) || E.UNKNOWN, null, n.multipleBase === 'call' ? 'Lowest market cap at an Elyscope call' : 'Market cap when Elyscope scanned it'),
+        sgNum('Now', capNow || E.UNKNOWN, null, capNow ? 'Market cap now, read ' + E.ago(n.mcapNowAt) : 'No fresh market cap right now'),
+        sgNum('Peak', peak ? peak.text : E.UNKNOWN, peak ? peak.cls : 'tone-muted', 'Highest multiple seen'),
         sgNum('On-chain', score === null ? E.UNKNOWN : String(score), scoreTone(score), 'On-chain score, 0 to 100'),
       ),
-      h('p', { class: 'sg-why' }, h('span', { class: 'sg-bld tone-' + E.builderTone(b), text: E.builderText(b) }), reason ? ': ' + E.plain(reason) : null),
+      b.verdict || onchain.status === 'pass' ? h('p', { class: 'sg-why' }, h('span', { class: 'sg-bld tone-' + E.builderTone(b), text: E.builderText(b) }), reason ? ': ' + E.plain(reason) : null) : null,
+      !sg.isSignal && why ? h('p', { class: 'sg-why muted', text: 'On chain: ' + E.plain(why) }) : null,
+      confirm,
+      removed,
       links.length ? h('div', { class: 'sg-links' }, links) : null,
-    );
+    ];
+    const fresh = launched !== null && Date.now() / 1000 - launched < HOUR;
+    return card(col + ':' + sg.token, fresh ? 'fresh' : null, name, meta, side, body);
   }
 
-  function renderSignals() {
-    const box = $('msig-list');
-    if (!box) return;
-    const sig = feeds.signal;
-    const pass = feeds.pass;
-    if (!sig) return;
-    E.clear(box);
-    const list = sig.signals || [];
-    $('msig-count').textContent = list.length ? (list.length > SIGNAL_CARDS ? 'latest ' + SIGNAL_CARDS + ' of ' + list.length : String(list.length)) : '';
-    if (!list.length) {
-      box.appendChild(
-        h(
-          'div',
-          { class: 'sg-empty' },
-          h('i', { class: 'mati pulse', 'aria-hidden': 'true' }),
-          h('div', null, h('p', { class: 'sg-empty-title', text: 'No signals yet' }), h('p', { class: 'sg-empty-text', text: 'Elyscope checks every new launch. A launch becomes a signal when it passes the on-chain checks and the GitHub check finds a builder with no red flag.' })),
-        ),
-      );
+  /** A friendly empty column: the eye, a title and what would show up here. */
+  function emptyCol(box, title, text) {
+    box.appendChild(h('div', { class: 'sg-empty' }, h('i', { class: 'mati pulse', 'aria-hidden': 'true' }), h('div', null, h('p', { class: 'sg-empty-title', text: title }), h('p', { class: 'sg-empty-text', text }))));
+  }
+
+  const COL_EMPTY = {
+    signals: ['No signals yet', 'Elyscope checks every new launch. A launch becomes a signal when it passes the on-chain checks and the GitHub check finds a builder with no red flag.'],
+    trending: ['Nothing is running right now', 'A launch of the last 24 hours shows here once its market cap is at least 1.05x the market cap at the call or the scan, and it is still close to its high.'],
+    safe: ['No confirmed builder right now', 'A token shows here once it passes the on-chain checks, its builder scores 70 or more on GitHub with no red flag, and the project itself confirms the token in its repo or on its website. Rare on purpose: these are the strictest picks.'],
+    perps: ['No perps call in the last 24 hours', 'Every hour Elyscope scores the 30 largest perps on Hyperliquid. A high score with a clear direction becomes a long or short call.'],
+  };
+
+  function setCount(k, n) {
+    const text = typeof n === 'number' && n > 0 ? String(n) : '';
+    $('cnt-' + k).textContent = text;
+    $('ccnt-' + k).textContent = text;
+  }
+
+  function renderCol(k) {
+    if (k === 'perps') return renderPerpsCol();
+    const src = k === 'signals' ? feeds.signal : lists[k];
+    if (!src) return;
+    const box = E.clear($('list-' + k));
+    const list = src.signals || [];
+    setCount(k, list.length);
+    if (!list.length) return emptyCol(box, COL_EMPTY[k][0], COL_EMPTY[k][1]);
+    const held = heldTokens();
+    for (const sg of list.slice(0, COL_ROWS[k])) box.appendChild(tokenCard(k, sg, held, src.liveMarket));
+    if (k === 'signals' && list.length > COL_ROWS[k]) box.appendChild(h('p', { class: 'p-more' }, h('a', { href: '/signals', text: 'All ' + list.length + ' signals' })));
+  }
+
+  // ---- the perps column: calls of the last 24 hours, then the finished ones
+
+  const P = () => window.ElyPerps || {};
+
+  function perpsCard(c, done) {
+    const pp = P();
+    const move = pp.move || ((v) => ({ text: E.isUnknown(v) ? E.UNKNOWN : String(v), cls: '' }));
+    const px = pp.px || ((v) => String(v));
+    const side = pp.sideTag ? pp.sideTag(c.side) : h('span', { text: c.side });
+    const m = move(done ? c.move24hPct : c.moveNowPct);
+    const name = h('div', { class: 'cc-name' }, h('span', { class: 'cc-sym', text: c.coin }), side);
+    const meta = [
+      h('span', { class: 'cc-age num', title: 'Called ' + E.when(c.entryAt), text: age(c.entryAt) }),
+      h('span', { class: 'cc-cap num', title: 'Perps score, 0 to 100' + (c.band ? ', band ' + c.band : ''), text: typeof c.score === 'number' ? 'Score ' + c.score : 'Score ' + E.UNKNOWN }),
+      c.traded ? tag('Traded', 'tag-eye', 'The perps account trades this call') : tag('Signal only', 'tag-muted', 'Posted as a call, not traded'),
+      done ? (c.hit === true ? tag('Hit +5%', 'tag-good') : c.hit === false ? tag('No hit', 'tag-muted') : null) : null,
+    ];
+    const sideBox = sideNum(m.text, m.cls, done ? 'after 24 h' : 'since call', 'Move in the direction of the call');
+    const nums = done
+      ? [sgNum('Entry', px(c.entryPx), null, 'Mark price at the call'), sgNum('+1 h', move(c.move1hPct).text, move(c.move1hPct).cls), sgNum('+4 h', move(c.move4hPct).text, move(c.move4hPct).cls), sgNum('+24 h', m.text, m.cls)]
+      : [sgNum('Entry', px(c.entryPx), null, 'Mark price at the call'), sgNum('Now', px(c.markNow), null, 'Mark price now'), sgNum('Best', move(c.bestPct).text, move(c.bestPct).cls, 'Best move since the call'), sgNum('Worst', move(c.worstPct).text, move(c.worstPct).cls, 'Worst move since the call')];
+    const reasons = (c.reasons || []).slice(0, 6);
+    const body = [
+      h('div', { class: 'sg-nums' }, nums),
+      done ? h('p', { class: 'sg-why muted', text: 'Best ' + move(c.bestPct).text + ', worst ' + move(c.worstPct).text + ' within 24 hours.' }) : null,
+      reasons.length ? h('ul', { class: 'pp-reasons' }, reasons.map((r) => h('li', { text: E.plain(r) }))) : null,
+    ];
+    return card('perps:' + c.id + ':' + c.coin, null, name, meta, sideBox, body);
+  }
+
+  /** "longs 50-59, shorts 60-69" from the rules, or null. */
+  function bands(x) {
+    if (!x) return null;
+    const parts = [];
+    if ((x.long || []).length) parts.push('longs ' + x.long.join(', '));
+    if ((x.short || []).length) parts.push('shorts ' + x.short.join(', '));
+    return parts.length ? parts.join(', ') : 'none';
+  }
+
+  function renderPerpsCol() {
+    const d = lists.perps;
+    if (!d) return;
+    const box = E.clear($('list-perps'));
+    const open = d.openCalls || [];
+    const past = (d.pastCalls || []).slice(0, PAST_CALLS);
+    setCount('perps', open.length);
+    const r = d.rules || {};
+    const svc = d.service || {};
+    const head = $('col-head-perps');
+    const tip = ['Every hour Elyscope scores the 30 largest perpetual futures on Hyperliquid. A high score with a clear direction becomes a call.'];
+    if (r.posted) tip.push('Posted: ' + bands(r.posted) + '.');
+    if (r.traded) tip.push('Traded: ' + bands(r.traded) + (typeof r.marginUsd === 'number' ? ', $' + r.marginUsd + ' margin at ' + r.leverage + 'x' : '') + '.');
+    tip.push(svc.orders === 'live' ? 'Orders are live.' : svc.orders === 'simulated' ? 'Orders are simulated, no real order is sent.' : '');
+    head.setAttribute('title', tip.filter(Boolean).join(' '));
+    if (!open.length) emptyCol(box, COL_EMPTY.perps[0], COL_EMPTY.perps[1]);
+    for (const c of open) box.appendChild(perpsCard(c, false));
+    if (past.length) {
+      box.appendChild(h('h3', { class: 'col-mini', text: 'Finished calls' }));
+      for (const c of past) box.appendChild(perpsCard(c, true));
     }
-    for (const sg of list.slice(0, SIGNAL_CARDS)) box.appendChild(signalCard(sg, false));
-    // Fewer than a handful of signals: the last on-chain passes below them, clearly marked, so the tab is never empty.
-    const passBox = $('msig-pass-box');
-    // Only passes the agent really did not buy: never one it holds or has sold (older rules bought some).
-    const pos = (state && state.positions) || {};
-    const owned = new Set([...(pos.held || []), ...(pos.closed || [])].map((p) => String(p.token || '').toLowerCase()));
-    const passes = pass ? (pass.signals || []).filter((x) => !isHl(x) && !x.isSignal && !owned.has(String(x.token || '').toLowerCase())).slice(0, list.length ? 3 : PASS_CARDS) : [];
-    const showPasses = list.length < 4 && passes.length > 0;
-    passBox.classList.toggle('hidden', !showPasses);
-    const passList = E.clear($('msig-pass'));
-    if (showPasses) for (const sg of passes) passList.appendChild(signalCard(sg, true));
-    renderTabCounts();
+    box.appendChild(h('p', { class: 'col-note', text: (svc.orders === 'live' ? 'Traded calls use live orders.' : 'Traded calls are simulated for now.') + ' Not financial advice.' }));
   }
 
-  let buildersCount = null;
-
-  function renderTabCounts() {
-    const held = state && state.positions && state.positions.held;
-    $('m-count-holdings').textContent = held && held.length ? String(held.length) : '';
-    const f = feeds.all || feeds.signal || feeds.pass;
-    const c = f && countsFor(f);
-    $('m-count-signals').textContent = c && typeof c.signals === 'number' && c.signals > 0 ? E.int(c.signals) : '';
-    $('m-count-builders').textContent = typeof buildersCount === 'number' && buildersCount > 0 ? String(buildersCount) : '';
-    revealTab();
-  }
-
-  // ---- the line in the header: status, wallet and open positions, on every tab
+  // ---- the line in the header: status, wallet, open positions and the last scan
 
   function renderKpiLine(st) {
     const sm = st.summary || {};
@@ -657,33 +760,69 @@
     const open = typeof sm.openCount === 'number' ? sm.openCount : null;
     $('kpi-open').textContent = open === null ? E.UNKNOWN : String(open);
     $('kpi-open-label').textContent = (open === 1 ? 'open position' : 'open positions') + (sm.parkedCount ? ', ' + sm.parkedCount + ' parked' : '');
+    const scan = st.status && st.status.scanner;
+    const last = scan && !E.isUnknown(scan.lastScanAt) ? scan.lastScanAt : null;
+    $('kpi-scan').textContent = last ? E.ago(last) : E.UNKNOWN;
+    if (last) $('kpi-scan').setAttribute('title', E.when(last));
   }
 
-  // ---- the tabs under the header: one part of the terminal at a time, on every screen size
+  // ---- phone: one column at a time
 
-  const TABS = ['holdings', 'signals', 'perps', 'feed', 'decisions', 'builders', 'wallet'];
-  /** Other names a link may use for a tab. */
-  const TAB_ALIAS = { rules: 'wallet', 'wallet-rules': 'wallet', contracts: 'wallet', settlements: 'wallet', burns: 'wallet', journal: 'decisions', pulse: 'feed', launches: 'feed', 'hyperliquid-perps': 'perps', liquidations: 'perps' };
-  const M_KEY = 'elyscope.terminal.tab';
-  const phone = window.matchMedia ? window.matchMedia('(max-width: 759px)') : null;
-  let mtab = 'holdings';
+  const C_KEY = 'elyscope.terminal.col';
+  let col = 'signals';
+  const cButtons = Array.from(document.querySelectorAll('.c-tab'));
 
-  function savedTab() {
+  function savedCol() {
     try {
-      const v = window.localStorage.getItem(M_KEY);
-      return TABS.includes(v) ? v : null;
+      const v = window.localStorage.getItem(C_KEY);
+      return COLS.includes(v) ? v : null;
     } catch (e) {
       return null;
     }
   }
 
-  function saveTab(v) {
-    try {
-      window.localStorage.setItem(M_KEY, v);
-    } catch (e) {
-      /* private mode or blocked storage: the tab is simply not remembered */
+  function setCol(next, save) {
+    col = COLS.includes(next) ? next : 'signals';
+    for (const b of cButtons) {
+      const on = b.getAttribute('data-col') === col;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+    }
+    for (const c of document.querySelectorAll('.col')) c.classList.toggle('on', c.getAttribute('data-col') === col);
+    if (save) {
+      try {
+        window.localStorage.setItem(C_KEY, col);
+      } catch (e) {
+        /* private mode or blocked storage: the column is simply not remembered */
+      }
     }
   }
+
+  for (const b of cButtons) {
+    b.addEventListener('click', () => setCol(b.getAttribute('data-col'), true));
+    b.addEventListener('keydown', (ev) => {
+      const i = cButtons.indexOf(b);
+      let j = null;
+      if (ev.key === 'ArrowRight') j = (i + 1) % cButtons.length;
+      else if (ev.key === 'ArrowLeft') j = (i - 1 + cButtons.length) % cButtons.length;
+      else if (ev.key === 'Home') j = 0;
+      else if (ev.key === 'End') j = cButtons.length - 1;
+      if (j === null) return;
+      ev.preventDefault();
+      cButtons[j].focus();
+      cButtons[j].click();
+    });
+  }
+
+  // ---- the closed sections under the columns: loaded when opened, a link opens one
+
+  const SECTIONS = ['holdings', 'feed', 'perps', 'decisions', 'builders', 'wallet', 'about'];
+  /** Other names a link may use for a section (the older tab names among them). */
+  const SEC_ALIAS = { rules: 'wallet', 'wallet-rules': 'wallet', contracts: 'wallet', settlements: 'wallet', burns: 'wallet', capital: 'wallet', journal: 'decisions', pulse: 'feed', launches: 'feed', liquidations: 'perps', backtest: 'perps', whales: 'perps' };
+  /** Names that pick a column. */
+  const COL_ALIAS = { signals: 'signals', trending: 'trending', safe: 'safe', perps: 'perps', 'hyperliquid-perps': 'perps' };
+  const secEl = (k) => $('sec-' + k);
+  const isOpen = (k) => Boolean(secEl(k) && secEl(k).open);
 
   function hashName() {
     try {
@@ -693,110 +832,48 @@
     }
   }
 
-  /** The tab a hash names: a tab, an alias, or the tab holding the element with that id (#trades, #capital). */
-  function hashTab() {
+  /** Follows the hash: picks a column, or opens the section it names (or the one holding that element) and scrolls to it. */
+  function followHash(scroll) {
     const v = hashName();
-    if (!v) return null;
+    if (!v) return;
     const low = v.toLowerCase();
-    if (TABS.includes(low)) return low;
-    if (TAB_ALIAS[low]) return TAB_ALIAS[low];
-    const el = document.getElementById(v);
-    const panel = el && el.closest ? el.closest('[data-tab-panel]') : null;
-    return panel ? panel.getAttribute('data-tab-panel') : null;
-  }
-
-  /** A hash that is a tab name keeps the page at the top; a hash naming an element inside a tab scrolls to it. */
-  const hashIsTab = () => {
-    const low = hashName().toLowerCase();
-    return TABS.includes(low) || Boolean(TAB_ALIAS[low]);
-  };
-
-  const mButtons = Array.from(document.querySelectorAll('.m-tab'));
-
-  /** Keeps the active tab in view in the tab strip, which scrolls sideways on a phone (also after the counts change its width). */
-  function revealTab() {
-    const bar = $('m-tabs');
-    const b = bar && bar.querySelector('.m-tab[aria-selected="true"]');
-    if (!b || bar.scrollWidth <= bar.clientWidth) return;
-    const outer = bar.getBoundingClientRect();
-    const r = b.getBoundingClientRect();
-    if (r.left < outer.left + 4) bar.scrollLeft -= outer.left - r.left + 16;
-    else if (r.right > outer.right - 4) bar.scrollLeft += r.right - outer.right + 16;
-  }
-
-  function setMTab(next, opts) {
-    const o = opts || {};
-    const prev = mtab;
-    mtab = TABS.includes(next) ? next : 'holdings';
-    for (const t of TABS) document.body.classList.toggle('mt-' + t, t === mtab);
-    for (const b of mButtons) {
-      const on = b.getAttribute('data-mtab') === mtab;
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-      b.tabIndex = on ? 0 : -1;
+    if (COL_ALIAS[low]) {
+      setCol(COL_ALIAS[low], true);
+      if (scroll) setTimeout(() => $('c-tabs').scrollIntoView({ block: 'start' }), 0);
+      return;
     }
-    revealTab();
-    for (const p of document.querySelectorAll('[data-tab-panel]')) p.hidden = p.getAttribute('data-tab-panel') !== mtab;
-    for (const el of document.querySelectorAll('[data-m]')) el.hidden = !(el.getAttribute('data-m') || '').split(/\s+/).includes(mtab);
-    if (o.save) saveTab(mtab);
-    if (o.hash && location.hash !== '#' + mtab && window.history && history.replaceState) history.replaceState(null, '', '#' + mtab);
-    if (o.top && prev !== mtab) window.scrollTo(0, 0);
-    if (mtab === 'holdings' && state) renderChart(state);
-    if (o.load) loadTab(mtab);
+    const k = SECTIONS.includes(low) ? low : SEC_ALIAS[low];
+    const target = k ? secEl(k) : document.getElementById(v);
+    if (!target) return;
+    const d = target.matches && target.matches('details.more') ? target : target.closest ? target.closest('details.more') : null;
+    if (d && !d.open) d.open = true;
+    if (scroll) {
+      setTimeout(() => target.scrollIntoView({ block: 'start' }), 0);
+      scrollTarget = target;
+    }
   }
 
-  for (const b of mButtons) {
-    b.addEventListener('click', () => setMTab(b.getAttribute('data-mtab'), { save: true, hash: true, top: true, load: true }));
-    b.addEventListener('keydown', (ev) => {
-      const i = mButtons.indexOf(b);
-      let j = null;
-      if (ev.key === 'ArrowRight') j = (i + 1) % mButtons.length;
-      else if (ev.key === 'ArrowLeft') j = (i - 1 + mButtons.length) % mButtons.length;
-      else if (ev.key === 'Home') j = 0;
-      else if (ev.key === 'End') j = mButtons.length - 1;
-      if (j === null) return;
+  let scrollTarget = null;
+  window.addEventListener('hashchange', () => followHash(true));
+  // The header numbers link to a section: also when the hash already names it.
+  for (const a of document.querySelectorAll('.t-kpi a[href^="#"]')) {
+    a.addEventListener('click', (ev) => {
       ev.preventDefault();
-      mButtons[j].focus();
-      mButtons[j].click();
+      const name = a.getAttribute('href');
+      if (location.hash !== name && window.history && history.replaceState) history.replaceState(null, '', name);
+      followHash(true);
     });
   }
-  window.addEventListener('hashchange', () => {
-    const t = hashTab();
-    if (!t) return;
-    if (t !== mtab) setMTab(t, { save: true, top: hashIsTab(), load: true });
-    if (hashIsTab()) {
-      // #feed and #decisions are also element ids: the browser scrolls to them around this event, back to the top.
-      pinTop = true;
-      armUnpin();
-      setTimeout(keepTop, 0);
-    } else {
-      const el = document.getElementById(hashName());
-      if (el && el.scrollIntoView) setTimeout(() => el.scrollIntoView({ block: 'start' }), 0);
-    }
-  });
-  if (phone && phone.addEventListener) {
-    phone.addEventListener('change', () => {
-      if (state) renderChart(state);
+
+  for (const k of SECTIONS) {
+    const d = secEl(k);
+    if (!d) continue;
+    d.addEventListener('toggle', () => {
+      if (!d.open) return;
+      if (k === 'holdings' && state) renderChart(state);
+      loadSection(k);
     });
   }
-  // A hash wins over the remembered tab; the first tab otherwise.
-  const firstTab = hashTab();
-  setMTab(firstTab || savedTab() || 'holdings', { save: Boolean(firstTab) });
-  // #feed and #decisions are also element ids: a deep link to a tab stays at the top, not scrolled to the
-  // list, until the visitor scrolls by hand.
-  let pinTop = Boolean(firstTab && hashIsTab());
-  const unpin = () => {
-    pinTop = false;
-  };
-  function armUnpin() {
-    for (const ev of ['touchstart', 'wheel', 'keydown', 'mousedown']) window.addEventListener(ev, unpin, { once: true, passive: true });
-  }
-  function keepTop() {
-    if (pinTop && window.scrollY) window.scrollTo(0, 0);
-  }
-  armUnpin();
-  window.addEventListener('load', () => setTimeout(keepTop, 0));
-  // A link to an element inside a tab (#trades): scrolled to once the first numbers are in and the tab has its height.
-  let scrollTarget = firstTab && !hashIsTab() ? hashName() : null;
 
   function setTab(next) {
     tab = next;
@@ -864,8 +941,7 @@
     // record in their own collapsed section, never under "Passed every check".
     const verified = list.filter((b) => b.status !== 'removed');
     const removed = list.filter((b) => b.status === 'removed');
-    buildersCount = verified.length;
-    renderTabCounts();
+    $('m-count-builders').textContent = verified.length ? String(verified.length) : '';
     $('builders-count').textContent = !verified.length ? '' : verified.length > BUILDER_ROWS ? 'latest ' + BUILDER_ROWS + ' of ' + verified.length : String(verified.length);
     const counts = E.clear($('builders-counts'));
     const c = data && data.counters;
@@ -1088,17 +1164,19 @@
     renderHoldings(st);
     renderClosed(st);
     renderWallet(st);
-    renderChart(st);
+    if (isOpen('holdings')) renderChart(st);
     renderCapital(st);
     renderAddresses(st);
     renderKpiLine(st);
-    renderSignals();
-    renderTabCounts();
+    const held = (st.positions && st.positions.held) || [];
+    $('m-count-holdings').textContent = held.length ? String(held.length) : '';
+    // The Held tag on the token cards follows the holdings.
+    for (const k of ['signals', 'trending', 'safe']) renderCol(k);
   }
 
-  // ---- refresh loop: the state always, the lists of the open tab
+  // ---- refresh loop: the state and Trending always, the other columns and the open sections every third time
 
-  /** The slower lists, each loaded only while its tab is open (and about every 36 seconds there). */
+  /** The slower lists of the sections, each loaded only while its section is open. */
   const SOURCES = {
     trades: ['/trades.json?limit=30', renderTrades],
     activity: ['/activity.json?limit=10', renderActivity],
@@ -1107,9 +1185,8 @@
     builders: ['/builders.json', renderBuilders],
     burns: ['/burns.json?limit=20', renderBurns],
     settlements: ['/settlements.json?limit=12', renderSettlements],
-    perps: ['/perps.json', (d) => window.ElyPerps && window.ElyPerps.render(d)],
   };
-  const TAB_SOURCES = { holdings: ['trades'], signals: [], perps: ['perps'], feed: [], decisions: ['activity', 'wallets', 'decisions'], builders: ['builders'], wallet: ['burns', 'settlements'] };
+  const SEC_SOURCES = { holdings: ['trades'], feed: [], perps: [], decisions: ['activity', 'wallets', 'decisions'], builders: ['builders'], wallet: ['burns', 'settlements'], about: [] };
   const SLOW_MS = 36000;
   const loadedAt = {};
 
@@ -1127,21 +1204,31 @@
     });
   }
 
-  /** The launch lists the open tab shows: the full feed and the pulse on Feed, signals and passes on Signals. */
-  function feedJobs(t) {
-    const jobs = [];
-    if (t === 'feed') {
-      jobs.push(loadFeed('all'), load('/pulse.json', renderPulse));
-      if (tab === 'signal' || tab === 'pass') jobs.push(loadFeed(tab));
-    }
-    if (t === 'signals') jobs.push(loadFeed('signal'), loadFeed('pass'));
+  function loadList(k) {
+    return load('/signals.json?status=' + k + '&limit=' + COL_ROWS[k], (d) => {
+      lists[k] = d;
+      renderCol(k);
+    });
+  }
+
+  /** The perps calls feed the column and the perps section (drawn by perps.js). */
+  function loadPerps() {
+    return load('/perps.json', (d) => {
+      lists.perps = d;
+      renderPerpsCol();
+      if (window.ElyPerps) window.ElyPerps.render(d);
+    });
+  }
+
+  /** The launch lists of the open feed section: the full feed and the pulse, and the passes on their tab. */
+  function feedJobs() {
+    if (!isOpen('feed')) return [];
+    const jobs = [loadFeed('all'), load('/pulse.json', renderPulse)];
+    if (tab === 'pass') jobs.push(loadFeed('pass'));
     return jobs;
   }
 
-  /** On a tab switch: what that tab shows and has not loaded lately. */
-  function loadTab(t) {
-    const jobs = (TAB_SOURCES[t] || []).filter((k) => !loadedAt[k] || Date.now() - loadedAt[k] > SLOW_MS).map(loadSource);
-    jobs.push(...feedJobs(t));
+  function settle(jobs) {
     if (!jobs.length) return;
     Promise.allSettled(jobs).then((results) => {
       const failed = results.filter((r) => r.status === 'rejected').length;
@@ -1149,21 +1236,29 @@
     });
   }
 
+  /** On opening a section: what it shows and has not loaded lately. */
+  function loadSection(k) {
+    const jobs = (SEC_SOURCES[k] || []).filter((x) => !loadedAt[x] || Date.now() - loadedAt[x] > SLOW_MS).map(loadSource);
+    if (k === 'feed') jobs.push(...feedJobs());
+    if (k === 'perps' && !lists.perps) jobs.push(loadPerps());
+    settle(jobs);
+  }
+
   async function refresh(full) {
-    const jobs = [load('/state.json', renderState), ...feedJobs(mtab)];
-    // The Signals and Builders counts in the tab bar stay fresh from two small lists.
-    if (full && mtab !== 'signals') jobs.push(loadFeed('signal'));
-    if (full && mtab !== 'builders') jobs.push(loadSource('builders'));
-    if (full) for (const k of TAB_SOURCES[mtab] || []) jobs.push(loadSource(k));
+    const jobs = [load('/state.json', renderState), loadList('trending'), ...feedJobs()];
+    if (full) {
+      jobs.push(loadFeed('signal'), loadList('safe'), loadPerps());
+      for (const k of SECTIONS) if (isOpen(k)) for (const x of SEC_SOURCES[k]) jobs.push(loadSource(x));
+    }
     const results = await Promise.allSettled(jobs);
     const failed = results.filter((r) => r.status === 'rejected');
     if (failed.some((r) => r.reason && r.reason.rateLimited)) backoff = 2;
     E.setUpdated(failed.length === 0, failed.length);
-    keepTop();
     if (scrollTarget) {
-      const el = document.getElementById(scrollTarget);
+      // A link into a section: scrolled to again once the first numbers are in and the section has its height.
+      const el = scrollTarget;
       scrollTarget = null;
-      if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' });
+      if (el.scrollIntoView) el.scrollIntoView({ block: 'start' });
     }
   }
 
@@ -1173,7 +1268,6 @@
       chain = b.getAttribute('data-chain') || 'all';
       for (const x of document.querySelectorAll('.t-tab[data-chain]')) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
       renderFeed();
-      renderSignals();
     });
   }
   let searchTimer = 0;
@@ -1190,6 +1284,8 @@
     if (a && a !== E.UNKNOWN) E.copy(a, ev.currentTarget);
   });
 
+  setCol(savedCol() || 'signals', false);
+  followHash(true);
   refresh(true);
   setInterval(() => {
     if (document.hidden) return;

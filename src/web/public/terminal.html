@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Elyscope terminal</title>
-<meta name="description" content="Live Elyscope terminal: what the agent bought, where each token stands now and the result, plus every launch it scanned.">
+<meta name="description" content="Live Elyscope terminal in four columns: new signals, launches running right now, confirmed builders and Hyperliquid perps calls.">
 <meta name="theme-color" content="#050a14">
 <meta name="color-scheme" content="dark">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -14,7 +14,7 @@
 <script src="/perps.js" defer></script>
 <script src="/terminal.js" defer></script>
 </head>
-<body class="term mt-holdings">
+<body class="term">
 <header class="t-bar">
   <div class="wrap wide t-bar-in">
     <a class="brand" href="/" aria-label="Elyscope home">
@@ -29,21 +29,14 @@
       <a href="/docs">Docs</a>
     </nav>
   </div>
-  <div class="wrap wide m-tabs-in">
-    <div class="m-tabs" id="m-tabs" role="tablist" aria-label="Terminal sections">
-      <button type="button" role="tab" class="m-tab" id="mtab-holdings" data-mtab="holdings" aria-controls="tab-holdings" aria-selected="true">Holdings <span class="m-count num" id="m-count-holdings"></span></button>
-      <button type="button" role="tab" class="m-tab" id="mtab-signals" data-mtab="signals" aria-controls="tab-signals" aria-selected="false" tabindex="-1">Signals <span class="m-count num" id="m-count-signals"></span></button>
-      <button type="button" role="tab" class="m-tab" id="mtab-perps" data-mtab="perps" aria-controls="tab-perps" aria-selected="false" tabindex="-1">Perps <span class="m-count num" id="m-count-perps"></span></button>
-      <button type="button" role="tab" class="m-tab" id="mtab-feed" data-mtab="feed" aria-controls="tab-feed" aria-selected="false" tabindex="-1">Feed</button>
-      <button type="button" role="tab" class="m-tab" id="mtab-decisions" data-mtab="decisions" aria-controls="tab-decisions" aria-selected="false" tabindex="-1">Decisions</button>
-      <button type="button" role="tab" class="m-tab" id="mtab-builders" data-mtab="builders" aria-controls="tab-builders" aria-selected="false" tabindex="-1">Builders <span class="m-count num" id="m-count-builders"></span></button>
-      <button type="button" role="tab" class="m-tab" id="mtab-wallet" data-mtab="wallet" aria-controls="tab-wallet" aria-selected="false" tabindex="-1">Wallet &amp; rules</button>
-    </div>
+  <div class="wrap wide t-status-in">
     <p class="t-kpi num" id="t-kpi" aria-label="Agent at a glance">
       <span class="badges" id="badges"></span>
-      <span class="t-kpi-i"><span class="t-kpi-k">Wallet</span> <b id="kpi-wallet">unknown</b><span class="t-kpi-usd" id="kpi-wallet-usd"></span></span>
-      <span class="t-kpi-i"><b id="kpi-open">unknown</b> <span class="t-kpi-k" id="kpi-open-label">open positions</span></span>
+      <a class="t-kpi-i" href="#holdings" title="The agent wallet and its open trades"><span class="t-kpi-k">Agent wallet</span> <b id="kpi-wallet">unknown</b><span class="t-kpi-usd" id="kpi-wallet-usd"></span></a>
+      <a class="t-kpi-i" href="#holdings"><b id="kpi-open">unknown</b> <span class="t-kpi-k" id="kpi-open-label">open positions</span></a>
+      <span class="t-kpi-i t-kpi-scan"><span class="t-kpi-k">Last scan</span> <b id="kpi-scan">unknown</b></span>
     </p>
+    <p class="t-links"><a href="/builders">Builders List</a><a href="/wallet">Wallet</a><a href="/docs">Docs</a></p>
   </div>
 </header>
 
@@ -52,356 +45,398 @@
     <section class="t-head" aria-labelledby="h-term">
       <div class="t-head-text">
         <h1 id="h-term">Terminal</h1>
-        <p class="t-lead">What the Elyscope agent bought, where each token stands now, and the result. Refreshes by itself.</p>
+        <p class="t-lead">New signals, what is running right now, confirmed builders and Hyperliquid perps calls. Tap a card for the details. Refreshes by itself.</p>
       </div>
       <p class="hero-status"><span class="watch"><i class="mati idle" id="watch-eye"></i><span id="watch-text">Loading</span></span></p>
     </section>
 
-    <!-- Holdings: the summary, one card per token held, the closed trades and every buy and sell -->
-    <section class="tab-panel" id="tab-holdings" data-tab-panel="holdings" role="tabpanel" aria-labelledby="mtab-holdings">
-      <section class="t-sum" aria-labelledby="h-sum">
-        <h2 class="sr-only" id="h-sum">Summary</h2>
-        <div class="sum-main" id="sum-main">
-          <p class="sum-label">Open trades</p>
-          <p class="sum-big num tone-muted">Loading</p>
+    <!-- On a phone one column at a time, picked here; on a wide screen all four side by side -->
+    <div class="c-tabs" id="c-tabs" role="tablist" aria-label="Columns">
+      <button type="button" role="tab" class="c-tab" id="ctab-signals" data-col="signals" aria-controls="col-signals" aria-selected="true">Signals <span class="m-count num" id="ccnt-signals"></span></button>
+      <button type="button" role="tab" class="c-tab" id="ctab-trending" data-col="trending" aria-controls="col-trending" aria-selected="false" tabindex="-1">Trending <span class="m-count num" id="ccnt-trending"></span></button>
+      <button type="button" role="tab" class="c-tab" id="ctab-safe" data-col="safe" aria-controls="col-safe" aria-selected="false" tabindex="-1">Safe <span class="m-count num" id="ccnt-safe"></span></button>
+      <button type="button" role="tab" class="c-tab" id="ctab-perps" data-col="perps" aria-controls="col-perps" aria-selected="false" tabindex="-1">Perps <span class="m-count num" id="ccnt-perps"></span></button>
+    </div>
+
+    <div class="cols" id="cols">
+      <section class="col on" id="col-signals" data-col="signals" role="tabpanel" aria-labelledby="h-col-signals">
+        <div class="col-head" id="col-head-signals" title="Launches that passed the on-chain checks, with a GitHub builder and no red flag, not removed from the Builders List. Newest launch first.">
+          <div class="col-head-text">
+            <h2 class="col-title" id="h-col-signals">Signals</h2>
+            <p class="col-sub" id="col-sub-signals">On-chain pass, real GitHub, no red flag.</p>
+          </div>
+          <span class="col-count num" id="cnt-signals"></span>
         </div>
-        <dl class="sum-grid" id="kpis"></dl>
+        <div class="col-list" id="list-signals"><p class="p-empty">Loading</p></div>
       </section>
-
-      <section class="t-hold" aria-labelledby="h-hold">
-        <div class="sec-head">
-          <h2 class="sec-title" id="h-hold">Holdings <span class="num muted" id="pos-count"></span></h2>
-          <p class="sec-sub">Every token the agent holds now, newest buy first. Results use the HYPE price now.</p>
+      <section class="col" id="col-trending" data-col="trending" role="tabpanel" aria-labelledby="h-col-trending">
+        <div class="col-head" id="col-head-trending" title="Launches of the last 24 hours with a live market cap at least 1.05x the market cap at the call (else at the scan) and at most 30% under their highest multiple, highest multiple first. Any scanned launch can show here, also one that did not pass.">
+          <div class="col-head-text">
+            <h2 class="col-title" id="h-col-trending">Trending</h2>
+            <p class="col-sub" id="col-sub-trending">Up since the scan and still near the high.</p>
+          </div>
+          <span class="col-count num" id="cnt-trending"></span>
         </div>
-        <div class="hold-grid" id="positions"><p class="p-empty">Loading</p></div>
+        <div class="col-list" id="list-trending"><p class="p-empty">Loading</p></div>
       </section>
-
-      <div class="t-grid two t-hold-more">
-        <section class="panel t-closed" aria-labelledby="h-closed">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-closed">Closed trades</h2>
-              <p class="p-sub">Sold positions, newest first, with what they made or lost.</p>
-            </div>
-            <span class="p-count num" id="closed-count"></span>
+      <section class="col" id="col-safe" data-col="safe" role="tabpanel" aria-labelledby="h-col-safe">
+        <div class="col-head" id="col-head-safe" title="Passed on chain, builder check ok with a score of 70 or more, confirmed by the project itself (its repo or website names the token), and not flagged or removed on the Builders List.">
+          <div class="col-head-text">
+            <h2 class="col-title" id="h-col-safe">Safe</h2>
+            <p class="col-sub" id="col-sub-safe">Confirmed builders with a score of 70+.</p>
           </div>
-          <div class="t-list" id="closed"></div>
-        </section>
-
-        <section class="panel lite t-trades" aria-labelledby="h-trades">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-trades">Every buy and sell</h2>
-              <p class="p-sub">Each transaction of the agent, newest first.</p>
-            </div>
-            <span class="p-count num" id="trades-count"></span>
-          </div>
-          <div class="chart-box p-body is-empty" id="pnl-chart"></div>
-          <div class="t-list t-scroll" id="trades"></div>
-        </section>
-      </div>
-    </section>
-
-    <!-- Signals: the latest signals as cards -->
-    <section class="tab-panel" id="tab-signals" data-tab-panel="signals" role="tabpanel" aria-labelledby="mtab-signals" hidden>
-      <section class="panel m-signals" aria-labelledby="h-msig">
-        <div class="p-head">
-          <div>
-            <h2 class="p-label" id="h-msig">Latest signals</h2>
-            <p class="p-sub">On-chain passes with a GitHub builder and no red flag, newest first.</p>
-          </div>
-          <span class="p-count num" id="msig-count"></span>
+          <span class="col-count num" id="cnt-safe"></span>
         </div>
-        <div class="sg-list" id="msig-list"><p class="p-empty">Loading</p></div>
-        <div class="sg-pass-box hidden" id="msig-pass-box">
-          <h3 class="p-mini sg-pass-head" id="msig-pass-head">Passed on chain, no GitHub builder: not bought</h3>
-          <div class="sg-list" id="msig-pass"></div>
-        </div>
-        <p class="p-more"><a href="/signals">All signals and every scanned launch</a></p>
+        <div class="col-list" id="list-safe"><p class="p-empty">Loading</p></div>
       </section>
-    </section>
-
-    <!-- Hyperliquid perps: calls on the largest perps, the perps account, outcomes, liquidations, whales, the backtest -->
-    <section class="tab-panel" id="tab-perps" data-tab-panel="perps" role="tabpanel" aria-labelledby="mtab-perps" hidden>
-      <section class="panel lite pp-intro" aria-labelledby="h-perps">
-        <div class="p-head">
-          <div>
-            <h2 class="p-label" id="h-perps">Hyperliquid perps</h2>
-            <p class="p-sub">Every hour Elyscope scores the 30 largest perpetual futures on Hyperliquid: trading activity against its daily average, funding and the 24 hour move. A high score with a clear direction becomes a long or short call, posted here and in the Telegram bot. A separate perps account trades only the calls that held up in the backtest: $10 margin at 3x, with the stop loss and take profit placed on Hyperliquid right after the entry. Its results are kept apart from the Elysium agent.</p>
+      <section class="col" id="col-perps" data-col="perps" role="tabpanel" aria-labelledby="h-col-perps">
+        <div class="col-head" id="col-head-perps" title="Every hour Elyscope scores the 30 largest perpetual futures on Hyperliquid. A high score with a clear direction becomes a call. Calls of the last 24 hours first, then finished calls with their result.">
+          <div class="col-head-text">
+            <h2 class="col-title" id="h-col-perps">Hyperliquid perps</h2>
+            <p class="col-sub" id="col-sub-perps">Long and short calls on the largest perps.</p>
           </div>
+          <span class="col-count num" id="cnt-perps"></span>
         </div>
-        <p class="t-note" id="pp-mode"></p>
+        <div class="col-list" id="list-perps"><p class="p-empty">Loading</p></div>
       </section>
+    </div>
 
-      <div class="t-grid two">
-        <section class="panel lite" aria-labelledby="h-pp-open">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-pp-open">Open calls</h2>
-              <p class="p-sub">Calls of the last 24 hours, with the move since the call in the direction of the call.</p>
+    <section class="more-area" aria-labelledby="h-more">
+      <h2 class="more-title" id="h-more">More from the agent</h2>
+
+      <details class="more" id="sec-holdings" data-sec="holdings">
+        <summary><span class="more-name">Holdings and trades</span> <span class="m-count num" id="m-count-holdings"></span><span class="more-sub">What the agent holds now, closed trades and every buy and sell</span></summary>
+        <div class="more-body">
+          <section class="t-sum" aria-labelledby="h-sum">
+            <h2 class="sr-only" id="h-sum">Summary</h2>
+            <div class="sum-main" id="sum-main">
+              <p class="sum-label">Open trades</p>
+              <p class="sum-big num tone-muted">Loading</p>
             </div>
-            <span class="p-count num" id="pp-open-count"></span>
-          </div>
-          <div class="sg-list" id="pp-open"><p class="p-empty">Loading</p></div>
-        </section>
-
-        <section class="panel lite" aria-labelledby="h-pp-acc">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-pp-acc">Perps account</h2>
-              <p class="p-sub">Positions of the perps account, live or simulated, with fees and funding. Not part of the Elysium agent wallet or the weekly settlement.</p>
-            </div>
-          </div>
-          <div class="p-body" id="pp-account"><p class="p-empty">Loading</p></div>
-        </section>
-      </div>
-
-      <section class="panel lite" aria-labelledby="h-pp-past">
-        <div class="p-head">
-          <div>
-            <h2 class="p-label" id="h-pp-past">Past calls and the record</h2>
-            <p class="p-sub">Every finished call: the move after 1, 4 and 24 hours, the best and the worst move within 24 hours, and whether it reached +5%. Moves are in the direction of the call.</p>
-          </div>
-        </div>
-        <dl class="facts compact p-body" id="pp-record"></dl>
-        <div class="pp-table-box">
-          <table class="pp-table">
-            <thead>
-              <tr>
-                <th scope="col">Call</th>
-                <th scope="col">Called</th>
-                <th scope="col" class="r">Entry</th>
-                <th scope="col" class="r">+1 h</th>
-                <th scope="col" class="r">+4 h</th>
-                <th scope="col" class="r">+24 h</th>
-                <th scope="col" class="r">Best</th>
-                <th scope="col" class="r">Worst</th>
-                <th scope="col" class="r">Hit</th>
-              </tr>
-            </thead>
-            <tbody id="pp-past"></tbody>
-          </table>
-        </div>
-      </section>
-
-      <div class="t-grid two">
-        <section class="panel lite" aria-labelledby="h-pp-liq">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-pp-liq">Liquidations</h2>
-              <p class="p-sub">Long and short positions forced closed on Binance, Bybit and OKX for the scored coins. <span id="pp-liq-src"></span></p>
-            </div>
-          </div>
-          <div class="p-body" id="pp-liqs"></div>
-        </section>
-
-        <section class="panel lite" aria-labelledby="h-pp-whales">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-pp-whales">Whales near liquidation</h2>
-              <p class="p-sub">Large positions of the biggest Hyperliquid accounts that are within 5% of their liquidation price.</p>
-            </div>
-          </div>
-          <div class="t-list" id="pp-whales"></div>
-        </section>
-      </div>
-
-      <section class="panel lite" aria-labelledby="h-pp-maps">
-        <div class="p-head">
-          <div>
-            <h2 class="p-label" id="h-pp-maps">Hyperliquid liquidation map</h2>
-            <p class="p-sub">Where the real open positions of the biggest Hyperliquid accounts get liquidated, in 1% steps up to 25% below (longs) and above (shorts) the price. From their actual positions, not a model. <span id="pp-tracked"></span></p>
-          </div>
-        </div>
-        <div class="pp-maps p-body" id="pp-maps"></div>
-      </section>
-
-      <section class="panel lite" aria-labelledby="h-pp-bt">
-        <div class="p-head">
-          <div>
-            <h2 class="p-label" id="h-pp-bt">Backtest</h2>
-            <p class="p-sub">Which calls are posted and traded, and why. A call group is used only when its average move after 24 hours beat random entries and its trade result stayed above zero in both halves of the period.</p>
-          </div>
-        </div>
-        <div class="p-body" id="pp-bt"></div>
-        <p class="t-note">The liquidations, the liquidation map and the whale positions are recorded with every call and every scored hour, but they are not part of the score yet: there is no history of them to test on. They stay information until enough of it is recorded. Hit +5% rises with volatility alone, so the average move and the trade result decide, not the hit rate. Not financial advice. Public testing.</p>
-      </section>
-    </section>
-
-    <!-- Feed: the launch pulse and every scanned launch -->
-    <section class="tab-panel" id="tab-feed" data-tab-panel="feed" role="tabpanel" aria-labelledby="mtab-feed" hidden>
-      <section class="panel t-pulse lite" aria-labelledby="h-pulse">
-        <div class="t-pulse-top">
-          <div>
-            <h2 class="p-label" id="h-pulse"><i class="heat" id="pulse-dot"></i>Launch pulse</h2>
-            <p class="t-pulse-main"><span class="t-big num" id="pulse-1h">unknown</span><span class="muted">new launches in the last hour</span><span class="t-heat" id="pulse-heat"></span></p>
-          </div>
-          <dl class="t-pulse-facts" id="pulse-facts"></dl>
-        </div>
-        <div class="t-bars" id="pulse-bars"></div>
-      </section>
-
-      <section class="panel t-feed lite" id="feed-panel" aria-labelledby="h-feed">
-        <div class="p-head">
-          <div>
-            <h2 class="p-label" id="h-feed">Launch feed</h2>
-            <p class="p-sub">Every new launch the scanner checked on Elysium (Montra) and Hyperliquid, newest launch first. Hyperliquid is signals only.</p>
-          </div>
-          <span class="p-count num" id="feed-count"></span>
-        </div>
-        <dl class="t-head-counts feed-counts" id="head-counts"></dl>
-        <div class="feed-body" id="feed-body">
-          <div class="t-tools">
-            <div class="t-tabs" role="tablist" aria-label="Which launches">
-              <button type="button" role="tab" class="t-tab" data-tab="all" aria-selected="true">All</button>
-              <button type="button" role="tab" class="t-tab" data-tab="signal" aria-selected="false">Signals</button>
-              <button type="button" role="tab" class="t-tab" data-tab="pass" aria-selected="false">Passed</button>
-              <button type="button" role="tab" class="t-tab" data-tab="refused" aria-selected="false">Refused</button>
-              <button type="button" role="tab" class="t-tab" data-tab="skip" aria-selected="false">Skipped</button>
-            </div>
-            <div class="t-tabs t-chains" role="group" aria-label="Which chain">
-              <button type="button" class="t-tab" data-chain="all" aria-pressed="true">All chains</button>
-              <button type="button" class="t-tab" data-chain="elysium" aria-pressed="false">Elysium</button>
-              <button type="button" class="t-tab" data-chain="hyperliquid" aria-pressed="false" title="HyperEVM and HyperCore spot. Signal only, the agent does not trade these.">Hyperliquid</button>
-            </div>
-            <input class="t-search" id="feed-search" type="search" placeholder="Search name, ticker or address" aria-label="Search the launch feed" autocomplete="off" spellcheck="false">
-          </div>
-          <p class="t-note" id="feed-note"></p>
-          <div class="t-table-box">
-            <table class="t-table" id="feed-table">
-              <thead>
-                <tr>
-                  <th scope="col">Token</th>
-                  <th scope="col">Age</th>
-                  <th scope="col" class="r" title="Market cap when Elyscope scanned it">MCap at scan</th>
-                  <th scope="col" class="r" title="Market cap now, refreshed about every minute">MCap now</th>
-                  <th scope="col" class="r" title="Market cap now over the market cap at the Elyscope call, or at the scan if there was no call">x</th>
-                  <th scope="col" class="r">Score</th>
-                  <th scope="col">Builder</th>
-                  <th scope="col">Status</th>
-                  <th scope="col" class="r">Links</th>
-                </tr>
-              </thead>
-              <tbody id="feed"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-    </section>
-
-    <!-- Decisions: what the agent did last and the journal, side by side on a wide screen -->
-    <section class="tab-panel" id="tab-decisions" data-tab-panel="decisions" role="tabpanel" aria-labelledby="mtab-decisions" hidden>
-      <div class="t-grid two">
-        <div class="t-side">
-          <section class="panel lite m-act" aria-labelledby="h-act">
-            <div class="p-head">
-              <div>
-                <h2 class="p-label" id="h-act">Latest decisions</h2>
-                <p class="p-sub">What the agent did last, with the reason. The scanner is summed up in one line.</p>
-              </div>
-            </div>
-            <div class="t-list" id="activity"></div>
+            <dl class="sum-grid" id="kpis"></dl>
           </section>
 
-          <section class="panel lite" aria-labelledby="h-topw">
+          <section class="t-hold" aria-labelledby="h-hold">
+            <div class="sec-head">
+              <h2 class="sec-title" id="h-hold">Holdings <span class="num muted" id="pos-count"></span></h2>
+              <p class="sec-sub">Every token the agent holds now, newest buy first. Results use the HYPE price now.</p>
+            </div>
+            <div class="hold-grid" id="positions"><p class="p-empty">Loading</p></div>
+          </section>
+
+          <div class="t-grid two t-hold-more">
+            <section class="panel t-closed" aria-labelledby="h-closed">
+              <div class="p-head">
+                <div>
+                  <h2 class="p-label" id="h-closed">Closed trades</h2>
+                  <p class="p-sub">Sold positions, newest first, with what they made or lost.</p>
+                </div>
+                <span class="p-count num" id="closed-count"></span>
+              </div>
+              <div class="t-list" id="closed"></div>
+            </section>
+
+            <section class="panel lite t-trades" aria-labelledby="h-trades">
+              <div class="p-head">
+                <div>
+                  <h2 class="p-label" id="h-trades">Every buy and sell</h2>
+                  <p class="p-sub">Each transaction of the agent, newest first.</p>
+                </div>
+                <span class="p-count num" id="trades-count"></span>
+              </div>
+              <div class="chart-box p-body is-empty" id="pnl-chart"></div>
+              <div class="t-list t-scroll" id="trades"></div>
+            </section>
+          </div>
+        </div>
+      </details>
+
+      <details class="more" id="sec-feed" data-sec="feed">
+        <summary><span class="more-name">Launch feed</span><span class="more-sub">Every launch the scanner checked, with the launch pulse</span></summary>
+        <div class="more-body">
+          <section class="panel t-pulse lite" aria-labelledby="h-pulse">
+            <div class="t-pulse-top">
+              <div>
+                <h2 class="p-label" id="h-pulse"><i class="heat" id="pulse-dot"></i>Launch pulse</h2>
+                <p class="t-pulse-main"><span class="t-big num" id="pulse-1h">unknown</span><span class="muted">new launches in the last hour</span><span class="t-heat" id="pulse-heat"></span></p>
+              </div>
+              <dl class="t-pulse-facts" id="pulse-facts"></dl>
+            </div>
+            <div class="t-bars" id="pulse-bars"></div>
+          </section>
+
+          <section class="panel t-feed lite" id="feed-panel" aria-labelledby="h-feed">
             <div class="p-head">
               <div>
-                <h2 class="p-label" id="h-topw">Top wallets</h2>
-                <p class="p-sub" id="topw-sub">Montra wallets with the best record over 7 days: realized profit, win rate, early 3x entries. Creators, snipers and bots left out.</p>
+                <h2 class="p-label" id="h-feed">Launch feed</h2>
+                <p class="p-sub">Every new launch the scanner checked on Elysium (Montra) and Hyperliquid, newest launch first. Hyperliquid is signals only.</p>
               </div>
-              <span class="p-count num" id="topw-count"></span>
+              <span class="p-count num" id="feed-count"></span>
             </div>
-            <div class="t-list" id="top-wallets"></div>
+            <dl class="t-head-counts feed-counts" id="head-counts"></dl>
+            <div class="feed-body" id="feed-body">
+              <div class="t-tools">
+                <div class="t-tabs" role="tablist" aria-label="Which launches">
+                  <button type="button" role="tab" class="t-tab" data-tab="all" aria-selected="true">All</button>
+                  <button type="button" role="tab" class="t-tab" data-tab="signal" aria-selected="false">Signals</button>
+                  <button type="button" role="tab" class="t-tab" data-tab="pass" aria-selected="false">Passed</button>
+                  <button type="button" role="tab" class="t-tab" data-tab="refused" aria-selected="false">Refused</button>
+                  <button type="button" role="tab" class="t-tab" data-tab="skip" aria-selected="false">Skipped</button>
+                </div>
+                <div class="t-tabs t-chains" role="group" aria-label="Which chain">
+                  <button type="button" class="t-tab" data-chain="all" aria-pressed="true">All chains</button>
+                  <button type="button" class="t-tab" data-chain="elysium" aria-pressed="false">Elysium</button>
+                  <button type="button" class="t-tab" data-chain="hyperliquid" aria-pressed="false" title="HyperEVM and HyperCore spot. Signal only, the agent does not trade these.">Hyperliquid</button>
+                </div>
+                <input class="t-search" id="feed-search" type="search" placeholder="Search name, ticker or address" aria-label="Search the launch feed" autocomplete="off" spellcheck="false">
+              </div>
+              <p class="t-note" id="feed-note"></p>
+              <div class="t-table-box">
+                <table class="t-table" id="feed-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Token</th>
+                      <th scope="col">Age</th>
+                      <th scope="col" class="r" title="Market cap when Elyscope scanned it">MCap at scan</th>
+                      <th scope="col" class="r" title="Market cap now, refreshed about every minute">MCap now</th>
+                      <th scope="col" class="r" title="Market cap now over the market cap at the Elyscope call, or at the scan if there was no call">x</th>
+                      <th scope="col" class="r">Score</th>
+                      <th scope="col">Builder</th>
+                      <th scope="col">Status</th>
+                      <th scope="col" class="r">Links</th>
+                    </tr>
+                  </thead>
+                  <tbody id="feed"></tbody>
+                </table>
+              </div>
+            </div>
           </section>
         </div>
+      </details>
 
-        <section class="panel lite t-journal" aria-labelledby="h-journal">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-journal">Agent journal</h2>
-              <p class="p-sub">One line per buy attempt and per exit, with the reason. Only a sent buy reads Bought.</p>
+      <details class="more" id="sec-perps" data-sec="perps">
+        <summary><span class="more-name">Perps account and record</span><span class="more-sub">The perps account, past calls, liquidations, whales and the backtest</span></summary>
+        <div class="more-body">
+          <section class="panel lite pp-intro" aria-labelledby="h-perps">
+            <div class="p-head">
+              <div>
+                <h2 class="p-label" id="h-perps">Hyperliquid perps</h2>
+                <p class="p-sub">Every hour Elyscope scores the 30 largest perpetual futures on Hyperliquid: trading activity against its daily average, funding and the 24 hour move. A high score with a clear direction becomes a long or short call, posted here and in the Telegram bot. A separate perps account trades only the calls that held up in the backtest: $10 margin at 3x, with the stop loss and take profit placed on Hyperliquid right after the entry. Its results are kept apart from the Elysium agent.</p>
+              </div>
             </div>
-          </div>
-          <div class="t-list t-scroll" id="decisions"></div>
-        </section>
-      </div>
-    </section>
+            <p class="t-note" id="pp-mode"></p>
+          </section>
 
-    <!-- Builders: the builders that passed every check -->
-    <section class="tab-panel" id="tab-builders" data-tab-panel="builders" role="tabpanel" aria-labelledby="mtab-builders" hidden>
-      <section class="panel lite t-builders" aria-labelledby="h-builders">
-        <div class="p-head">
-          <div>
-            <h2 class="p-label" id="h-builders">Builders List</h2>
-            <p class="p-sub">Passed every check, with a real builder on GitHub.</p>
+          <div class="t-grid one">
+            <section class="panel lite" aria-labelledby="h-pp-acc">
+              <div class="p-head">
+                <div>
+                  <h2 class="p-label" id="h-pp-acc">Perps account</h2>
+                  <p class="p-sub">Positions of the perps account, live or simulated, with fees and funding. Not part of the Elysium agent wallet or the weekly settlement.</p>
+                </div>
+              </div>
+              <div class="p-body" id="pp-account"><p class="p-empty">Loading</p></div>
+            </section>
           </div>
-          <span class="p-count num" id="builders-count"></span>
+
+          <section class="panel lite" aria-labelledby="h-pp-past">
+            <div class="p-head">
+              <div>
+                <h2 class="p-label" id="h-pp-past">Past calls and the record</h2>
+                <p class="p-sub">Every finished call: the move after 1, 4 and 24 hours, the best and the worst move within 24 hours, and whether it reached +5%. Moves are in the direction of the call.</p>
+              </div>
+            </div>
+            <dl class="facts compact p-body" id="pp-record"></dl>
+            <div class="pp-table-box">
+              <table class="pp-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Call</th>
+                    <th scope="col">Called</th>
+                    <th scope="col" class="r">Entry</th>
+                    <th scope="col" class="r">+1 h</th>
+                    <th scope="col" class="r">+4 h</th>
+                    <th scope="col" class="r">+24 h</th>
+                    <th scope="col" class="r">Best</th>
+                    <th scope="col" class="r">Worst</th>
+                    <th scope="col" class="r">Hit</th>
+                  </tr>
+                </thead>
+                <tbody id="pp-past"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <div class="t-grid two">
+            <section class="panel lite" aria-labelledby="h-pp-liq">
+              <div class="p-head">
+                <div>
+                  <h2 class="p-label" id="h-pp-liq">Liquidations</h2>
+                  <p class="p-sub">Long and short positions forced closed on Binance, Bybit and OKX for the scored coins. <span id="pp-liq-src"></span></p>
+                </div>
+              </div>
+              <div class="p-body" id="pp-liqs"></div>
+            </section>
+
+            <section class="panel lite" aria-labelledby="h-pp-whales">
+              <div class="p-head">
+                <div>
+                  <h2 class="p-label" id="h-pp-whales">Whales near liquidation</h2>
+                  <p class="p-sub">Large positions of the biggest Hyperliquid accounts that are within 5% of their liquidation price.</p>
+                </div>
+              </div>
+              <div class="t-list" id="pp-whales"></div>
+            </section>
+          </div>
+
+          <section class="panel lite" aria-labelledby="h-pp-maps">
+            <div class="p-head">
+              <div>
+                <h2 class="p-label" id="h-pp-maps">Hyperliquid liquidation map</h2>
+                <p class="p-sub">Where the real open positions of the biggest Hyperliquid accounts get liquidated, in 1% steps up to 25% below (longs) and above (shorts) the price. From their actual positions, not a model. <span id="pp-tracked"></span></p>
+              </div>
+            </div>
+            <div class="pp-maps p-body" id="pp-maps"></div>
+          </section>
+
+          <section class="panel lite" aria-labelledby="h-pp-bt">
+            <div class="p-head">
+              <div>
+                <h2 class="p-label" id="h-pp-bt">Backtest</h2>
+                <p class="p-sub">Which calls are posted and traded, and why. A call group is used only when its average move after 24 hours beat random entries and its trade result stayed above zero in both halves of the period.</p>
+              </div>
+            </div>
+            <div class="p-body" id="pp-bt"></div>
+            <p class="t-note">The liquidations, the liquidation map and the whale positions are recorded with every call and every scored hour, but they are not part of the score yet: there is no history of them to test on. They stay information until enough of it is recorded. Hit +5% rises with volatility alone, so the average move and the trade result decide, not the hit rate. Not financial advice. Public testing.</p>
+          </section>
         </div>
-        <dl class="t-head-counts feed-counts" id="builders-counts"></dl>
-        <div class="t-list t-bgrid" id="builders"></div>
-        <p class="p-more"><a href="/builders">Open the full Builders List</a>, with every check, the repo and the history of each builder.</p>
-      </section>
-    </section>
+      </details>
 
-    <!-- Wallet and rules: the agent wallet, its rules, capital, settlements, burns and contracts -->
-    <section class="tab-panel" id="tab-wallet" data-tab-panel="wallet" role="tabpanel" aria-labelledby="mtab-wallet" hidden>
-      <div class="t-wgrid">
-        <section class="panel lite m-wallet" aria-labelledby="h-wallet">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-wallet">Agent wallet and rules</h2>
-              <p class="p-sub">The public wallet the agent trades from, and how it buys and sells.</p>
+      <details class="more" id="sec-decisions" data-sec="decisions">
+        <summary><span class="more-name">Decisions and journal</span><span class="more-sub">What the agent did last and why, and the top wallets</span></summary>
+        <div class="more-body">
+          <div class="t-grid two">
+            <div class="t-side">
+              <section class="panel lite m-act" aria-labelledby="h-act">
+                <div class="p-head">
+                  <div>
+                    <h2 class="p-label" id="h-act">Latest decisions</h2>
+                    <p class="p-sub">What the agent did last, with the reason. The scanner is summed up in one line.</p>
+                  </div>
+                </div>
+                <div class="t-list" id="activity"></div>
+              </section>
+
+              <section class="panel lite" aria-labelledby="h-topw">
+                <div class="p-head">
+                  <div>
+                    <h2 class="p-label" id="h-topw">Top wallets</h2>
+                    <p class="p-sub" id="topw-sub">Montra wallets with the best record over 7 days: realized profit, win rate, early 3x entries. Creators, snipers and bots left out.</p>
+                  </div>
+                  <span class="p-count num" id="topw-count"></span>
+                </div>
+                <div class="t-list" id="top-wallets"></div>
+              </section>
             </div>
+
+            <section class="panel lite t-journal" aria-labelledby="h-journal">
+              <div class="p-head">
+                <div>
+                  <h2 class="p-label" id="h-journal">Agent journal</h2>
+                  <p class="p-sub">One line per buy attempt and per exit, with the reason. Only a sent buy reads Bought.</p>
+                </div>
+              </div>
+              <div class="t-list t-scroll" id="decisions"></div>
+            </section>
           </div>
-          <div class="p-body">
-            <div class="t-addr">
-              <span class="wallet-addr" id="agent-addr">unknown</span>
-              <button class="copy" id="copy-addr" type="button">Copy</button>
-              <a id="agent-explorer" class="hidden" target="_blank" rel="noopener noreferrer">Explorer</a>
+        </div>
+      </details>
+
+      <details class="more" id="sec-builders" data-sec="builders">
+        <summary><span class="more-name">Builders List</span> <span class="m-count num" id="m-count-builders"></span><span class="more-sub">Builders that passed every check</span></summary>
+        <div class="more-body">
+          <section class="panel lite t-builders" aria-labelledby="h-builders">
+            <div class="p-head">
+              <div>
+                <h2 class="p-label" id="h-builders">Builders List</h2>
+                <p class="p-sub">Passed every check, with a real builder on GitHub.</p>
+              </div>
+              <span class="p-count num" id="builders-count"></span>
             </div>
-            <div id="limits"></div>
+            <dl class="t-head-counts feed-counts" id="builders-counts"></dl>
+            <div class="t-list t-bgrid" id="builders"></div>
+            <p class="p-more"><a href="/builders">Open the full Builders List</a>, with every check, the repo and the history of each builder.</p>
+          </section>
+        </div>
+      </details>
+
+      <details class="more" id="sec-wallet" data-sec="wallet">
+        <summary><span class="more-name">Wallet and rules</span><span class="more-sub">The agent wallet, its rules, capital, settlements, burns and contracts</span></summary>
+        <div class="more-body">
+          <div class="t-wgrid">
+            <section class="panel lite m-wallet" aria-labelledby="h-wallet">
+              <div class="p-head">
+                <div>
+                  <h2 class="p-label" id="h-wallet">Agent wallet and rules</h2>
+                  <p class="p-sub">The public wallet the agent trades from, and how it buys and sells.</p>
+                </div>
+              </div>
+              <div class="p-body">
+                <div class="t-addr">
+                  <span class="wallet-addr" id="agent-addr">unknown</span>
+                  <button class="copy" id="copy-addr" type="button">Copy</button>
+                  <a id="agent-explorer" class="hidden" target="_blank" rel="noopener noreferrer">Explorer</a>
+                </div>
+                <div id="limits"></div>
+              </div>
+            </section>
+
+            <section class="panel lite" aria-labelledby="h-capital">
+              <div class="p-head"><h2 class="p-label" id="h-capital">Capital</h2></div>
+              <dl class="facts p-body" id="capital"></dl>
+            </section>
+
+            <section class="panel lite" aria-labelledby="h-settle">
+              <div class="p-head">
+                <div>
+                  <h2 class="p-label" id="h-settle">Weekly settlements</h2>
+                  <p class="p-sub">Profit above the last high is split every week.</p>
+                </div>
+              </div>
+              <div class="t-list" id="settlements"></div>
+            </section>
+
+            <section class="panel lite" aria-labelledby="h-burns">
+              <div class="p-head">
+                <div>
+                  <h2 class="p-label" id="h-burns">Buyback and burn</h2>
+                  <p class="p-sub">$ESCOPE bought back with fees and profit, then burned.</p>
+                </div>
+                <span class="p-count num" id="burn-total"></span>
+              </div>
+              <div class="t-list" id="burns"></div>
+            </section>
+
+            <section class="panel lite" aria-labelledby="h-addresses">
+              <div class="p-head"><h2 class="p-label" id="h-addresses">Wallets and contracts</h2></div>
+              <dl class="facts wide p-body" id="addresses"></dl>
+            </section>
           </div>
-        </section>
+        </div>
+      </details>
 
-        <section class="panel lite" aria-labelledby="h-capital">
-          <div class="p-head"><h2 class="p-label" id="h-capital">Capital</h2></div>
-          <dl class="facts p-body" id="capital"></dl>
-        </section>
-
-        <section class="panel lite" aria-labelledby="h-settle">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-settle">Weekly settlements</h2>
-              <p class="p-sub">Profit above the last high is split every week.</p>
-            </div>
+      <details class="more" id="sec-about" data-sec="about">
+        <summary><span class="more-name">How this page works</span><span class="more-sub">What each column and number means</span></summary>
+        <div class="more-body">
+          <div class="panel t-about lite">
+            <p>The four columns. Signals: every launch that passed the on-chain checks with a GitHub builder and no red flag, newest first. Trending: launches of the last 24 hours that are up at least 1.05x since the call (else since the scan) and at most 30% under their highest multiple, ranked by that multiple; a launch without a live market cap is never ranked. Safe: signals whose builder scored 70 or more and was confirmed by the project itself, never a flagged or removed builder. Hyperliquid perps: the long and short calls on the largest Hyperliquid perps, marked signal only or traded. The x on a card is the market cap now over the market cap at the call, or at the scan when there was no call.</p>
+            <p>Holdings shows every token the agent holds right now. "Bought at" is the market cap when Elyscope posted the call for that token, "Now" is the market cap read from Montra about every minute, and the x next to it is how far the token moved since the call. "Invested" is what the buy cost, "Worth now" is what the pool would pay for the tokens right now, and the result is worth now plus anything already sold, less what went in. When the pool gives no price for a moment, the value is estimated from the market cap and marked "about". The bar shows how far the price is from the 3x take-profit. Dollar amounts use the HYPE price now. Numbers that are not known show as unknown, never as zero.</p>
+            <p>The agent buys only tokens with a verified real builder (score 70+, repo matches the project, account 30+ days): fresh on-chain passes with a confirmed GitHub builder, $10 each, never without GitHub, never a weak, flagged or removed builder and never with a builder red flag, and only passes at most 5 minutes old. It holds at most 10 open positions at a time with no daily limit on buys. A position open longer than 3 days without reaching 3x is parked: it no longer takes a slot, still waits for 3x and is never sold at a loss. The call is posted before each buy.</p>
+            <p>Exits: it never sells at a loss. At 3x it sells enough to take out the initial + 10% and keeps the rest as a moonbag. There is no stop loss, no trailing stop, no time stop and no liquidity break exit. Exits before 7 Dec 2026 13:12 UTC followed the older rules: a stop loss at -35%, a trailing stop and a liquidity break exit.</p>
+            <p>The launch feed shows the latest 100 launches the scanner looked at, newest launch first. A launch becomes a signal when it passes the on-chain checks and the GitHub check finds a builder with no red flag.</p>
           </div>
-          <div class="t-list" id="settlements"></div>
-        </section>
-
-        <section class="panel lite" aria-labelledby="h-burns">
-          <div class="p-head">
-            <div>
-              <h2 class="p-label" id="h-burns">Buyback and burn</h2>
-              <p class="p-sub">$ESCOPE bought back with fees and profit, then burned.</p>
-            </div>
-            <span class="p-count num" id="burn-total"></span>
-          </div>
-          <div class="t-list" id="burns"></div>
-        </section>
-
-        <section class="panel lite" aria-labelledby="h-addresses">
-          <div class="p-head"><h2 class="p-label" id="h-addresses">Wallets and contracts</h2></div>
-          <dl class="facts wide p-body" id="addresses"></dl>
-        </section>
-      </div>
-    </section>
-
-    <section class="panel t-about lite" data-m="holdings feed wallet" aria-labelledby="h-about">
-      <h2 class="p-label" id="h-about">How this page works</h2>
-      <p>Holdings shows every token the agent holds right now. "Bought at" is the market cap when Elyscope posted the call for that token, "Now" is the market cap read from Montra about every minute, and the x next to it is how far the token moved since the call. "Invested" is what the buy cost, "Worth now" is what the pool would pay for the tokens right now, and the result is worth now plus anything already sold, less what went in. When the pool gives no price for a moment, the value is estimated from the market cap and marked "about". The bar shows how far the price is from the 3x take-profit. Dollar amounts use the HYPE price now. Numbers that are not known show as unknown, never as zero.</p>
-      <p>The agent buys only tokens with a verified real builder (score 70+, repo matches the project, account 30+ days): fresh on-chain passes with a confirmed GitHub builder, $10 each, never without GitHub, never a weak, flagged or removed builder and never with a builder red flag, and only passes at most 5 minutes old. It holds at most 10 open positions at a time with no daily limit on buys. A position open longer than 3 days without reaching 3x is parked: it no longer takes a slot, still waits for 3x and is never sold at a loss. The call is posted before each buy.</p>
-      <p>Exits: it never sells at a loss. At 3x it sells enough to take out the initial + 10% and keeps the rest as a moonbag. There is no stop loss, no trailing stop, no time stop and no liquidity break exit. Exits before 7 Dec 2026 13:12 UTC followed the older rules: a stop loss at -35%, a trailing stop and a liquidity break exit.</p>
-      <p>The launch feed shows the latest 100 launches the scanner looked at, newest launch first. A launch becomes a signal when it passes the on-chain checks and the GitHub check finds a builder with no red flag.</p>
+        </div>
+      </details>
     </section>
   </main>
 

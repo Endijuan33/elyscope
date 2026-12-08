@@ -1,5 +1,5 @@
 /**
- * The terminal's "Hyperliquid perps" tab: the tab and its panel, the script
+ * The terminal's Hyperliquid perps column and its "Perps account and record" section, the script
  * served under the strict CSP, /perps.json with unknown for what is not
  * known, the docs page in the nav, and the visitor rules (no data links, no
  * internal terms, no em or en dashes, the disclaimer).
@@ -33,19 +33,24 @@ function get(port: number, path: string): Promise<{ status: number; type: string
   });
 }
 
-describe('terminal perps tab', () => {
+describe('terminal perps column and section', () => {
   const html = read(join(PUB, 'terminal.html'));
   const js = read(join(PUB, 'perps.js'));
   const term = read(join(PUB, 'terminal.js'));
 
-  it('has the tab, its panel and loads perps.js before terminal.js', () => {
-    expect(html).toContain('id="mtab-perps" data-mtab="perps"');
-    expect(html).toContain('id="tab-perps" data-tab-panel="perps"');
+  it('has the column, its phone tab, the section and loads perps.js before terminal.js', () => {
+    expect(html).toContain('id="ctab-perps" data-col="perps"');
+    expect(html).toContain('id="col-perps" data-col="perps"');
+    expect(html).toContain('id="list-perps"');
+    expect(html).toContain('<details class="more" id="sec-perps" data-sec="perps">');
     expect(html).toContain('<h2 class="p-label" id="h-perps">Hyperliquid perps</h2>');
     expect(html.indexOf('/perps.js')).toBeGreaterThan(-1);
     expect(html.indexOf('/perps.js')).toBeLessThan(html.indexOf('/terminal.js'));
-    expect(term).toMatch(/const TABS = \[[^\]]*'perps'/);
-    expect(term).toContain("perps: ['perps']");
+    expect(term).toMatch(/const COLS = \[[^\]]*'perps'/);
+    expect(term).toContain("load('/perps.json'");
+    // Signal only and traded calls are told apart on every card.
+    expect(term).toContain("'Signal only'");
+    expect(term).toContain("'Traded'");
   });
 
   it('follows the visitor rules: no data links, no internal terms, no dashes, the disclaimer', () => {

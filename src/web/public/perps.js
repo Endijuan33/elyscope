@@ -1,8 +1,9 @@
 /*
- * The "Hyperliquid perps" tab of the terminal: open calls, the perps account
+ * The "Perps account and record" section of the terminal: the perps account
  * (live or simulated, kept apart from the Elysium agent), past calls with
  * their outcomes, liquidations and whale positions, and the backtest. The
- * terminal loads the data while the tab is open and calls ElyPerps.render.
+ * calls themselves are a column of the terminal (terminal.js), which loads
+ * the data and calls ElyPerps.render; px, move and sideTag are shared with it.
  * Unknown stays "unknown", never 0.
  */
 'use strict';
@@ -85,6 +86,7 @@
   }
 
   function renderOpenCalls(d) {
+    if (!$('pp-open')) return;
     const box = E.clear($('pp-open'));
     const list = d.openCalls || [];
     $('pp-open-count').textContent = list.length ? String(list.length) : '';
@@ -315,9 +317,7 @@
     renderPast(d);
     renderMarket(d);
     renderBacktest(d);
-    const c = $('m-count-perps');
-    if (c) c.textContent = (d.openCalls || []).length ? String(d.openCalls.length) : '';
   }
 
-  window.ElyPerps = { render };
+  window.ElyPerps = { render, px, move, sideTag };
 })();
