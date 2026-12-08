@@ -851,7 +851,7 @@ describe('pages and static files', () => {
     }
   });
 
-  it('the docs pages are built from src/web/docs-src (run pnpm docs after editing)', () => {
+  it('the docs pages are built from src/web/docs-src (run pnpm build:docs after editing)', () => {
     const built = buildDocs(join(ROOT, 'src', 'web', 'docs-src'));
     const dir = join(ROOT, 'src', 'web', 'public');
     for (const [rel, body] of built) expect(readFileSync(join(dir, rel), 'utf8'), rel).toBe(body);

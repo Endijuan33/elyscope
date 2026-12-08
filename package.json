@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "docs": "tsx scripts/build-docs.ts",
+    "build:docs": "tsx scripts/build-docs.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
@@ -35,7 +35,8 @@
     "reset-ledger": "tsx scripts/reset-ledger.ts",
     "copy-discover": "tsx scripts/copy-discover.ts",
     "copy-backtest": "tsx scripts/copy-backtest.ts",
-    "builders-reset": "tsx scripts/builders-reset.ts"
+    "builders-reset": "tsx scripts/builders-reset.ts",
+    "builder-recheck": "tsx scripts/builder-recheck.ts"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",

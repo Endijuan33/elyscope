@@ -1,8 +1,8 @@
 /**
  * Writes the docs pages from src/web/docs-src into src/web/public/docs.
  *
- *   pnpm docs          # build
- *   pnpm docs --check  # fail when the committed pages are out of date
+ *   pnpm build:docs          # build
+ *   pnpm build:docs --check  # fail when the committed pages are out of date
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ const changed = [...files].filter(([rel, body]) => !existsSync(join(out, rel)) |
 
 if (check) {
   if (changed.length || stale.length) {
-    console.error(`docs out of date: ${[...changed, ...stale.map((n) => `docs/${n} (stale)`)].join(', ')}. Run pnpm docs.`);
+    console.error(`docs out of date: ${[...changed, ...stale.map((n) => `docs/${n} (stale)`)].join(', ')}. Run pnpm build:docs.`);
     process.exit(1);
   }
   console.log('docs up to date');
