@@ -202,9 +202,11 @@
       h('span', { class: 'cc-cap num', title: capNow ? 'Market cap now, read ' + E.ago(n.mcapNowAt) : 'No fresh market cap right now', text: capNow || E.UNKNOWN }),
       col === 'running' ? stage(sg) : b.verdict || onchain.status === 'pass' ? builderTag(b) : null,
       isHeld ? tag('Held', 'tag-eye', 'The agent holds this token') : null,
+      col === 'hot' && score !== null ? h('span', { class: 'cc-score num ' + scoreTone(score), title: 'On-chain score, 0 to 100', text: 'Score ' + score }) : null,
     ];
     const base = n.multipleBase === 'call' ? 'since call' : n.multipleBase === 'scan' ? 'since scan' : 'move';
-    const side = col === 'hot' ? sideNum(score === null ? E.UNKNOWN : String(score), scoreTone(score), 'score', 'On-chain score, 0 to 100') : sideNum(mult ? mult.text : E.UNKNOWN, mult ? mult.cls : 'tone-muted', base, E.multipleTitle(n, live));
+    // Every column shows the multiple on the right; Hot (ranked by score) shows the score as a tag.
+    const side = sideNum(mult ? mult.text : E.UNKNOWN, mult ? mult.cls : 'tone-muted', base, E.multipleTitle(n, live));
     const why = sg.why && sg.why !== E.UNKNOWN ? sg.why : null;
     const reason = b.verdict && b.verdict !== 'none' && !b.confirmText ? (b.reasons || [])[0] : null;
     const listed = b.listStatus === 'removed' || b.listStatus === 'flagged' ? h('p', { class: 'sg-why tone-' + (b.listStatus === 'removed' ? 'bad' : 'warn'), text: E.WARN_SIGN + ' ' + (b.listStatus === 'removed' ? 'Builder removed from the Builders List' : 'Builder flagged on the Builders List') + (b.listStatusReason ? ': ' + E.plain(b.listStatusReason) : '') }) : null;
@@ -215,8 +217,8 @@
         { class: 'sg-nums' },
         sgNum(n.multipleBase === 'call' ? 'At call' : 'At scan', mcap(n.multipleBase === 'call' ? n.callMarketCapUsd : n.marketCapUsd) || E.UNKNOWN, null, n.multipleBase === 'call' ? 'Lowest market cap at an Elyscope call' : 'Market cap when Elyscope scanned it'),
         sgNum('Now', capNow || E.UNKNOWN, null, capNow ? 'Market cap now, read ' + E.ago(n.mcapNowAt) : 'No fresh market cap right now'),
-        col === 'hot' ? sgNum('x', mult ? mult.text : E.UNKNOWN, mult ? mult.cls : 'tone-muted', E.multipleTitle(n, live)) : sgNum('Peak', peak ? peak.text : E.UNKNOWN, peak ? peak.cls : 'tone-muted', 'Highest multiple seen'),
-        col === 'hot' ? sgNum('Peak', peak ? peak.text : E.UNKNOWN, peak ? peak.cls : 'tone-muted', 'Highest multiple seen') : sgNum('Score', score === null ? E.UNKNOWN : String(score), scoreTone(score), 'On-chain score, 0 to 100'),
+        sgNum('Peak', peak ? peak.text : E.UNKNOWN, peak ? peak.cls : 'tone-muted', 'Highest multiple seen'),
+        sgNum('Score', score === null ? E.UNKNOWN : String(score), scoreTone(score), 'On-chain score, 0 to 100'),
       ),
       sg.name && sg.name !== sg.symbol ? h('p', { class: 'sg-why muted', text: sg.name }) : null,
       b.verdict || onchain.status === 'pass' ? h('p', { class: 'sg-why' }, h('span', { class: 'sg-bld tone-' + E.builderTone(b), text: E.builderText(b) }), reason ? ': ' + E.plain(reason) : null) : null,
