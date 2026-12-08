@@ -11,28 +11,37 @@
 </ol>
 <p>No GitHub link means no signal and no buy.</p>
 
+<h2 id="confirmed-by-the-project">Confirmed by the project</h2>
+<p>Anyone can launch a token that points at a real project's website, X account and repo. So the token's own links prove nothing. Elyscope looks for the other direction: the project has to name the token.</p>
+<ul>
+  <li><strong>Confirmed:</strong> the repo (README, description or homepage) names the token address or the wallet that launched it, or the project's own website does. A website counts only when the repo or the GitHub owner profile links it. Market, explorer and link pages never count.</li>
+  <li><strong>Not confirmed:</strong> only the token points at the project. The score then describes the repo, not yet this token's builder. The reasons say so first, the token is not bought and not put on the Builders List.</li>
+  <li><strong>Copycat:</strong> the project's website or repo names a different contract as its token. Red flag.</li>
+</ul>
+<div class="hint info"><p class="hint-title">For builders</p><p>Put your token address in your README or on your website. You can also publish the wallet you will launch from before the launch, then the check confirms you in the first minutes.</p></div>
+
 <div class="hint warning"><p class="hint-title">Read only</p><p>Elyscope only reads code, it never runs it. Whether the code builds comes from the repository's own CI results.</p></div>
 
 <h2 id="what-is-checked">What is checked</h2>
 <table>
   <thead><tr><th>Check</th><th>What it looks at</th><th>Weight</th></tr></thead>
   <tbody>
-    <tr><td>Commits</td><td>Real commit history over time, not everything pushed in one day.</td><td>25</td></tr>
-    <tr><td>Matches</td><td>The repo is clearly this project: it names the token address, the website or the X handle, or the token's own links point to it.</td><td>15</td></tr>
+    <tr><td>Commits</td><td>Real commit history over time, not everything pushed in one day. Only what GitHub can verify counts: commits dated before the repo existed, README edits and web uploads are left out, and commit dates are compared with GitHub's own record of pushes.</td><td>25</td></tr>
+    <tr><td>Matches</td><td>The repo is this project: it names the project, and in full only when the project confirms the token (see above).</td><td>15</td></tr>
     <tr><td>Age</td><td>How long the repo existed before the launch.</td><td>15</td></tr>
-    <tr><td>Contributors</td><td>Real contributors with real accounts, not brand-new ones.</td><td>15</td></tr>
+    <tr><td>Contributors</td><td>Real contributors with real accounts, not brand-new ones. Counted in full: the owner, authors of pull requests and accounts that pushed. Names that only appear in commits can be faked. Coding agent accounts are tools, not contributors.</td><td>15</td></tr>
     <tr><td>Fork</td><td>Original work, not a fork with nothing changed.</td><td>10</td></tr>
     <tr><td>Activity</td><td>Recent commits.</td><td>7</td></tr>
     <tr><td>Owner</td><td>The owner account: its age and its history.</td><td>6</td></tr>
     <tr><td>Exists</td><td>A public repo that is not empty or private.</td><td>5</td></tr>
     <tr><td>Authors</td><td>Who wrote the commits.</td><td>4</td></tr>
-    <tr><td>Community</td><td>Issues and outside interest.</td><td>4</td></tr>
-    <tr><td>README</td><td>A real README.</td><td>3</td></tr>
+    <tr><td>Community</td><td>Issues and pull requests, more for people from outside the team.</td><td>4</td></tr>
+    <tr><td>README</td><td>A real README with code of its own behind it. Dependencies and build output do not count.</td><td>3</td></tr>
     <tr><td>CI</td><td>The repo's own CI runs and their results.</td><td>2</td></tr>
     <tr><td>License</td><td>An open source license.</td><td>2</td></tr>
     <tr><td>Releases</td><td>Published releases.</td><td>2</td></tr>
     <tr><td>Signed</td><td>Signed commits.</td><td>2</td></tr>
-    <tr><td>Popularity</td><td>Stars, forks and watchers. Low on purpose, it never outweighs a red flag.</td><td>1</td></tr>
+    <tr><td>Popularity</td><td>Stars, forks and watchers. Low on purpose, it never outweighs a red flag. Stars with no fork, watcher or outside issue do not count.</td><td>1</td></tr>
   </tbody>
 </table>
 <p>The builder score is the share of the weights that apply, from 0 to 100. A check that does not apply or cannot be read is left out instead of counting as zero.</p>
@@ -41,6 +50,8 @@
 <p>A LARP is a project that looks like it builds but does not. Any LARP sign is a red flag: never a signal, never bought, always with a plain reason like "LARP: README only, no code". Elyscope looks for:</p>
 <ul>
   <li>a README, docs or template repo with no own work, or very little code for what it claims</li>
+  <li>a repo padded with empty files, copies of one file, or only dependencies and build output</li>
+  <li>commits dated over many days that all reached GitHub in one push right before launch</li>
   <li>a copy of another public repo: the same files, the same tree or the same first commit as the project it points to, also without GitHub's fork button</li>
   <li>all code pushed in one burst right before launch by a brand-new account</li>
   <li>commits dated before the only author's account existed</li>
@@ -54,7 +65,7 @@
   <tbody>
     <tr><td><span class="pill good">ok</span></td><td>Builder score 60 or more: real-looking builder evidence.</td></tr>
     <tr><td><span class="pill warn">weak</span></td><td>Some evidence, but thin.</td></tr>
-    <tr><td><span class="pill bad">red flag</span></td><td>A LARP sign, a missing, private or empty repo, or a repo that is clearly not this project. The score is capped at 20.</td></tr>
+    <tr><td><span class="pill bad">red flag</span></td><td>A LARP sign, a copycat, a missing, private or empty repo, or a repo that is clearly not this project. The score is capped at 20.</td></tr>
     <tr><td><span class="pill">none</span></td><td>No GitHub link found.</td></tr>
   </tbody>
 </table>
@@ -63,7 +74,7 @@
 <p>A signal needs a GitHub link and no red flag. A buy needs much more. The agent buys only a verified real builder:</p>
 <ul>
   <li>builder verdict ok, with a builder score of 70 or more</li>
-  <li>the repo clearly matches the project</li>
+  <li>the project confirms the token: its repo or its own website names the token address or the launch wallet</li>
   <li>the GitHub owner account is at least 30 days old</li>
   <li>not a fork without real own work, no LARP sign</li>
   <li>not flagged or removed on the Builders List</li>
