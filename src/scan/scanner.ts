@@ -22,7 +22,7 @@ import { hypeUsd, type UsdPrice } from '../price.js';
 import { loadRisk, type Risk } from '../risk.js';
 import { runBuilderCheck, type BuilderOutcome } from '../builder/index.js';
 import { marketCapFromPool } from '../posting/signal-view.js';
-import { CHECK_ORDER, evaluate, notRun, type CheckResult, type Checks } from './checks.js';
+import { CHECK_ORDER, evaluate, launchWave, notRun, type CheckResult, type Checks, type WaveValue } from './checks.js';
 import { SCAN_RULES } from './rules.js';
 import { aggregate, summaryLine, type ScanStatus } from './score.js';
 import {
@@ -164,6 +164,19 @@ async function blockTime(block: number): Promise<number | null> {
   }
 }
 
+/** The launch wave an earlier scan recorded (the first minute never changes), and whether one was already tried. */
+function priorWaveOf(prev: SignalRow | undefined): { wave: WaveValue | null; tried: boolean } {
+  if (!prev) return { wave: null, tried: false };
+  try {
+    const raw = JSON.parse(prev.raw_json) as { wave?: WaveValue | null; waveTried?: boolean };
+    const w = raw.wave;
+    const ok = !!w && typeof w.boughtPct === 'number' && typeof w.heldPct === 'number' && typeof w.wallets === 'number';
+    return { wave: ok ? (w as WaveValue) : null, tried: ok || raw.waveTried === true };
+  } catch {
+    return { wave: null, tried: false };
+  }
+}
+
 function previousSummary(prev: SignalRow | undefined): string | null {
   if (!prev) return null;
   try {
@@ -266,7 +279,12 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
     mode === 'full' ? SCAN_RULES.tradesMaxLimitFull : SCAN_RULES.tradesMaxLimitLight,
     Math.max(SCAN_RULES.tradesMinLimit, (card?.swaps ?? 0) + SCAN_RULES.tradesMargin),
   );
-  const trades = prior ? null : await safe('getTrades', token, () => api.getTrades(token as Address, { limit: tradesLimit }));
+  // The launch wave is read once, by a full scan after the first minute. It costs one more trades
+  // read only when the bundles were decided before that minute was over; it is never tried twice.
+  const { wave: priorWave, tried: waveTried } = priorWaveOf(prev);
+  const waveReady = launchedAt !== null && t - launchedAt >= SCAN_RULES.waveWindowSec + SCAN_RULES.waveSettleSec;
+  const wantTrades = !prior || (mode === 'full' && waveReady && !waveTried);
+  const trades = wantTrades ? await safe('getTrades', token, () => api.getTrades(token as Address, { limit: tradesLimit })) : null;
 
   let risk: Risk | null = null;
   try {
@@ -350,6 +368,21 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
       apiPrice: entryFacts.apiPrice,
     },
   });
+  const readWave = mode === 'full' && waveReady && !waveTried;
+  const wave: WaveValue | null =
+    priorWave ??
+    (readWave
+      ? launchWave({
+          trades,
+          pageLimit: tradesLimit,
+          totalSwaps: card?.swaps ?? null,
+          launchBlock: launch?.block_number ?? rawFacts.launchBlock,
+          launchTx: launch?.tx_hash ?? rawFacts.launchTx,
+          supply: big(card?.supply),
+          launchedAt,
+          nowSec: t,
+        })
+      : null);
   let verdict = aggregate(checks, { windowOpen });
   // A launch the API has not indexed yet: one plain reason instead of four unknowns.
   if (!card && verdict.status === 'skip') verdict = { ...verdict, reasons: ['not in the Montra API yet'] };
@@ -408,6 +441,9 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
       : null,
     bundles: val(checks.bundles),
     bundlesTradesSeen: trades?.length ?? null,
+    // null = unknown (not a full scan yet, the first minute not over, or the trades do not reach the launch)
+    wave,
+    waveTried: waveTried || readWave,
     pool: info
       ? {
           poolId: info.poolId,
@@ -434,9 +470,12 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
     liquidity: liquidity ? { quoteReserve: liquidity.quoteReserve, tokenReserve: liquidity.tokenReserve, liquidityUsd: liquidity.liquidityUsd } : null,
   };
 
-  saveScan({ token, name, symbol, at: t, status: verdict.status, score: verdict.score, reasons: verdict.reasons, checks, raw });
   const summary = summaryLine(verdict.status, verdict.reasons);
   const changed = !prev || prev.onchain_status !== verdict.status || previousSummary(prev) !== summary;
+  // A light rescan that found nothing new refreshes the signals row only: most
+  // launches never get a holder, and one audit row per repeat was most of the table.
+  const audit = changed || mode === 'full' || verdict.status !== 'skip';
+  saveScan({ token, name, symbol, at: t, status: verdict.status, score: verdict.score, reasons: verdict.reasons, checks, raw }, { audit });
 
   let builder: BuilderOutcome | null = null;
   if (verdict.status === 'pass' && ctx.builder !== false) {

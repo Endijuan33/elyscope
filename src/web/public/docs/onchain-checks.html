@@ -111,6 +111,10 @@
 <h2 id="why-these-rules">Why these rules<a class="gb-anchor" href="#why-these-rules" aria-label="Link to this section">#</a></h2>
 <p>The bundle and entry rules come from 10 days of Montra launches. Passes with 10 to 20% bundled supply fell 50% within an hour about twice as often as cleaner ones. Passes above 3x the launch price fell 50% within an hour in 31% of cases, passes at or under 3x in 8%. A Montra pool cannot trade below its opening price, so a pass far above it has far more room to fall.</p>
 
+<h2 id="what-a-pass-does-not-say">What a pass does not say<a class="gb-anchor" href="#what-a-pass-does-not-say" aria-label="Link to this section">#</a></h2>
+<p>The bundle window is the launch block and the 3 blocks after it, well under a second. Most pools open with an anti-snipe fee of 10 or 30 seconds, and buyers who wait for it to end often buy together right after, outside that window. The scanner records those buys of the first minute with each full scan (how much of the supply, how many wallets, how much they still hold). It is a recorded fact, not a check: in our replay of past passes its size did not tell the tokens that held from the ones that fell.</p>
+<p>An on-chain pass means the token is tradable and not rigged against a buyer. It does not mean the price holds: most tokens that pass drift back toward their opening price within hours. That is why the builder check comes next, and why nothing is bought on an on-chain pass alone.</p>
+
 <div class="hint info"><p class="hint-title">Dev wallet after the listing</p><p>Once a builder is on the Builders List, the dev wallet keeps being watched: a dev that sells more than half of their tokens gets the builder flagged. See <a href="/docs/builders-list">Builders List</a>.</p></div>
 </div>
 <nav class="gb-pager" aria-label="Previous and next page"><a class="gb-page prev" href="/docs/launch-scanner"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg><span><small>Previous</small>Launch scanner</span></a><a class="gb-page next" href="/docs/builder-check"><span><small>Next</small>Builder check</span><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.5 5.5L16 12l-6.5 6.5"/></svg></a></nav>
@@ -126,6 +130,7 @@
 <li class="l2"><a href="#the-score">The on-chain score</a></li>
 <li class="l2"><a href="#hard-and-soft">Hard and soft failures</a></li>
 <li class="l2"><a href="#why-these-rules">Why these rules</a></li>
+<li class="l2"><a href="#what-a-pass-does-not-say">What a pass does not say</a></li>
 </ul>
 </aside>
 </main>

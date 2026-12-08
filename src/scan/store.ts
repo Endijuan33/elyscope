@@ -151,8 +151,12 @@ export interface ScanRecord {
   raw: Record<string, unknown>;
 }
 
-/** Upserts the signals row and appends the scan_runs audit row, atomically. Builder fields are left alone. */
-export function saveScan(r: ScanRecord): void {
+/**
+ * Upserts the signals row and appends the scan_runs audit row, atomically. Builder fields are left alone.
+ * `audit: false` leaves the scan_runs row out: a rescan that found nothing new (same status, same
+ * reasons) only refreshes the signals row, so the audit table holds changes, not repeats.
+ */
+export function saveScan(r: ScanRecord, opts: { audit?: boolean } = {}): void {
   const token = r.token.toLowerCase();
   const reasons = JSON.stringify(r.reasons);
   const checks = toJson(r.checks);
@@ -169,6 +173,7 @@ export function saveScan(r: ScanRecord): void {
            updated_at = excluded.updated_at`,
       )
       .run({ token, name: r.name, symbol: r.symbol, at: r.at, status: r.status, score: r.score, reasons, checks, raw });
+    if (opts.audit === false) return;
     db()
       .prepare('insert into scan_runs (token, at, status, score, reasons, checks_json, raw_json) values (?, ?, ?, ?, ?, ?, ?)')
       .run(token, r.at, r.status, r.score, reasons, checks, raw);
@@ -228,13 +233,20 @@ export interface DueToken {
 
 /**
  * Tokens to scan now, newest first, first scans before rescans:
- * - never scanned and not older than maxScanAge (by time, or by block distance while the time is unknown)
+ * - never scanned and not older than maxScanAge (by time, or by block distance while the time is unknown);
+ *   with deferUnlisted, a launch the newest list does not show yet waits firstScanDelaySec (the indexer is a few seconds behind)
  * - 'skip' and still inside the rescan window: every 2 min while the API card is in the newest list, else every 6 min
  * - 'skip' whose last scan was inside the window that has now closed: one final scan
  *   (pending failures become refusals, unknowns stay skip)
  * 'pass' and 'refused' are final for the scanner.
  */
-export function dueTokens(p: { nowSec: number; latestBlock: number | null; listed: ReadonlySet<string> }): DueToken[] {
+export function dueTokens(p: {
+  nowSec: number;
+  latestBlock: number | null;
+  listed: ReadonlySet<string>;
+  /** Hold back first scans of launches the newest list does not show yet (default false). */
+  deferUnlisted?: boolean;
+}): DueToken[] {
   const rows = db()
     .prepare(
       `select l.token as token, l.launched_at as launchedAt, l.first_seen_at as firstSeenAt, l.block_number as block,
@@ -255,13 +267,19 @@ export function dueTokens(p: { nowSec: number; latestBlock: number | null; liste
       rescanAt: p.nowSec - SCAN_RULES.rescanEverySec,
       windowStart: p.nowSec - SCAN_RULES.rescanWindowSec,
       window: SCAN_RULES.rescanWindowSec,
-    }) as Array<{ token: string; launchedAt: number | null; block: number | null; status: string | null; scannedAt: number | null }>;
+    }) as Array<{
+    token: string;
+    launchedAt: number | null;
+    firstSeenAt: number;
+    block: number | null;
+    status: string | null;
+    scannedAt: number | null;
+  }>;
   return rows
-    .filter(
-      (r) =>
-        r.status === null ||
-        p.listed.has(r.token) ||
-        (r.scannedAt !== null && r.scannedAt <= p.nowSec - SCAN_RULES.rescanEveryUnlistedSec),
+    .filter((r) =>
+      r.status === null
+        ? !p.deferUnlisted || p.listed.has(r.token) || r.firstSeenAt <= p.nowSec - SCAN_RULES.firstScanDelaySec
+        : p.listed.has(r.token) || (r.scannedAt !== null && r.scannedAt <= p.nowSec - SCAN_RULES.rescanEveryUnlistedSec),
     )
     .map((r) => ({ token: r.token, first: r.status === null, launchedAt: r.launchedAt, block: r.block, scannedAt: r.scannedAt }));
 }

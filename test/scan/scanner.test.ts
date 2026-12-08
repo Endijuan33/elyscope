@@ -102,6 +102,9 @@ describe('scanToken on real tokens', () => {
     const raw = json<Record<string, Record<string, unknown>>>(s.raw_json);
     expect(raw.holders).toMatchObject({ count: 39 });
     expect(raw.bundles).toMatchObject({ decided: true, basis: 'trades' });
+    // the launch wave is recorded beside the bundles; it decides nothing
+    expect(raw.wave).toMatchObject({ windowSec: 60 });
+    expect(raw.wave!.boughtPct as number).toBeGreaterThanOrEqual(raw.bundles!.sharePct as number);
     expect(raw.pool).toMatchObject({ hookKnown: true, totalFeePips: 10_000 });
     expect(raw.price).toMatchObject({ usd: 62.6, source: 'test' });
     // entry: the live pool price against the opening price of the seed range (tick 169800)
@@ -223,6 +226,56 @@ describe('scanToken on real tokens', () => {
     const d = await scanToken(f.token, { nowSec: f.launchedAt + 4000 });
     expect(d).toMatchObject({ status: 'refused', mode: 'final', changed: false });
     expect(runs(f.token)).toBe(3);
+  });
+
+  it('a light rescan that finds nothing new refreshes the signal but adds no audit row', async () => {
+    const f = load('NEWBORN');
+    await scanToken(f.token, { nowSec: f.capturedAt });
+    await scanToken(f.token, { nowSec: f.launchedAt + 180 }); // the reasons changed: audited
+    expect(runs(f.token)).toBe(2);
+    for (const at of [300, 420, 540]) {
+      const o = await scanToken(f.token, { nowSec: f.launchedAt + at });
+      expect(o).toMatchObject({ status: 'skip', changed: false });
+      expect(getSignal(f.token)!.scanned_at).toBe(f.launchedAt + at);
+    }
+    expect(runs(f.token)).toBe(2);
+    // the verdict changing is always audited
+    await scanToken(f.token, { nowSec: f.launchedAt + 3700 });
+    expect(runs(f.token)).toBe(3);
+  });
+
+  it('the launch wave is read once after the first minute, with one more trades read at most', async () => {
+    const f = load('NIO', (x) => {
+      x.pool = { ...x.pool, antiSnipeActive: true, buyFeePips: 500_000, buyEffectiveTotalFeePips: 500_000, earlyBuyFeeUntil: x.launchedAt + 40 };
+    });
+    // 30 s old: the bundle window is decided, the first minute is not over, the wave stays unknown
+    const a = await scanToken(f.token, { nowSec: f.launchedAt + 30 });
+    expect(a.status).toBe('skip');
+    const rawA = json<{ bundles: { decided: boolean }; wave: unknown; waveTried: boolean }>(getSignal(f.token)!.raw_json);
+    expect(rawA).toMatchObject({ bundles: { decided: true }, wave: null, waveTried: false });
+    expect(api.getTrades).toHaveBeenCalledTimes(1);
+
+    // the window closes; the next full scan reads the trades once more for the wave
+    served.get(f.token)!.pool = loadTokenFixture('NIO').pool;
+    const b = await scanToken(f.token, { nowSec: f.launchedAt + 200, builder: false });
+    expect(b.status).toBe('pass');
+    expect(api.getTrades).toHaveBeenCalledTimes(2);
+    const rawB = json<{ wave: { boughtPct: number; wallets: number }; waveTried: boolean }>(getSignal(f.token)!.raw_json);
+    expect(rawB.waveTried).toBe(true);
+    expect(rawB.wave.wallets).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a wave that cannot be read (trades do not reach the launch) is tried once, stays unknown and costs nothing more', async () => {
+    const f = load('HYPERS', (x) => {
+      x.launchEvent = { ...x.launchEvent, firstBuyIn: 0n, firstBuyOut: 0n };
+      (x.raw as { firstBuy?: unknown }).firstBuy = null;
+    });
+    vi.mocked(api.getTrades).mockImplementation(async () => f.trades.slice(0, 200));
+    const at = f.launchedAt + 1800;
+    await scanToken(f.token, { nowSec: at });
+    await scanToken(f.token, { nowSec: at + 120 });
+    const raw = json<{ wave: unknown; waveTried: boolean }>(getSignal(f.token)!.raw_json);
+    expect(raw).toMatchObject({ wave: null, waveTried: true });
   });
 
   it('an open anti-snipe window skips without quoting (NIO with the window open)', async () => {

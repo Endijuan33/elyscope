@@ -20,6 +20,13 @@ export const SCAN_RULES = {
   /** Seconds after launch before an empty or short launch window is trusted as fully indexed. */
   bundleSettleSec: 120,
   /**
+   * Launch wave (recorded, decides nothing): buys in the first minute, which
+   * covers both anti-snipe windows Montra offers (10 s and 30 s) and the buyers
+   * who wait for them to end. Read once that minute and this margin are over.
+   */
+  waveWindowSec: 60,
+  waveSettleSec: 30,
+  /**
    * Trades fetched to decide the launch window: the token's trade count plus a
    * margin (the API layer pages back 200 at a time), at least one page, capped
    * lower for light scans so a wash-traded dud cannot cost many calls.
@@ -45,6 +52,19 @@ export const SCAN_RULES = {
   rescanEverySec: 120,
   /** ...and every 6 minutes once it needs its own API call. */
   rescanEveryUnlistedSec: 360,
+  /**
+   * Montra's indexer shows a launch a few seconds after its block. A first scan
+   * before that only costs two API calls that answer "unknown token", so a
+   * launch the newest list does not show yet waits this long for its first scan.
+   */
+  firstScanDelaySec: 20,
+  /**
+   * The newest list is read past its first page (100 cards) every this many
+   * seconds, far enough back to cover the rescan window, so a rescan reads its
+   * card from a handful of list calls instead of one detail call per token.
+   */
+  listDeepEverySec: 60,
+  listMaxPages: 8,
   /** Rescans stop 1 hour after launch: pending failures become refusals, unknowns stay skip. */
   rescanWindowSec: 3600,
   /** Launches older than this when first seen are recorded but not scanned (not "new"). */

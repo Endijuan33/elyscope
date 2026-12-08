@@ -31,8 +31,8 @@ import type { LaunchEvent } from '../../src/montra/events.js';
 import { resetGithubStateForTest, setGithubTokenForTest } from '../../src/builder/github.js';
 import { db, kvGet, useTestDb } from '../../src/db.js';
 import { setHypeUsdForTest } from '../../src/price.js';
-import { CURSOR_KEY } from '../../src/scan/rules.js';
-import { getLaunch } from '../../src/scan/store.js';
+import { CURSOR_KEY, SCAN_RULES } from '../../src/scan/rules.js';
+import { dueTokens, getLaunch } from '../../src/scan/store.js';
 import { Watcher } from '../../src/scan/watcher.js';
 import { loadTokenFixture, SCAN_FIXTURES, type TokenFixture } from '../fixtures/scan/load.js';
 
@@ -236,5 +236,84 @@ describe('Watcher: cursor, restart, idempotency', () => {
     await w.tick();
     expect(lines.slice(1)).toEqual(['REFUSED $BULLISH 0x3f5d..9891: 0 holders (< 20) 1h after launch']);
     expect(count('select count(*) n from scan_runs where token = ?', newborn.token)).toBe(3);
+  });
+});
+
+describe('Watcher: API budget', () => {
+  it('a launch the newest list does not show yet waits for its first scan, but not forever', async () => {
+    const newborn = byName('NEWBORN');
+    const other = byName('NIO');
+    head = 18_790_000n;
+    vi.mocked(events.startBlock).mockResolvedValue(18_785_000n);
+    vi.mocked(api.listTokens).mockImplementation(async (o) => ((o?.page ?? 1) === 1 ? [other.card] : []));
+    const w = new Watcher({ onLine: quiet });
+    const r1 = await w.tick();
+    // the list answers and does not show NEWBORN: the indexer is behind, no detail or trades call is spent on it
+    expect(r1.newLaunches).toBe(1);
+    expect(count('select count(*) n from signals where token = ?', newborn.token)).toBe(0);
+    expect(vi.mocked(api.getToken).mock.calls.filter(([t]) => t.toLowerCase() === newborn.token)).toHaveLength(0);
+
+    vi.setSystemTime(new Date(Date.now() + (SCAN_RULES.firstScanDelaySec + 1) * 1000));
+    await w.tick();
+    expect(count('select count(*) n from signals where token = ?', newborn.token)).toBe(1);
+  });
+
+  it('dueTokens: a listed launch is scanned at once, deferral is opt-in', async () => {
+    const newborn = byName('NEWBORN');
+    head = 18_790_000n;
+    vi.mocked(events.startBlock).mockResolvedValue(18_785_000n);
+    await new Watcher({ onLine: quiet }).ingest({ fromBlock: null, toBlock: null, events: 0, newLaunches: 0, apiOnly: 0, scanned: 0, pass: 0, refused: 0, skip: 0, builder: 0, errors: 0 });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const base = { nowSec, latestBlock: Number(head) };
+    const tokens = (p: Parameters<typeof dueTokens>[0]): string[] => dueTokens(p).map((d) => d.token);
+    expect(tokens({ ...base, listed: new Set() })).toContain(newborn.token);
+    expect(tokens({ ...base, listed: new Set(), deferUnlisted: true })).not.toContain(newborn.token);
+    expect(tokens({ ...base, listed: new Set([newborn.token]), deferUnlisted: true })).toContain(newborn.token);
+    expect(tokens({ ...base, nowSec: nowSec + SCAN_RULES.firstScanDelaySec, listed: new Set(), deferUnlisted: true })).toContain(newborn.token);
+  });
+
+  it('reads the newest list past page 1 once a minute, so a rescan needs no detail call', async () => {
+    const newborn = byName('NEWBORN');
+    head = 18_790_000n;
+    vi.mocked(events.startBlock).mockResolvedValue(18_785_000n);
+    const nowSec = (): number => Math.floor(Date.now() / 1000);
+    // page 1: 100 newer launches, refused on sight (10% fee tier) so they are final; page 2 holds NEWBORN
+    const filler = (i: number) => ({
+      ...newborn.card,
+      address: `0x${(i + 1).toString(16).padStart(40, '0')}` as typeof newborn.card.address,
+      launchedAt: nowSec() - 30,
+      totalFeePips: 100_000,
+    });
+    const page1 = Array.from({ length: 100 }, (_, i) => filler(i));
+    const pages: number[] = [];
+    vi.mocked(api.listTokens).mockImplementation(async (o) => {
+      const page = o?.page ?? 1;
+      pages.push(page);
+      return page === 1 ? page1 : page === 2 ? [newborn.card] : [];
+    });
+    vi.mocked(api.getToken).mockImplementation(async (t) => (t.toLowerCase() === newborn.token ? newborn.card : null));
+    vi.mocked(api.getTrades).mockImplementation(async (t) => (t.toLowerCase() === newborn.token ? newborn.trades : []));
+    const w = new Watcher({ onLine: quiet });
+    await w.tick();
+    expect(pages).toEqual([1, 2]); // page 2 came back short: nothing older to read
+    for (let i = 0; i < 3; i++) await w.tick(); // 30 scans a tick: the 100 newer launches go first
+    expect(pages).toEqual([1, 2, 1, 1, 1]);
+    expect(count('select count(*) n from signals where token = ?', newborn.token)).toBe(1);
+    const detailCalls = (): number => vi.mocked(api.getToken).mock.calls.filter(([t]) => t.toLowerCase() === newborn.token).length;
+    const before = detailCalls();
+
+    // 2 minutes later NEWBORN is rescanned from its page 2 card: listed cadence, no detail call
+    vi.setSystemTime(new Date(Date.now() + 121_000));
+    pages.length = 0;
+    await w.tick();
+    expect(pages).toEqual([1, 2]);
+    expect((db().prepare('select scanned_at s from signals where token = ?').get(newborn.token) as { s: number }).s).toBe(nowSec());
+    expect(detailCalls()).toBe(before);
+
+    // inside the same minute the deeper pages are not read again
+    vi.setSystemTime(new Date(Date.now() + 5_000));
+    pages.length = 0;
+    await w.tick();
+    expect(pages).toEqual([1]);
   });
 });
