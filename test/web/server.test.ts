@@ -795,21 +795,24 @@ describe('pages and static files', () => {
     }
   });
 
-  it('every page links Home, Terminal, Builders, Signals and Docs, and the home page sends Live terminal to /terminal', async () => {
-    const current: Record<string, string> = { '/': '/', '/terminal': '/terminal', '/builders': '/builders', '/signals': '/signals' };
+  it('every page links Home, Terminal, Builders and Docs with the social icons, and the home page sends Open terminal to /terminal', async () => {
+    // /signals is the full list behind the terminal's New column: it marks Terminal.
+    const current: Record<string, string> = { '/': '/', '/terminal': '/terminal', '/builders': '/builders', '/signals': '/terminal' };
     for (const path of Object.keys(current)) {
       const body = (await call(srv.port, path)).body;
       const nav = /<nav class="nav"[^>]*>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
-      expect([...nav.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['/', '/terminal', '/builders', '/signals', '/docs']);
+      expect([...nav.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['/', '/terminal', '/builders', '/docs']);
       expect(nav.match(/aria-current="page"/g), path).toHaveLength(1);
       expect(nav, path).toContain(`<a href="${current[path]}" aria-current="page">`);
+      const icons = /<p class="icons">([\s\S]*?)<\/p>/.exec(body)?.[1] ?? '';
+      expect([...icons.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), path).toEqual(['https://t.me/Elyscopebot', 'https://x.com/elyscope_ai', 'https://github.com/elyscope/elyscope']);
+      expect(body.match(/Not financial advice/g), path).toHaveLength(1);
     }
     const home = (await call(srv.port, '/')).body;
-    expect(home).toMatch(/<a class="btn primary" href="\/terminal">Live terminal<\/a>/);
-    // The Builders List button and the home preview's link go to the full page.
-    expect(home).toContain('<a class="btn" href="/builders">Builders List</a>');
-    expect(home).toMatch(/id="h-builders">Builders List<\/h2><a class="more" href="\/builders">/);
-    expect(home).not.toContain('href="#builders"');
+    expect(home).toMatch(/<a class="btn primary" href="\/terminal">Open terminal<\/a>/);
+    expect(home).toContain('<a class="btn" href="https://t.me/Elyscopebot"');
+    expect(home).toContain('<a class="btn" href="https://x.com/elyscope_ai"');
+    for (const id of ['c-scanned', 'c-passed', 'c-builders', 'c-wallet', 'running']) expect(home, id).toContain(`id="${id}"`);
     expect(home).toContain('<script src="/home.js" defer></script>');
     const term = (await call(srv.port, '/terminal')).body;
     expect(term).toContain('<script src="/terminal.js" defer></script>');
@@ -821,7 +824,6 @@ describe('pages and static files', () => {
     expect(builders).toContain('<title>Elysium Builders List</title>');
     expect(builders).toContain('<h1 id="h-builders">Elysium Builders List</h1>');
     expect(builders).toContain('<script src="/builders.js" defer></script>');
-    expect(builders).toContain('<body class="term">');
     expect(builders).toContain('Public testing. Not financial advice.');
     expect(builders).toContain('No builder has passed all checks yet.');
     for (const id of ['head-counts', 'list', 'list-search', 'list-empty', 'rules-onchain', 'rules-builder', 'recent', 'updated']) {

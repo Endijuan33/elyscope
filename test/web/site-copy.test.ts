@@ -92,39 +92,57 @@ describe('the site says what the agent really does', () => {
     expect(older).toContain('$10 when the GitHub check confirms a builder (ok), $10 for a weak builder, $5 for any other fresh on-chain pass');
   });
 
-  it('home, terminal and README give the real sizes and limits', () => {
-    for (const [name, text] of [
-      ['index.html', pub('index.html')],
-      ['terminal.html', pub('terminal.html')],
-      ['README.md', read('README.md')],
-    ] as const) {
-      expect(text, name).toContain(max);
-      expect(text, name).toContain(REAL);
-      expect(text, name).toMatch(/never without GitHub|nothing without a GitHub link|never a pass without GitHub/i);
-      expect(text, name).toMatch(/red flag/);
-      expect(text, name).toMatch(new RegExp(`\\b${risk.maxOpenPositions} (open )?positions`));
-      expect(text, name).toMatch(/no daily limit on buys/);
-    }
-    expect(pub('index.html')).toContain(minutes);
-    expect(pub('terminal.html')).toContain(minutes);
-    expect(read('README.md')).toContain(minutes);
+  // The app pages carry no paragraphs of rules any more (owner, 2026-12-08: less text): the
+  // terminal's Agent tab prints the rules from the live limits (common.js, tested above), and
+  // the docs and the README say them in full.
+  const docs = (slug: string): string => read('src', 'web', 'docs-src', `${slug}.html`);
+
+  it('the terminal prints the rules from the live limits and links the docs', () => {
+    const js = pub('terminal.js');
+    for (const f of ['E.buyRulesText(lim)', 'E.exitRulesText(lim)', 'E.oldRulesNote(lim)']) expect(js, f).toContain(f);
+    const html = pub('terminal.html');
+    expect(html).toContain('href="/docs/buy-rules"');
+    expect(html).toContain('href="/docs/exit-rules"');
   });
 
-  it('terminal and README state the current exit rules and when they started', () => {
+  it('the buy rules docs and README give the real sizes and limits', () => {
+    const buy = docs('buy-rules');
+    expect(buy).toContain(max);
+    expect(buy).toContain('verified real builder');
+    expect(buy).toContain(`builder score of ${risk.builders.buyMinScore} or more`);
+    expect(buy).toContain(`at least ${risk.builders.buyMinAccountAgeDays} days old`);
+    expect(buy).toMatch(/Never without GitHub/);
+    expect(buy).toMatch(/red flag/);
+    expect(buy).toContain(`at most ${risk.maxOpenPositions}`);
+    expect(buy).toMatch(/Buys per day<\/td><td>no limit/);
+    expect(buy).toContain(minutes.replace(' minutes', ' minutes old'));
+    const readme = read('README.md');
+    expect(readme).toContain(max);
+    expect(readme).toContain(REAL);
+    expect(readme).toMatch(/never without GitHub|nothing without a GitHub link|never a pass without GitHub/i);
+    expect(readme).toMatch(new RegExp(`\\b${risk.maxOpenPositions} (open )?positions`));
+    expect(readme).toMatch(/no daily limit on buys/);
+    expect(readme).toContain(minutes);
+  });
+
+  it('the exit rules docs and README state the current exit rules and when they started', () => {
     const since = new Date(EXIT_RULES_SINCE * 1000);
     expect(since.toISOString()).toBe('2026-12-07T13:12:00.000Z');
-    for (const [name, text] of [
-      ['terminal.html', pub('terminal.html')],
-      ['README.md', read('README.md')],
-    ] as const) {
-      expect(text, name).toMatch(/never sells? at a loss/i);
-      expect(text, name).toMatch(/at 3x/i);
-      expect(text, name).toContain('initial + 10%');
-      expect(text, name).toContain('moonbag');
-      expect(text, name).toMatch(/no stop loss/i);
-      expect(text, name).toContain('7 Dec 2026 13:12 UTC');
-    }
-    expect(read('README.md')).not.toMatch(/partial take profit at 2x/);
+    const exit = docs('exit-rules');
+    expect(exit).toMatch(/never sells? (a token )?(for less than it paid|at a loss)/i);
+    expect(exit).toMatch(/3x/);
+    expect(exit).toContain('plus 10%');
+    expect(exit).toContain('moonbag');
+    expect(exit).toMatch(/no stop loss/i);
+    expect(exit).toContain('7 Dec 2026 13:12 UTC');
+    const readme = read('README.md');
+    expect(readme).toMatch(/never sells? at a loss/i);
+    expect(readme).toMatch(/at 3x/i);
+    expect(readme).toContain('initial + 10%');
+    expect(readme).toContain('moonbag');
+    expect(readme).toMatch(/no stop loss/i);
+    expect(readme).toContain('7 Dec 2026 13:12 UTC');
+    expect(readme).not.toMatch(/partial take profit at 2x/);
   });
 
   it('the home headline does not claim the agent buys only builders coins', () => {
@@ -133,12 +151,11 @@ describe('the site says what the agent really does', () => {
     expect(h1).toMatch(/never sells at a loss/i);
   });
 
-  it('parking is described where the limits are: terminal, home, README and the generated rules line', () => {
+  it('parking is described in the exit rules docs, the README and the generated rules line', () => {
     const park = (risk.exits as { parkAfterHours?: number | null }).parkAfterHours;
     expect(park).toBe(72);
     for (const [name, text] of [
-      ['index.html', pub('index.html')],
-      ['terminal.html', pub('terminal.html')],
+      ['exit-rules', docs('exit-rules')],
       ['README.md', read('README.md')],
     ] as const) {
       expect(text, name).toMatch(/parked/i);
@@ -166,6 +183,6 @@ describe('the site says what the agent really does', () => {
 
   it('a project X link is labelled as coming from the token metadata', () => {
     expect(pub('common.js')).toContain('X link from the token metadata');
-    for (const f of ['terminal.js', 'signals.js', 'builders.js', 'home.js']) expect(pub(f), f).toContain('E.X_TITLE');
+    for (const f of ['terminal.js', 'signals.js', 'builders.js']) expect(pub(f), f).toContain('E.X_TITLE');
   });
 });

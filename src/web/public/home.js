@@ -1,9 +1,8 @@
 /*
- * The Elyscope home page: hero, live counters, how it works, the latest
- * decisions in plain words, a short Builders List preview (the full list is
- * on /builders), and a small teaser of the live terminal (the agent wallet
- * and its key numbers). The full terminal lives on /terminal. Refreshes
- * every 12 seconds (state each time, the rest every third time).
+ * The Elyscope home page: a short hero, one row of live numbers and the top
+ * of the terminal's Running column. Everything else lives in the terminal or
+ * the docs. Refreshes every 12 seconds (state each time, the rest every
+ * third time). Unknown stays "unknown".
  */
 'use strict';
 
@@ -11,112 +10,57 @@
   const E = window.Ely;
   const h = E.h;
   const $ = (id) => document.getElementById(id);
-  let state = null;
   let tick = 0;
   let backoff = 0;
-  const PREVIEW = 4;
+  const ROWS = 5;
 
-  function empty(box, text) {
-    box.appendChild(h('p', { class: 'empty', text }));
-  }
-
-  // ---- state
-
-  function renderWallet(st) {
-    const a = st.agent || {};
-    const box = E.clear($('agent-addr'));
-    box.appendChild(E.short(a.address, null, 6, 4));
-    const ex = $('agent-explorer');
-    if (a.explorerUrl) {
-      ex.setAttribute('href', a.explorerUrl);
-      ex.classList.remove('hidden');
-    } else ex.classList.add('hidden');
-    $('copy-addr').disabled = !a.address || a.address === E.UNKNOWN;
-  }
-
-  function figure(label, value, note, cls) {
-    return h('div', { class: 'figure' }, h('dt', { text: label }), h('dd', { class: 'figure-value num' + (cls ? ' ' + cls : ''), text: value }), note ? h('dd', { class: 'figure-note', text: note }) : null);
-  }
-
-  function renderFigures(st) {
-    const box = E.clear($('figures'));
-    const a = st.agent || {};
-    const bal = a.balance || {};
-    box.appendChild(figure('Wallet balance', E.hype(bal.hype), E.isUnknown(bal.usd) ? 'USD value unknown' : E.usd(bal.usd)));
-    if (st.status && st.status.dryRun && a.paperBalance) {
-      const pb = a.paperBalance;
-      box.appendChild(figure('Test balance', E.hype(pb.hype), 'Simulated trading, ' + (E.isUnknown(pb.usd) ? 'USD value unknown' : E.usd(pb.usd))));
-    } else {
-      const wv = a.walletValue || {};
-      box.appendChild(figure('Wallet value', E.hype(wv.hype), 'With open positions, ' + (E.isUnknown(wv.usd) ? 'USD value unknown' : E.usd(wv.usd))));
-    }
-    // Profit and burns show once they exist, so a fresh agent does not read as dead.
-    const pr = st.profit || {};
-    if (pr.closed) {
-      const pnl = E.signedHype(pr.realizedHype);
-      box.appendChild(figure('Profit', pnl.text, E.plural(pr.closed, 'closed trade') + ', ' + pr.wins + ' in profit', pnl.cls));
-    }
-    const b = st.burned || {};
-    if (b.count) box.appendChild(figure('$ESCOPE burned', E.fmtDec(b.tokens, 2), E.plural(b.count, 'burn')));
+  function age(sec) {
+    if (E.isUnknown(sec)) return E.UNKNOWN;
+    const d = Math.max(0, Math.floor(Date.now() / 1000) - Number(sec));
+    if (d < 3600) return Math.max(1, Math.floor(d / 60)) + 'm';
+    if (d < 86400) return Math.floor(d / 3600) + 'h';
+    return Math.floor(d / 86400) + 'd';
   }
 
   function renderState(st) {
-    state = st;
     E.renderStatus(st);
-    renderWallet(st);
-    renderFigures(st);
-  }
-
-  // ---- feeds
-
-  function renderActivity(data) {
-    const box = E.clear($('activity'));
-    const list = (data && data.activity) || [];
-    const scanner = E.scannerLine(data && data.scanner);
-    if (!list.length) empty(box, 'The agent has not acted yet. Elyscope is watching for the next launch.');
-    for (const a of list) box.appendChild(E.activityRow(a));
-    if (scanner) box.appendChild(scanner);
-  }
-
-  function xLink(url) {
-    const a = E.ext(url, 'X');
-    if (a) a.setAttribute('title', E.X_TITLE);
-    return a;
-  }
-
-  function renderBuilders(data) {
-    const box = E.clear($('builders-list'));
-    const list = (data && data.builders) || [];
-    if (!list.length) {
-      box.appendChild(h('p', { class: 'empty-line', text: 'No builder has passed all checks yet. Elyscope keeps watching.' }));
-      return;
-    }
-    // A short preview: the newest few. The full list, with search and sort, is on /builders.
-    for (const b of list.slice(0, PREVIEW)) {
-      const repo = b.githubUrl ? b.githubUrl.replace(/^https:\/\/github\.com\//, '') : null;
-      const checked = E.isUnknown(b.checkedAt) ? E.UNKNOWN : E.day(b.checkedAt);
-      box.appendChild(
-        h(
-          'article',
-          { class: 'card builder' },
-          h('div', { class: 'card-top' }, h('h3', { class: 'card-title', text: E.tokenLabel(b.name, b.symbol, b.token) }), h('span', { class: 'status-active', text: b.status })),
-          h('div', { class: 'card-addr' }, E.short(b.token, b.montraUrl, 6, 4), E.copyButton(b.token)),
-          h('dl', { class: 'facts grid' }, E.fact('On-chain score', String(b.onchainScore)), E.fact('Builder score', String(b.builderScore)), E.fact('Checked', checked, 'plain')),
-          E.isUnknown(b.evidence) ? null : h('p', { class: 'card-note', text: E.plain(b.evidence) }),
-          h('div', { class: 'row-links' }, repo ? E.ext(b.githubUrl, 'GitHub ' + repo) : null, xLink(b.xUrl), E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')),
-        ),
-      );
-    }
+    const bal = (st.agent && st.agent.balance) || {};
+    $('c-wallet').textContent = E.isUnknown(bal.usd) ? E.hype(bal.hype, 3) : E.usd(bal.usd);
+    $('c-wallet').setAttribute('title', E.hype(bal.hype));
   }
 
   function renderCounters(data) {
     const c = (data && data.counters) || {};
     $('c-scanned').textContent = E.int(c.scanned);
-    $('c-skipped').textContent = E.int(c.didNotPass);
+    $('c-passed').textContent = E.int(c.passed);
     $('c-builders').textContent = E.int(c.buildersVerified);
   }
 
-  // ---- refresh loop
+  /** The top of Running: ticker, age, market cap now and the multiple. A launch that did not pass says so. */
+  function renderRunning(data) {
+    const box = E.clear($('running'));
+    const list = ((data && data.signals) || []).slice(0, ROWS);
+    if (!list.length) {
+      box.appendChild(h('p', { class: 'p-empty', text: 'Nothing is running right now.' }));
+      return;
+    }
+    for (const sg of list) {
+      const n = sg.numbers || {};
+      const m = E.multiple(n.multiple);
+      const st = sg.onchain && sg.onchain.status;
+      const flag = st === 'refused' ? h('span', { class: 'tag tag-bad', text: 'Refused' }) : st === 'skip' ? h('span', { class: 'tag tag-muted', text: 'Skipped' }) : null;
+      const name = E.ext(sg.dexscreenerUrl || sg.montraUrl, sg.symbol ? '$' + sg.symbol : sg.name || E.shortHex(sg.token, 6, 4)) || h('span', { text: sg.symbol ? '$' + sg.symbol : E.shortHex(sg.token, 6, 4) });
+      name.setAttribute('title', (sg.name || '') + ' ' + sg.token);
+      box.appendChild(
+        h(
+          'div',
+          { class: 'li run' },
+          h('div', { class: 'li-main' }, h('div', { class: 'li-title' }, name, flag ? [' ', flag] : null), h('div', { class: 'li-sub num', text: age(sg.launchedAt) + ' · ' + (E.mcap(n.marketCapNowUsd) || E.UNKNOWN) })),
+          h('div', { class: 'li-side' }, h('div', { class: 'li-value num ' + (m ? m.cls : 'tone-muted'), title: E.multipleTitle(n, data.liveMarket), text: m ? m.text : E.UNKNOWN }), h('div', { class: 'li-sub', text: n.multipleBase === 'call' ? 'since call' : 'since scan' })),
+        ),
+      );
+    }
+  }
 
   async function refresh(full) {
     const load = (path, render) =>
@@ -124,25 +68,12 @@
         if (err && err.rateLimited) backoff = 2;
         throw err;
       });
-    const jobs = [load('/state.json', renderState)];
-    if (full) {
-      jobs.push(
-        load('/activity.json?limit=10', renderActivity),
-        load('/builders.json', (d) => {
-          renderCounters(d);
-          renderBuilders(d);
-        }),
-      );
-    }
+    const jobs = [load('/state.json', renderState), load('/signals.json?status=trending&limit=' + ROWS, renderRunning)];
+    if (full) jobs.push(load('/builders.json', renderCounters));
     const results = await Promise.allSettled(jobs);
     const failed = results.filter((r) => r.status === 'rejected').length;
     E.setUpdated(failed === 0, failed);
   }
-
-  $('copy-addr').addEventListener('click', (ev) => {
-    const a = state && state.agent && state.agent.address;
-    if (a && a !== E.UNKNOWN) E.copy(a, ev.currentTarget);
-  });
 
   refresh(true);
   setInterval(() => {

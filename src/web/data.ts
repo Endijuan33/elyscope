@@ -372,9 +372,10 @@ export function lastScanAt(): number | null {
  * no signal): an on-chain pass whose builder check is stored, with a GitHub link and
  * no builder red flag. 'pass': every on-chain pass. 'all': every scanned launch.
  * 'trending': launches running right now (see TRENDING_RULE). 'safe': signals with a
- * confirmed builder (see isConfirmedBuilderRow), what the agent buys.
+ * confirmed builder (see isConfirmedBuilderRow), what the agent buys. 'hot': the
+ * strongest recent on-chain passes (see HOT_RULE).
  */
-export type SignalsStatus = BaseSignalsStatus | 'trending' | 'safe';
+export type SignalsStatus = BaseSignalsStatus | 'trending' | 'safe' | 'hot';
 
 /** The statuses read straight from the stored scans. */
 type BaseSignalsStatus = 'signal' | 'pass' | 'all';
@@ -449,6 +450,38 @@ export function rankTrending<T extends TrendingFacts>(rows: T[], at: number, lim
     if (m !== null) out.push({ r, m, born: num(r.launchedAt) ?? num(r.scannedAt) ?? 0 });
   }
   out.sort((a, b) => b.m - a.m || b.born - a.born || a.r.token.localeCompare(b.r.token));
+  return out.slice(0, limit).map((x) => x.r);
+}
+
+/**
+ * The terminal's Hot column: Elysium launches that passed the on-chain checks within the last
+ * `windowSec` (launch time, else scan time), ranked by their on-chain score, highest first.
+ * A pass without a known score or launch time is never ranked.
+ */
+export const HOT_RULE = { windowSec: 12 * 3600 } as const;
+
+export interface HotFacts {
+  token: string;
+  launchedAt: unknown;
+  scannedAt: unknown;
+  onchain: { status: unknown; score: unknown };
+}
+
+/** The hot rows, each token once, highest on-chain score first (newer launch first on a tie). */
+export function rankHot<T extends HotFacts>(rows: T[], at: number, limit: number): T[] {
+  const seen = new Set<string>();
+  const out: Array<{ r: T; score: number; born: number }> = [];
+  for (const r of rows) {
+    const key = r.token.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (r.onchain.status !== 'pass') continue;
+    const score = num(r.onchain.score);
+    const born = num(r.launchedAt) ?? num(r.scannedAt);
+    if (score === null || born === null || at - born > HOT_RULE.windowSec) continue;
+    out.push({ r, score, born });
+  }
+  out.sort((a, b) => b.score - a.score || b.born - a.born || a.r.token.localeCompare(b.r.token));
   return out.slice(0, limit).map((x) => x.r);
 }
 
@@ -604,6 +637,9 @@ export function signalsJson(q: SignalsQuery) {
     // Only Elysium rows carry a live market cap (the Hyperliquid rows have no "now" figures).
     const pool = chain === 'hyperliquid' ? [] : [...elysiumSignalRows({ status: 'pass', limit: TRENDING_POOL }), ...elysiumSignalRows({ status: 'all', limit: TRENDING_POOL })];
     signals = rankTrending(pool, now(), q.limit);
+  } else if (q.status === 'hot') {
+    // Elysium only: the on-chain score is what the agent's checks give a Montra launch.
+    signals = chain === 'hyperliquid' ? [] : rankHot(elysiumSignalRows({ status: 'pass', limit: TRENDING_POOL }), now(), q.limit);
   } else if (q.status === 'safe') {
     // What the agent buys: Elysium only, the agent never trades a Hyperliquid token.
     signals = chain === 'hyperliquid' ? [] : elysiumSignalRows({ status: 'signal', limit: 100 }).filter(isConfirmedBuilderRow).slice(0, q.limit);

@@ -1,5 +1,5 @@
 /**
- * The terminal's Hyperliquid perps column and its "Perps account and record" section, the script
+ * The terminal's Hyperliquid perps tab (calls, account, record, market, backtest), the script
  * served under the strict CSP, /perps.json with unknown for what is not
  * known, the docs page in the nav, and the visitor rules (no data links, no
  * internal terms, no em or en dashes, the disclaimer).
@@ -33,33 +33,34 @@ function get(port: number, path: string): Promise<{ status: number; type: string
   });
 }
 
-describe('terminal perps column and section', () => {
+describe('terminal perps tab', () => {
   const html = read(join(PUB, 'terminal.html'));
   const js = read(join(PUB, 'perps.js'));
   const term = read(join(PUB, 'terminal.js'));
 
-  it('has the column, its phone tab, the section and loads perps.js before terminal.js', () => {
-    expect(html).toContain('id="ctab-perps" data-col="perps"');
-    expect(html).toContain('id="col-perps" data-col="perps"');
-    expect(html).toContain('id="list-perps"');
-    expect(html).toContain('<details class="more" id="sec-perps" data-sec="perps">');
-    expect(html).toContain('<h2 class="p-label" id="h-perps">Hyperliquid perps</h2>');
+  it('has its own tab with the calls in three columns, the account, record, market and backtest, and loads perps.js before terminal.js', () => {
+    expect(html).toContain('id="tab-perps" data-view="perps" aria-controls="view-perps"');
+    expect(html).toContain('<section class="view" id="view-perps" role="tabpanel" aria-labelledby="tab-perps" hidden>');
+    for (const k of ['pnew', 'longs', 'shorts']) expect(html, k).toContain(`id="list-${k}"`);
+    for (const k of ['calls', 'account', 'record', 'market', 'backtest']) expect(html, k).toContain(`data-sub="${k}"`);
+    for (const id of ['pp-account', 'pp-mode', 'pp-record', 'pp-past', 'pp-liqs', 'pp-whales', 'pp-maps', 'pp-bt']) expect(html, id).toContain(`id="${id}"`);
     expect(html.indexOf('/perps.js')).toBeGreaterThan(-1);
     expect(html.indexOf('/perps.js')).toBeLessThan(html.indexOf('/terminal.js'));
-    expect(term).toMatch(/const COLS = \[[^\]]*'perps'/);
-    expect(term).toContain("load('/perps.json'");
+    expect(term).toContain("perps: ['/perps.json'");
+    expect(term).toContain('window.ElyPerps.render(d)');
     // Signal only and traded calls are told apart on every card.
     expect(term).toContain("'Signal only'");
     expect(term).toContain("'Traded'");
   });
 
-  it('follows the visitor rules: no data links, no internal terms, no dashes, the disclaimer', () => {
+  it('follows the visitor rules: no data links, no internal terms, no dashes, one disclaimer', () => {
     for (const [name, text] of [['terminal.html', html], ['perps.js', js]] as const) {
       expect(text, name).not.toMatch(DASHES);
       expect(text, name).not.toMatch(/href="[^"]*\.json/);
       expect(text, name).not.toMatch(/\b(DRY_RUN|PERPS_DRY_RUN|kv|perps_calls|perps_positions|sqlite)\b/);
     }
-    expect(html).toContain('Not financial advice. Public testing.');
+    expect(html).toContain('Public testing. Not financial advice.');
+    expect(js).not.toMatch(/Not financial advice/);
     expect(js).not.toMatch(/innerHTML|style\s*=|\.style\./);
   });
 

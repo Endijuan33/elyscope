@@ -1,10 +1,9 @@
 /*
- * The /builders page: the Elysium Builders List in the terminal's panel
- * layout. A table of verified builders (stacked cards on a phone) with search,
- * sort and status filters (Active, Flagged, Removed), each with its status
- * reason, the last re-check, its status history and what its repo contains,
- * a friendly empty state, the real criteria, and the latest launches that got
- * a builder check but did not make the list. Repo text is untrusted: it is
+ * The /builders page: the Elysium Builders List. One table of builders
+ * (stacked rows on a phone) with search, sort and status filters (Active,
+ * Flagged, Removed); each row opens for the token, the main evidence, what
+ * its repo contains and its status history. The launches that got a builder
+ * check but did not make the list, and the criteria, are folded below. Repo text is untrusted: it is
  * only ever set as text. Unknown stays "unknown". Refreshes every 30 seconds.
  */
 'use strict';
@@ -50,18 +49,15 @@
     return '';
   }
 
-  function headCount(value, label, cls) {
-    return h('div', { class: 'hc' }, h('dt', { text: label }), h('dd', { class: 'num' + (cls ? ' ' + cls : ''), text: value }));
-  }
-
+  /** One line of counts in the page head: listed, active, flagged, removed. */
   function renderCounts(c) {
     const box = E.clear($('head-counts'));
     if (!c) return;
-    box.appendChild(headCount(E.int(c.buildersVerified), c.buildersVerified === 1 ? 'builder listed' : 'builders listed', 'tone-accent'));
-    if (typeof c.active === 'number') box.appendChild(headCount(E.int(c.active), 'active', 'tone-good'));
-    if (typeof c.flagged === 'number') box.appendChild(headCount(E.int(c.flagged), 'flagged', c.flagged ? 'tone-warn' : null));
-    if (typeof c.removed === 'number') box.appendChild(headCount(E.int(c.removed), 'removed', c.removed ? 'tone-bad' : null));
-    box.appendChild(headCount(E.int(c.scanned), 'launches scanned'));
+    const part = (n, label, cls) => h('span', { class: 'pc' }, h('b', { class: cls || null, text: E.int(n) }), ' ' + label);
+    box.appendChild(part(c.buildersVerified, 'listed', 'tone-accent'));
+    if (typeof c.active === 'number') box.appendChild(part(c.active, 'active', 'tone-good'));
+    if (typeof c.flagged === 'number' && c.flagged) box.appendChild(part(c.flagged, 'flagged', 'tone-warn'));
+    if (typeof c.removed === 'number' && c.removed) box.appendChild(part(c.removed, 'removed', 'tone-bad'));
   }
 
   // ---- status, history and the repo snapshot
@@ -152,6 +148,7 @@
     );
   }
 
+  /** One fold under each builder: the token, the main evidence, what its repo contains and its status history. */
   function detailRow(b) {
     const n = (b.history || []).length;
     return h(
@@ -159,12 +156,23 @@
       { class: 'b-more' },
       h(
         'td',
-        { colspan: '10' },
-        h(
-          'div',
-          { class: 'b-more-in' },
-          fold(b.token + ':repo', "What's in the repo", repoBlock(b.repo)),
-          fold(b.token + ':hist', 'Status history' + (n ? ' (' + n + ')' : ''), historyList(b)),
+        { colspan: '7' },
+        fold(
+          b.token + ':details',
+          'Details',
+          h(
+            'div',
+            { class: 'b-more-in' },
+            h(
+              'dl',
+              { class: 'facts compact b-facts' },
+              h('div', { class: 'fact' }, h('dt', { text: 'Token' }), h('dd', null, E.short(b.token, b.montraUrl, 6, 4), E.isUnknown(b.token) ? null : [' ', E.copyButton(b.token)])),
+              h('div', { class: 'fact' }, h('dt', { text: 'Checked' }), h('dd', null, E.time(b.checkedAt))),
+              h('div', { class: 'fact b-ev' }, h('dt', { text: 'Main evidence' }), h('dd', { text: E.isUnknown(b.evidence) ? E.UNKNOWN : E.plain(b.evidence) })),
+            ),
+            h('div', { class: 'b-fold' }, h('h3', { class: 'p-mini', text: "What's in the repo" }), repoBlock(b.repo)),
+            h('div', { class: 'b-fold' }, h('h3', { class: 'p-mini', text: 'Status history' + (n ? ' (' + n + ')' : '') }), historyList(b)),
+          ),
         ),
       ),
     );
@@ -197,7 +205,6 @@
       'tr',
       null,
       td('b-proj', null, h('div', { class: 'tk' }, h('span', { class: 'tk-sym', text: name, title: b.name || null }), b.symbol ? h('span', { class: 'tk-name', text: '$' + b.symbol }) : null)),
-      td('b-addr', null, h('span', { class: 'b-addr-in' }, E.short(b.token, b.montraUrl, 6, 4), E.isUnknown(b.token) ? null : E.copyButton(b.token))),
       td(
         'b-gh',
         null,
@@ -206,8 +213,6 @@
       td('r b-on num ' + scoreTone(b.onchainScore), 'On-chain', scoreText(b.onchainScore)),
       td('r b-bld num ' + scoreTone(b.builderScore), 'Builder', scoreText(b.builderScore)),
       td('r b-now num', 'MCap now', capNowCell(b)),
-      td('b-chk', 'Checked', E.time(b.checkedAt)),
-      td('b-ev', 'Main evidence', E.isUnknown(b.evidence) ? h('span', { class: 'muted', text: E.UNKNOWN }) : E.plain(b.evidence)),
       td('b-st', null, statusCell(b)),
       td('r c-links b-links', null, E.ext(b.dexscreenerUrl, 'DexScreener'), E.ext(b.montraUrl, 'Montra')),
     );
@@ -235,7 +240,6 @@
   function renderList() {
     const all = (data && data.builders) || [];
     $('list-loading').classList.add('hidden');
-    $('list-count').textContent = all.length ? E.plural(all.length, 'builder') : '';
     $('list-empty').classList.toggle('hidden', all.length > 0);
     $('list-tools').classList.toggle('hidden', all.length === 0);
     $('list-box').classList.toggle('hidden', all.length === 0);
@@ -244,7 +248,7 @@
     const shown = sorted(all.filter((b) => (filter === 'all' || b.status === filter) && matches(b, query)));
     if (!shown.length) {
       const what = filter === 'all' ? '' : ' ' + (WORD[filter] || filter).toLowerCase();
-      body.appendChild(h('tr', { class: 'none' }, h('td', { colspan: '10', text: query ? 'No' + what + ' builder matches "' + query + '".' : 'No' + what + ' builder right now.' })));
+      body.appendChild(h('tr', { class: 'none' }, h('td', { colspan: '7', text: query ? 'No' + what + ' builder matches "' + query + '".' : 'No' + what + ' builder right now.' })));
       return;
     }
     for (const b of shown) {
@@ -271,7 +275,7 @@
     const list = (data && data.notListed) || [];
     $('recent-count').textContent = list.length ? String(list.length) : '';
     if (!list.length) {
-      box.appendChild(h('p', { class: 'p-empty', text: 'No launch has reached the builder check yet.' }));
+      box.appendChild(h('p', { class: 'p-empty', text: 'None yet.' }));
       return;
     }
     for (const r of list) {
@@ -291,7 +295,7 @@
               label ? [h('span', { class: label.cls + ' b-why-label', text: label.text }), ' ', E.plain(r.why) || E.UNKNOWN] : capital(E.plain(r.why)) || E.UNKNOWN,
             ),
           ),
-          h('div', { class: 'li-side' }, h('div', { class: 'li-sub' }, E.time(r.checkedAt)), h('div', { class: 'li-sub num', text: 'On-chain ' + scoreText(r.onchainScore) })),
+          h('div', { class: 'li-side' }, h('div', { class: 'li-sub' }, E.time(r.checkedAt)), h('div', { class: 'li-sub num', text: 'on-chain ' + scoreText(r.onchainScore) })),
           h('div', { class: 'li-links' }, repo ? E.ext(r.githubUrl, 'GitHub ' + repo) : null, E.ext(r.dexscreenerUrl, 'DexScreener'), E.ext(r.montraUrl, 'Montra')),
         ),
       );
