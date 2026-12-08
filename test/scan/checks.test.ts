@@ -403,21 +403,23 @@ describe('entry: market cap against the launch price (real pools)', () => {
     expect(checkEntry(null)).toMatchObject({ pass: null, reason: 'market cap vs launch unknown' });
   });
 
-  it('passes at or under 3x the launch, a bare pass near the line', () => {
-    expect(SCAN_RULES.maxEntryMultiple).toBe(3);
+  it('passes at or under 2x the launch, a bare pass near the line', () => {
+    expect(SCAN_RULES.maxEntryMultiple).toBe(2);
     expect(checkEntry(launchMultiple(entryOf('FALLY')))).toMatchObject({ pass: true, reason: 'market cap 1.1x the launch' });
-    const nio = checkEntry(launchMultiple(entryOf('NIO')));
-    expect(nio).toMatchObject({ pass: true, reason: 'market cap 2.8x the launch' });
     expect(checkEntry(1).quality).toBe(1);
-    expect(nio.quality!).toBeLessThan(0.6);
-    expect(checkEntry(3)).toMatchObject({ pass: true, quality: 0.5 });
+    expect(checkEntry(2)).toMatchObject({ pass: true, quality: 0.5 });
+    expect(checkEntry(1.9).quality!).toBeLessThan(0.6);
   });
 
-  it('above 3x is pending (too late for now), never a hard refusal', () => {
+  it('above 2x is pending (too late for now), never a hard refusal: NIO at 2.8x passed under the old 3x line', () => {
+    const nio = checkEntry(launchMultiple(entryOf('NIO')));
+    expect(nio).toMatchObject({ pass: false, pending: true, reason: 'market cap 2.8x the launch (above 2x)' });
+    // The same reading against the old line, so the rule itself stays tested.
+    expect(checkEntry(launchMultiple(entryOf('NIO')), 3)).toMatchObject({ pass: true, reason: 'market cap 2.8x the launch' });
     const c = checkEntry(launchMultiple(entryOf('HYPERS')));
-    expect(c).toMatchObject({ pass: false, pending: true, reason: 'market cap 5.1x the launch (above 3x)' });
-    expect(checkEntry(3.01).pass).toBe(false);
-    expect(checkEntry(11.23).reason).toBe('market cap 11x the launch (above 3x)');
+    expect(c).toMatchObject({ pass: false, pending: true, reason: 'market cap 5.1x the launch (above 2x)' });
+    expect(checkEntry(2.01).pass).toBe(false);
+    expect(checkEntry(11.23).reason).toBe('market cap 11x the launch (above 2x)');
   });
 
   it('formats multiples for humans', () => {

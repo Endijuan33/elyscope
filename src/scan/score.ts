@@ -6,7 +6,7 @@
  *   refused  a hard failure (bundles, concentration, fee tier, quote, hook,
  *            tax, a sell that reverts or loses far more than the fees)
  *   refused  a pending failure (few holders, thin liquidity, not sellable yet,
- *            market cap already above 3x the launch) that is still there
+ *            market cap already above 2x the launch) that is still there
  *            when the rescan window has closed
  *   skip     a pending failure or an unknown input: rescanned while young
  *   pass     every check passed

@@ -33,6 +33,7 @@ import { db, useTestDb } from '../../src/db.js';
 import { signalView } from '../../src/posting/signal-view.js';
 import { setHypeUsdForTest } from '../../src/price.js';
 import { formatScanLine } from '../../src/scan/format.js';
+import { SCAN_RULES } from '../../src/scan/rules.js';
 import { rawEntryFacts, scanToken } from '../../src/scan/scanner.js';
 import { getSignal, upsertApiLaunch, upsertChainLaunch, type SignalRow } from '../../src/scan/store.js';
 import { githubFetchMock } from '../fixtures/github/load.js';
@@ -84,7 +85,31 @@ afterEach(() => {
   setGithubTokenForTest(undefined);
 });
 
+// The real-token fixtures were recorded while the entry line was 3x: NIO, the passing
+// example, sits at 2.8x the launch. These pipeline tests are about everything but the
+// entry line, so they run against the old line; the 2x line itself is tested below and
+// in test/scan/checks.test.ts.
+const rules = SCAN_RULES as { maxEntryMultiple: number };
+const ENTRY_NOW = rules.maxEntryMultiple;
+
+describe('the entry line is 2x the launch', () => {
+  it('NIO at 2.8x the launch is pending, not a pass, under the 2x line', async () => {
+    expect(ENTRY_NOW).toBe(2);
+    const f = load('NIO');
+    const o = await scanToken(f.token, { nowSec: f.launchedAt + 1800 });
+    expect(o.status).toBe('skip');
+    expect(o.reasons.join(' ')).toMatch(/market cap 2\.8x the launch \(above 2x\)/);
+  });
+});
+
 describe('scanToken on real tokens', () => {
+  beforeEach(() => {
+    rules.maxEntryMultiple = 3;
+  });
+  afterEach(() => {
+    rules.maxEntryMultiple = ENTRY_NOW;
+  });
+
   it('NIO passes, stores the numbers, and runs the builder check (no GitHub link: none)', async () => {
     const f = load('NIO');
     const o = await scanToken(f.token, { nowSec: f.launchedAt + 1800 });

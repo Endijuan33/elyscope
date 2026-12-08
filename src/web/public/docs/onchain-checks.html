@@ -94,7 +94,7 @@
     <tr><td>Token code</td><td>The contract is the standard Montra token clone, so there is no hidden tax.</td><td>5</td></tr>
     <tr><td>Liquidity</td><td>Selling the trade size costs at most 5% beyond the fees.</td><td>10</td></tr>
     <tr><td>Anti-snipe</td><td>No anti-snipe premium active.</td><td>5</td></tr>
-    <tr><td>Entry</td><td>The market cap at the pass is at most 3x the launch market cap.</td><td>10</td></tr>
+    <tr><td>Entry</td><td>The market cap at the pass is at most 2x the launch market cap.</td><td>10</td></tr>
   </tbody>
 </table>
 <p>A gate has no weight: failing it refuses the token, passing it adds nothing.</p>
@@ -105,11 +105,11 @@
 <h2 id="hard-and-soft">Hard and soft failures<a class="gb-anchor" href="#hard-and-soft" aria-label="Link to this section">#</a></h2>
 <ul>
   <li><strong>Hard failures refuse the token at once:</strong> bundles, top 10, creator share, fee tier, pair, hook, token code, a sell that reverts or loses far more than the fees.</li>
-  <li><strong>Soft failures can still clear:</strong> few holders yet, thin liquidity, not sellable yet, the anti-snipe window, a market cap above 3x the launch. The token is rescanned for up to 1 hour after launch.</li>
+  <li><strong>Soft failures can still clear:</strong> few holders yet, thin liquidity, not sellable yet, the anti-snipe window, a market cap above 2x the launch. The token is rescanned for up to 1 hour after launch.</li>
 </ul>
 
 <h2 id="why-these-rules">Why these rules<a class="gb-anchor" href="#why-these-rules" aria-label="Link to this section">#</a></h2>
-<p>The bundle and entry rules come from 10 days of Montra launches. Passes with 10 to 20% bundled supply fell 50% within an hour about twice as often as cleaner ones. In that first test, passes above 3x the launch price fell 50% within an hour in 31% of cases, passes at or under 3x in 8%. Live numbers are worse so far: in the first 14 hours, 2 of 13 passes under today's rules fell 50% within an hour, and a wider replay over 33 days of launches found 32%. We keep measuring and will tighten the rules where the data says so. A Montra pool cannot trade below its opening price, so a pass far above it has far more room to fall.</p>
+<p>The bundle and entry rules come from 10 days of Montra launches. Passes with 10 to 20% bundled supply fell 50% within an hour about twice as often as cleaner ones. In that first test, passes above 3x the launch price fell 50% within an hour in 31% of cases, passes at or under 3x in 8%. Live numbers are worse so far: in the first 14 hours, 2 of 13 passes under today's rules fell 50% within an hour, and a wider replay over 33 days of launches found 32%. So the line was lowered from 3x to 2x: in the same 33-day replay, none of the passes at or under 2x fell 50% within an hour, and about as many reached 3x (10% against 12%). There are fewer passes in exchange, roughly a third to a half fewer. A Montra pool cannot trade below its opening price, so a pass far above it has far more room to fall.</p>
 
 <h2 id="what-a-pass-does-not-say">What a pass does not say<a class="gb-anchor" href="#what-a-pass-does-not-say" aria-label="Link to this section">#</a></h2>
 <p>The bundle window is the launch block and the 3 blocks after it, well under a second. Most pools open with an anti-snipe fee of 10 or 30 seconds, and buyers who wait for it to end often buy together right after, outside that window. The scanner records those buys of the first minute with each full scan (how much of the supply, how many wallets, how much they still hold). It is a recorded fact, not a check: in our replay of past passes its size did not tell the tokens that held from the ones that fell.</p>
