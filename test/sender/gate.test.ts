@@ -188,6 +188,8 @@ describe('the real-builder gate (owner rule 2026-12-07: just buy real builder to
       buyMinScore: 70,
       buyRequireStrongMatch: true,
       buyMinAccountAgeDays: 30,
+      confirmWindowHours: 6,
+      confirmEveryMin: 10,
     });
     // A risk file without the block gets the same defaults.
     expect(buildersConfig({})).toEqual(buildersConfig(real));

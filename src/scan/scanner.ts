@@ -46,6 +46,13 @@ export interface ScanContext {
   nowSec?: number;
   /** Run the builder check after a pass (default true). */
   builder?: boolean;
+  /**
+   * A fresh on-chain re-check of a stored pass (the late confirmation,
+   * src/builder/confirm.ts): the stored status is not final for it, it is always
+   * a full scan (pool facts, entry line, liquidity, sell test read again), and it
+   * stores nothing and runs no builder check: the caller decides what to keep.
+   */
+  fresh?: boolean;
 }
 
 export interface ScanOutcome {
@@ -63,6 +70,8 @@ export interface ScanOutcome {
   /** The stored status before this scan, null on the first scan. */
   previousStatus: ScanStatus | null;
   builder: BuilderOutcome | null;
+  /** What the scan read (stored as raw_json); null for a final or too-old outcome. */
+  raw?: Record<string, unknown> | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -225,7 +234,7 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
   const token = tokenIn.toLowerCase();
   const t = ctx.nowSec ?? now();
   const prev = getSignal(token);
-  if (prev && prev.onchain_status !== 'skip') return finalOutcome(prev);
+  if (prev && prev.onchain_status !== 'skip' && !ctx.fresh) return finalOutcome(prev);
 
   let launch = getLaunch(token);
 
@@ -261,7 +270,7 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
   const name = card?.name ?? prev?.name ?? null;
   const symbol = card?.symbol ?? prev?.symbol ?? null;
 
-  if (!prev && launchedAt !== null && ageSec > SCAN_RULES.maxScanAgeSec) {
+  if (!prev && !ctx.fresh && launchedAt !== null && ageSec > SCAN_RULES.maxScanAgeSec) {
     const reasons = [`not scanned: launched ${Math.round(ageSec / 3600)}h before it was seen`];
     const none = notRun(reasons[0]!);
     const checks = Object.fromEntries(CHECK_ORDER.map((n) => [n, none])) as Checks;
@@ -270,7 +279,7 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
   }
 
   const holdersFromCard = card?.holders ?? null;
-  const mode: 'full' | 'light' = holdersFromCard !== null && holdersFromCard >= SCAN_RULES.minHolders ? 'full' : 'light';
+  const mode: 'full' | 'light' = ctx.fresh || (holdersFromCard !== null && holdersFromCard >= SCAN_RULES.minHolders) ? 'full' : 'light';
 
   // Launch-window bundles: decided once, then reused (the window never changes).
   // Ask for every trade back to the launch: the count plus a margin, capped.
@@ -475,10 +484,10 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
   // A light rescan that found nothing new refreshes the signals row only: most
   // launches never get a holder, and one audit row per repeat was most of the table.
   const audit = changed || mode === 'full' || verdict.status !== 'skip';
-  saveScan({ token, name, symbol, at: t, status: verdict.status, score: verdict.score, reasons: verdict.reasons, checks, raw }, { audit });
+  if (!ctx.fresh) saveScan({ token, name, symbol, at: t, status: verdict.status, score: verdict.score, reasons: verdict.reasons, checks, raw }, { audit });
 
   let builder: BuilderOutcome | null = null;
-  if (verdict.status === 'pass' && ctx.builder !== false) {
+  if (verdict.status === 'pass' && ctx.builder !== false && !ctx.fresh) {
     builder = await runBuilderCheck(token as Address, { card: detail }).catch((e: unknown) => {
       log.error('builder check crashed', { token, error: errMsg(e) });
       return null;
@@ -498,5 +507,6 @@ export async function scanToken(tokenIn: Address | string, ctx: ScanContext = {}
     changed,
     previousStatus: prev?.onchain_status ?? null,
     builder,
+    raw,
   };
 }

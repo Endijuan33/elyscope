@@ -334,10 +334,14 @@ describe('the legit fixture end to end (mocked GitHub)', () => {
     expect(getListed(card.address)).toBeUndefined();
     const gate = realBuilderGate(
       { verdict: b.verdict, score: b.score, facts: getSignal(card.address)!.builder_facts, list: null },
-      { buyMinScore: 70, buyRequireStrongMatch: true, buyMinAccountAgeDays: 30 },
+      { buyMinScore: 70, buyRequireStrongMatch: true, buyMinAccountAgeDays: 30, confirmWindowHours: 6 },
       NOW,
     );
-    expect(gate).toEqual({ ok: false, reason: 'Not bought: repo does not name the project' });
+    // Plain words: the project itself has not confirmed this token (late confirmation re-checks it for 6 h).
+    expect(gate).toEqual({
+      ok: false,
+      reason: 'Not bought: the project has not confirmed this token yet (neither its repo nor its website names it); checked again for 6 hours after launch',
+    });
   });
 
   it('stores the evidence and the snapshot, lists the builder, and the gate passes it', async () => {

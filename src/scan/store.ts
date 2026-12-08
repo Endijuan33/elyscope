@@ -51,6 +51,9 @@ export interface SignalRow {
   builder_facts: string | null;
   builder_checked_at: number | null;
   updated_at: number;
+  /** Late confirmation (src/builder/confirm.ts); null when it was never involved. */
+  confirmed_at?: number | null;
+  confirm_state?: string | null;
 }
 
 const lc = (v: string | null | undefined): string | null => (v ? v.toLowerCase() : null);
@@ -178,6 +181,17 @@ export function saveScan(r: ScanRecord, opts: { audit?: boolean } = {}): void {
       .prepare('insert into scan_runs (token, at, status, score, reasons, checks_json, raw_json) values (?, ?, ?, ?, ?, ?, ?)')
       .run(token, r.at, r.status, r.score, reasons, checks, raw);
   }).immediate();
+}
+
+/**
+ * Appends a scan_runs audit row only, the signals row untouched: a fresh
+ * on-chain re-check that did not pass (src/builder/confirm.ts) is kept for the
+ * audit without rewriting the stored pass the site shows.
+ */
+export function auditScan(r: ScanRecord): void {
+  db()
+    .prepare('insert into scan_runs (token, at, status, score, reasons, checks_json, raw_json) values (?, ?, ?, ?, ?, ?, ?)')
+    .run(r.token.toLowerCase(), r.at, r.status, r.score, JSON.stringify(r.reasons), toJson(r.checks), toJson(r.raw));
 }
 
 export interface BuilderRecord {

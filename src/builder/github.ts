@@ -11,6 +11,7 @@
  *   reset time; callers get a retryable 'rate_limited' error meanwhile.
  * - No token: nothing is requested ('no_token').
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { secrets } from '../config.js';
 import { db, now } from '../db.js';
 import { errMsg } from '../log.js';
@@ -107,6 +108,19 @@ function noteRateLimit(res: Response): void {
   }
 }
 
+/** A shorter fresh window for every ghGet inside withGithubFreshness (seconds). */
+const freshScope = new AsyncLocalStorage<number>();
+
+/**
+ * Runs fn with cached answers older than freshSec revalidated instead of reused.
+ * The late-confirmation re-checks (src/builder/confirm.ts) use it: a README that
+ * now names the token must be seen within minutes, not after the 6 h cache. A
+ * revalidation sends If-None-Match, and a 304 does not count against the rate limit.
+ */
+export function withGithubFreshness<T>(freshSec: number, fn: () => Promise<T>): Promise<T> {
+  return freshScope.run(Math.max(0, freshSec), fn);
+}
+
 /**
  * GET a GitHub API path (e.g. "/repos/o/r"). `trim` keeps only what the check
  * uses before the body is cached (it gets the response headers too, for Link).
@@ -116,7 +130,8 @@ export async function ghGet<T>(
   opts: { trim?: (body: unknown, headers: Headers) => unknown; freshSec?: number } = {},
 ): Promise<GhResult<T>> {
   const cached = readCache(path);
-  const freshSec = opts.freshSec ?? GITHUB_LIMITS.freshSec;
+  const scoped = freshScope.getStore();
+  const freshSec = Math.min(opts.freshSec ?? GITHUB_LIMITS.freshSec, scoped ?? Number.POSITIVE_INFINITY);
   if (cached && now() - cached.fetched_at < freshSec) {
     return { status: cached.status, body: parse<T>(cached.body), cache: 'fresh' };
   }

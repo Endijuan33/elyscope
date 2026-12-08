@@ -8,6 +8,9 @@
  *   3. scans what is due: new launches first, then 'skip' tokens on their
  *      rescan cadence (pass and refused are final)
  *   4. retries builder checks that failed for a transient reason
+ *   5. the late-confirmation re-checks (src/builder/confirm.ts): a pass that is
+ *      builder ok but not confirmed by the project is checked again every few
+ *      minutes for a few hours after its launch, at most once a minute here
  * Read-only: no transaction is ever sent, nothing is posted. A failure is
  * logged and the loop continues.
  */
@@ -16,6 +19,7 @@ import { errMsg, logger } from '../log.js';
 import * as api from '../montra/api.js';
 import * as events from '../montra/events.js';
 import { runBuilderCheck } from '../builder/index.js';
+import { CONFIRM_RULES, runConfirmPass } from '../builder/confirm.js';
 import { formatScanLine } from './format.js';
 import { CURSOR_KEY, SCAN_RULES } from './rules.js';
 import { scanToken, type ScanOutcome } from './scanner.js';
@@ -54,6 +58,7 @@ export class Watcher {
   private stopped = false;
   private idleMs = 0;
   private lastPruneAt = 0;
+  private lastConfirmAt = 0;
   /** Cards of the newest list past its first page, refreshed every listDeepEverySec. */
   private deepCards = new Map<string, api.ApiToken>();
   private deepAt = 0;
@@ -204,6 +209,16 @@ export class Watcher {
     }
   }
 
+  /** The late-confirmation re-checks, at most once per CONFIRM_RULES.passEverySec. Never throws. */
+  private async confirmIfDue(): Promise<void> {
+    const t = now();
+    if (t - this.lastConfirmAt < CONFIRM_RULES.passEverySec || this.stopped) return;
+    this.lastConfirmAt = t;
+    const r = await runConfirmPass();
+    if (r.confirmed > 0) this.emit(`# confirmed by the project: ${r.confirmed} token(s), buy window open`);
+    if (r.checked > 0 || r.confirmed > 0) log.info('late confirmation pass', { ...r });
+  }
+
   /** scan_runs retention (7 days), at most once per PRUNE_EVERY_SEC. Never throws. */
   private async pruneIfDue(): Promise<void> {
     const t = now();
@@ -264,6 +279,7 @@ export class Watcher {
       report.errors += 1;
       log.error('scan pass failed', { error: errMsg(e) });
     }
+    await this.confirmIfDue();
     await this.pruneIfDue();
     return report;
   }

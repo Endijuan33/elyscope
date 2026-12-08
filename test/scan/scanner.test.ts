@@ -351,6 +351,37 @@ describe('scanToken on real tokens', () => {
   });
 });
 
+describe('a fresh on-chain re-check of a stored pass (late confirmation)', () => {
+  afterEach(() => {
+    rules.maxEntryMultiple = ENTRY_NOW;
+  });
+
+  it('re-reads everything, stores nothing, runs no builder check; refused once the entry line fails after the first hour', async () => {
+    rules.maxEntryMultiple = 3;
+    const f = load('NIO');
+    const first = await scanToken(f.token, { nowSec: f.launchedAt + 1800, builder: false });
+    expect(first.status).toBe('pass');
+    const before = getSignal(f.token) as SignalRow;
+    const calls = vi.mocked(pool.getPoolInfo).mock.calls.length;
+
+    // A plain rescan of a pass is final; the fresh one reads the pool and the quotes again.
+    expect((await scanToken(f.token, { nowSec: f.launchedAt + 3 * 3600 })).mode).toBe('final');
+    const again = await scanToken(f.token, { nowSec: f.launchedAt + 3 * 3600, fresh: true });
+    expect(again).toMatchObject({ status: 'pass', mode: 'full', builder: null });
+    expect(again.raw).toMatchObject({ holders: { count: 39 }, pool: { hookKnown: true } });
+    expect(vi.mocked(pool.getPoolInfo).mock.calls.length).toBeGreaterThan(calls);
+    expect(getSignal(f.token)).toEqual(before);
+    expect(runs(f.token)).toBe(1);
+
+    // Under the 2x line NIO (2.8x the launch) no longer passes: 3 hours after the launch the pending entry is a refusal.
+    rules.maxEntryMultiple = 2;
+    const late = await scanToken(f.token, { nowSec: f.launchedAt + 3 * 3600, fresh: true });
+    expect(late.status).toBe('refused');
+    expect(late.reasons.join(' ')).toMatch(/market cap 2\.8x the launch \(above 2x\) 1h after launch/);
+    expect(getSignal(f.token)).toEqual(before);
+  });
+});
+
 describe('rawEntryFacts', () => {
   it('reads the seed range, the quote side and the API price from the token detail, null when missing', () => {
     const f = loadTokenFixture('NIO');

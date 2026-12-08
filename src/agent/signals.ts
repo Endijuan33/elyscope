@@ -26,10 +26,18 @@ const COLUMNS = `s.token, s.name, s.symbol, s.scanned_at, s.onchain_status, s.on
 
 /**
  * Fresh on-chain passes the agent has not traded in this mode yet, newest first.
- * Fresh = the first pass or the first builder verdict is at most maxAgeSec old
- * (owner rule: buy when the call comes, never an old pass, for example after a
- * restart or a config change). Both times are set once (src/db.ts triggers): a
- * builder retry rewrites builder_checked_at, but it never makes an old pass fresh.
+ * Fresh = the first pass, the first builder verdict or the late confirmation is
+ * at most maxAgeSec old (owner rule: buy when the call comes, never an old pass,
+ * for example after a restart or a config change). The first two are set once
+ * (src/db.ts triggers): a builder retry rewrites builder_checked_at, but it never
+ * makes an old pass fresh.
+ *
+ * confirmed_at (src/builder/confirm.ts) is set once, when a re-check found the
+ * project's own confirmation of the token AND a fresh on-chain re-check passed at
+ * that moment (the scan is stored again then). A token the project confirms hours
+ * after its launch therefore gets the same short buy window, counted from the
+ * confirmation, never from the original pass, and its on-chain facts are as fresh
+ * as a new pass's. Every other gate still applies (src/agent/buy.ts, src/sender.ts).
  */
 export function candidateSignals(nowSec: number, dryRun: boolean, maxAgeSec: number = AGENT_PARAMS.signalMaxAgeSec): SignalRow[] {
   return db()
@@ -38,7 +46,7 @@ export function candidateSignals(nowSec: number, dryRun: boolean, maxAgeSec: num
       // the ~330 junk launches an hour fill all the slots and starve the rare pass
       // (seen live: the only pass of a 4 h window was never evaluated).
       `select ${COLUMNS} from signals s
-       where max(coalesce(s.first_pass_at, s.scanned_at), coalesce(s.first_verdict_at, 0)) >= ?
+       where max(coalesce(s.first_pass_at, s.scanned_at), coalesce(s.first_verdict_at, 0), coalesce(s.confirmed_at, 0)) >= ?
          and s.onchain_status = 'pass'
          and not exists (select 1 from positions p where p.token = lower(s.token) and p.dry_run = ?)
        order by s.scanned_at desc

@@ -343,6 +343,25 @@ const COLUMNS: ReadonlyArray<{ table: string; column: string; type: string; back
     type: 'integer',
     backfill: `update signals set first_verdict_at = builder_checked_at where first_verdict_at is null and builder_checked_at is not null`,
   },
+  // Late confirmation (src/builder/confirm.ts, owner decision 2026-12-08). A pass whose
+  // builder check is ok but not confirmed by the project is re-checked for
+  // risk.builders.confirmWindowHours after the launch. Existing rows stay NULL.
+  {
+    // When a re-check found the project's confirmation AND a fresh on-chain re-check
+    // passed. Set once. The agent's buy freshness counts from it (src/agent/signals.ts).
+    table: 'signals',
+    column: 'confirmed_at',
+    type: 'integer',
+  },
+  // 'waiting' (re-checks running), 'confirmed' (confirmed_at set), 'onchain_failed'
+  // (confirmed by the project, but the fresh on-chain re-check refused: never bought),
+  // 'red_flag' (a re-check found a red flag). NULL: no late confirmation involved.
+  { table: 'signals', column: 'confirm_state', type: 'text' },
+  /** The last confirmation re-check (unix seconds) and how many ran. */
+  { table: 'signals', column: 'confirm_checked_at', type: 'integer' },
+  { table: 'signals', column: 'confirm_checks', type: 'integer' },
+  /** What the last confirmation re-check found, in plain words. */
+  { table: 'signals', column: 'confirm_note', type: 'text' },
   // Live sends: the nonce the transaction was signed with (reconciliation reads it).
   { table: 'sends', column: 'nonce', type: 'integer' },
   {
@@ -381,6 +400,8 @@ end;
 
 -- scan_runs retention deletes by age
 create index if not exists scan_runs_at on scan_runs(at);
+-- the late-confirmation re-checks look at recent passes only
+create index if not exists signals_first_pass on signals(first_pass_at) where first_pass_at is not null;
 -- one buy per token: the send function looks up earlier sends by purpose and ref
 create index if not exists sends_purpose_ref on sends(purpose, ref);
 create index if not exists sends_tx_hash on sends(tx_hash);
@@ -499,7 +520,9 @@ select token, name, symbol, github_url, onchain_score, builder_score,
   case when json_valid(builder_facts) then json_extract(builder_facts, '$.facts.commits.headSha') end,
   coalesce(builder_checked_at, scanned_at)
 from signals
-where onchain_status = 'pass' and builder_verdict = 'ok' and coalesce(github_url, '') <> '';
+where onchain_status = 'pass' and builder_verdict = 'ok' and coalesce(github_url, '') <> ''
+  -- never a token its project has not confirmed (src/builder/list.ts listBuilder refuses it too)
+  and coalesce(case when json_valid(builder_facts) then json_extract(builder_facts, '$.evidence.tokenLink') end, '') not in ('claimed', 'conflict');
 `;
 
 /** Adds the COLUMNS a database lacks (idempotent), then the triggers and indexes. Exported for tests. */

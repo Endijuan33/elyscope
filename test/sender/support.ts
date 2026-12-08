@@ -388,6 +388,8 @@ export const RELAXED_BUILDERS = {
   buyMinScore: 0,
   buyRequireStrongMatch: false,
   buyMinAccountAgeDays: 0,
+  confirmWindowHours: 6,
+  confirmEveryMin: 10,
 };
 
 /** builder_facts of a verified real builder: what the real-builder buy gate reads (evidence). */

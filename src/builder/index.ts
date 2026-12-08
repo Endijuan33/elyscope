@@ -276,39 +276,43 @@ export async function checkBuilderLinks(input: BuilderInput, opts: { fetchPage?:
   }
 }
 
-export async function runBuilderCheck(tokenIn: Address | string, opts: BuilderOptions = {}): Promise<BuilderOutcome> {
-  const token = tokenIn.toLowerCase();
-  const sig = getSignal(token);
-  if (!sig || sig.onchain_status !== 'pass') {
-    throw new Error(`builder check refused: on-chain status is ${sig?.onchain_status ?? 'missing'}, it runs only after a pass`);
-  }
-  const at = opts.nowSec ?? now();
-  const attempts = previousAttempts(sig.builder_facts) + 1;
-  const launch = getLaunch(token);
-
-  const finish = (o: BuilderOutcome, facts: Record<string, unknown>): BuilderOutcome => {
-    const rec: BuilderRecord = {
-      githubUrl: o.githubUrl,
-      githubSource: o.githubSource,
-      githubOthers: o.githubOthers,
-      score: o.score,
-      verdict: o.verdict,
-      reasons: o.reasons,
-      facts: { ...facts, retryable: o.retryable, attempts },
-      at,
-    };
-    saveBuilder(token, rec);
-    // A verified builder (on-chain pass, verdict ok, GitHub link) enters the Builders List once.
-    if (o.verdict === 'ok' && o.githubUrl) {
-      try {
-        listBuilder(token, at);
-      } catch (e) {
-        log.error('builders list insert failed', { token, error: errMsg(e) });
-      }
-    }
-    return o;
+/**
+ * Stores a builder result on the signals row (attempts counted) and lists a
+ * verified builder (on-chain pass, verdict ok, GitHub link, confirmed by the
+ * project: src/builder/list.ts) on the Builders List once.
+ */
+export function storeBuilderResult(token: string, r: BuilderResult, at: number, attempts: number): BuilderOutcome {
+  const o = r.outcome;
+  const rec: BuilderRecord = {
+    githubUrl: o.githubUrl,
+    githubSource: o.githubSource,
+    githubOthers: o.githubOthers,
+    score: o.score,
+    verdict: o.verdict,
+    reasons: o.reasons,
+    facts: { ...r.facts, retryable: o.retryable, attempts },
+    at,
   };
+  saveBuilder(token, rec);
+  if (o.verdict === 'ok' && o.githubUrl) {
+    try {
+      listBuilder(token, at);
+    } catch (e) {
+      log.error('builders list insert failed', { token, error: errMsg(e) });
+    }
+  }
+  return o;
+}
 
+/**
+ * The builder check of a stored token (its Montra links read again), with
+ * nothing stored: runBuilderCheck stores it, the late-confirmation re-checks
+ * (src/builder/confirm.ts) decide themselves what to keep.
+ */
+export async function checkStoredToken(tokenIn: Address | string, opts: BuilderOptions = {}): Promise<BuilderResult> {
+  const token = tokenIn.toLowerCase();
+  const at = opts.nowSec ?? now();
+  const launch = getLaunch(token);
   let card = opts.card ?? null;
   if (!card || !card.links) {
     try {
@@ -318,15 +322,30 @@ export async function runBuilderCheck(tokenIn: Address | string, opts: BuilderOp
     }
   }
   if (!card) {
-    return finish(
-      { verdict: 'unknown', score: null, reasons: ['token links unavailable (Montra API)'], githubUrl: null, githubSource: null, githubOthers: [], retryable: true },
-      { stage: 'links' },
-    );
+    return {
+      outcome: { verdict: 'unknown', score: null, reasons: ['token links unavailable (Montra API)'], githubUrl: null, githubSource: null, githubOthers: [], retryable: true },
+      facts: { stage: 'links' },
+    };
   }
-
-  const r = await checkBuilderLinks(
+  return checkBuilderLinks(
     { name: card.name, symbol: card.symbol, links: card.links, launchedAt: launch?.launched_at ?? card.launchedAt ?? null, token, creator: launch?.creator ?? card.creator ?? null },
     { fetchPage: opts.fetchPage, nowSec: at },
   );
-  return finish(r.outcome, r.facts);
+}
+
+export async function runBuilderCheck(tokenIn: Address | string, opts: BuilderOptions = {}): Promise<BuilderOutcome> {
+  const token = tokenIn.toLowerCase();
+  const sig = getSignal(token);
+  if (!sig || sig.onchain_status !== 'pass') {
+    throw new Error(`builder check refused: on-chain status is ${sig?.onchain_status ?? 'missing'}, it runs only after a pass`);
+  }
+  const at = opts.nowSec ?? now();
+  const attempts = previousAttempts(sig.builder_facts) + 1;
+  const r = await checkStoredToken(token, { ...opts, nowSec: at });
+  return storeBuilderResult(token, r, at, attempts);
+}
+
+/** How many builder checks a stored row already counts (builder_facts.attempts). */
+export function builderAttempts(facts: string | null): number {
+  return previousAttempts(facts);
 }

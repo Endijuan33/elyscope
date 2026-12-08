@@ -58,7 +58,9 @@
     "mcapDropRemovePct": 95,
     "buyMinScore": 70,
     "buyRequireStrongMatch": true,
-    "buyMinAccountAgeDays": 30
+    "buyMinAccountAgeDays": 30,
+    "confirmWindowHours": 6,
+    "confirmEveryMin": 10
   },
   "launch": { "maxFirstBuyHype": 0 },
   "testTrade": { "maxHype": 0.05 },

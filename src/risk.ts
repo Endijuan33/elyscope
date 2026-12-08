@@ -139,6 +139,22 @@ export const riskSchema = z.object({
       buyRequireStrongMatch: z.boolean().default(true),
       /** The agent buys only when the GitHub owner account is at least this many days old. */
       buyMinAccountAgeDays: z.number().min(0).default(30),
+      /**
+       * Late confirmation (owner decision 2026-12-08, "strict + late confirmation"):
+       * a pass whose builder check is ok but not confirmed by the project (neither
+       * the repo nor its website names the token) is re-checked for this many hours
+       * after the launch. Most real teams publish the contract address within the
+       * first hours (README, website); after that a token is rarely still a fresh
+       * buy, so the window stays short. 0 turns the re-checks off.
+       */
+      confirmWindowHours: z.number().min(0).max(48).default(6),
+      /**
+       * Minutes between two confirmation re-checks of one token. 10 minutes keeps
+       * GitHub load modest (at most 36 re-checks per token over 6 hours, about 15
+       * GitHub requests each) and still catches a confirmation soon after it is
+       * published. A confirmation opens the buy window at that moment.
+       */
+      confirmEveryMin: z.number().min(1).max(240).default(10),
     })
     .optional(),
   launch: z.object({ maxFirstBuyHype: z.number().nonnegative() }),

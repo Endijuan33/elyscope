@@ -83,12 +83,15 @@ export interface RealBuilderRules {
   buyMinScore: number;
   buyRequireStrongMatch: boolean;
   buyMinAccountAgeDays: number;
+  /** How long after the launch an unconfirmed token is re-checked (src/builder/confirm.ts); only for the reason text. */
+  confirmWindowHours?: number;
 }
 
 export type RealBuilderDecision = { ok: true; reason: string } | { ok: false; reason: string };
 
 interface StoredEvidence {
   strongMatch?: unknown;
+  tokenLink?: unknown;
   strongWhy?: unknown;
   ownerCreatedAt?: unknown;
   ownerType?: unknown;
@@ -115,6 +118,14 @@ function age(sec: number): string {
   return `${Math.floor(d / 365)} years`;
 }
 
+/** "the project has not confirmed this token yet ...": the gate reason for a token only its own links tie to the repo. */
+export function notConfirmedReason(windowHours: number | undefined): string {
+  const base = 'the project has not confirmed this token yet (neither its repo nor its website names it)';
+  if (windowHours === undefined || !(windowHours > 0)) return base;
+  const h = Number.isInteger(windowHours) ? String(windowHours) : windowHours.toFixed(1);
+  return `${base}; checked again for ${h} hour${windowHours === 1 ? '' : 's'} after launch`;
+}
+
 export function realBuilderGate(i: RealBuilderInput, rules: RealBuilderRules, nowSec: number): RealBuilderDecision {
   const no = (why: string): RealBuilderDecision => ({ ok: false, reason: `Not bought: ${why}` });
   if (i.list && (i.list.status === 'flagged' || i.list.status === 'removed')) {
@@ -131,7 +142,11 @@ export function realBuilderGate(i: RealBuilderInput, rules: RealBuilderRules, no
   }
   const ev = storedEvidence(i.facts);
   if (rules.buyRequireStrongMatch) {
-    if (!ev || ev.strongMatch !== true) return no('repo does not name the project');
+    if (!ev || ev.strongMatch !== true) {
+      // The repo fits, but only the token points at it: the project itself has not confirmed this token.
+      if (ev && ev.tokenLink === 'claimed') return no(notConfirmedReason(rules.confirmWindowHours));
+      return no('repo does not name the project');
+    }
     const why = Array.isArray(ev.strongWhy) && typeof ev.strongWhy[0] === 'string' ? ev.strongWhy[0] : 'the repo matches the project';
     parts.push(why);
   }

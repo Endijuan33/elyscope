@@ -16,6 +16,39 @@ import { cleanText, defang, num, safeGithubUrl, safeName, unitsToDecimal } from 
 export type BuilderVerdict = 'ok' | 'weak' | 'none' | 'unknown' | 'red_flag';
 export const BUILDER_VERDICTS: readonly BuilderVerdict[] = ['ok', 'weak', 'none', 'unknown', 'red_flag'];
 
+/**
+ * Whether the project itself confirmed the token, from the stored builder facts
+ * (builder_facts.evidence, written by src/builder/index.ts):
+ *   confirmed    the repo or the project's own website names the token (or the
+ *                wallet that launched it)
+ *   unconfirmed  the repo looks fine but only the token points at it (a copycat
+ *                can do that): shown with a warning, never as a plain "ok"
+ *   null         nothing to say (no evidence stored, an older check, or no token
+ *                address to look for)
+ * With the owner switch BUILDER_RULES.requireTokenAck off, the one-way match is a
+ * strong match again (evidence.strongMatch true), so nothing reads as unconfirmed.
+ */
+export type Confirmation = 'confirmed' | 'unconfirmed' | null;
+
+export function confirmationOf(facts: unknown): Confirmation {
+  const v = typeof facts === 'string' ? parseJson(facts) : facts;
+  const ev = isObj(v) && isObj(v.evidence) ? v.evidence : null;
+  if (!ev) return null;
+  if (ev.tokenLink === 'acknowledged') return 'confirmed';
+  if (ev.tokenLink === 'claimed' && ev.strongMatch !== true) return 'unconfirmed';
+  return null;
+}
+
+/** An "ok" builder verdict the project has not confirmed: capped (shown and posted as unconfirmed). */
+export function isUnconfirmedOk(verdict: unknown, facts: unknown): boolean {
+  return verdict === 'ok' && confirmationOf(facts) === 'unconfirmed';
+}
+
+/** SQL for isUnconfirmedOk on a signals row (alias `s`), safe on rows whose builder_facts is not JSON. */
+export const UNCONFIRMED_OK_SQL = `(s.builder_verdict = 'ok' and case when json_valid(s.builder_facts)
+  then json_extract(s.builder_facts, '$.evidence.tokenLink') = 'claimed'
+   and coalesce(json_extract(s.builder_facts, '$.evidence.strongMatch'), 0) <> 1 else 0 end)`;
+
 /** The columns of the `signals` table (src/db.ts). */
 export interface SignalRow {
   token: string;
@@ -36,6 +69,9 @@ export interface SignalRow {
   builder_facts: string | null;
   builder_checked_at: number | null;
   updated_at: number;
+  /** Late confirmation (src/builder/confirm.ts); missing on rows read by older queries. */
+  confirmed_at?: number | null;
+  confirm_state?: string | null;
 }
 
 export interface SignalNumbers {
@@ -66,6 +102,12 @@ export interface SignalView {
     reasons: string[];
     githubUrl: string | null;
     checkedAt: number | null;
+    /** Whether the project itself confirmed the token (see confirmationOf). */
+    confirmation: Confirmation;
+    /** How the project confirmed it ("the repo names the token address"), null when it did not. */
+    confirmedWhy: string | null;
+    /** When a late re-check confirmed it (after the first check), null otherwise. */
+    confirmedAt: number | null;
   };
 }
 
@@ -239,12 +281,24 @@ export function signalView(row: SignalRow): SignalView {
       reasons: parseReasons(row.builder_reasons, 6),
       githubUrl: safeGithubUrl(row.github_url),
       checkedAt: num(row.builder_checked_at),
+      confirmation: confirmationOf(row.builder_facts),
+      confirmedWhy: confirmedWhy(row.builder_facts),
+      confirmedAt: num(row.confirmed_at ?? null),
     },
   };
 }
 
-/** Plain-words label for a builder verdict. */
-export function verdictLabel(v: BuilderVerdict | null): string {
+/** The first reason the stored evidence gives for the project's confirmation, cleaned; null without one. */
+function confirmedWhy(facts: unknown): string | null {
+  if (confirmationOf(facts) !== 'confirmed') return null;
+  const v = typeof facts === 'string' ? parseJson(facts) : facts;
+  const why = isObj(v) && isObj(v.evidence) && Array.isArray(v.evidence.strongWhy) ? v.evidence.strongWhy[0] : null;
+  return typeof why === 'string' ? defang(cleanText(why, 140)) || null : null;
+}
+
+/** Plain-words label for a builder verdict; an unconfirmed "ok" never reads as ok. */
+export function verdictLabel(v: BuilderVerdict | null, confirmation: Confirmation = null): string {
+  if (v === 'ok' && confirmation === 'unconfirmed') return 'builder not confirmed by the project';
   switch (v) {
     case 'ok':
       return 'builder ok';
