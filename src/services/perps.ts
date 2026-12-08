@@ -90,6 +90,8 @@ async function minuteLoop(): Promise<void> {
       kvSet('perps:heartbeat', String(now()));
       kvSet('perps:mode', perpsModeText());
       kvSet('perps:streams', streamsText());
+      // For the website: which liquidation streams are connected now, and since when (ms).
+      kvSet('perps:liq_live', JSON.stringify(Object.fromEntries([...liqs.sockets.entries()].map(([k, x]) => [k, x.connectedSince]))));
       const coins = topCoins(loadPerps().universe.topN);
       trades.setCoins(coins);
       liqs.setCoins(coins);

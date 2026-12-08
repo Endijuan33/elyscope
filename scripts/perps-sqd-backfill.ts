@@ -27,8 +27,8 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 const DIR = arg('--data') ?? join(config.root, 'data', 'perps-sqd');
 const DAYS = Number(arg('--days') ?? 14);
-/** About 14 HyperCore blocks a second (measured 2026-12-07): 50k blocks is about an hour. */
-const CHUNK = 50_000;
+/** About 14 HyperCore blocks a second (measured 2026-12-07): 400k blocks is about 8 hours (--chunk to change). */
+const CHUNK = Number(arg('--chunk') ?? 400_000);
 const BLOCKS_PER_SEC = 14;
 
 export interface ChunkFile {
@@ -59,7 +59,8 @@ async function main(): Promise<void> {
     if (done.has(from)) continue;
     const to = from + CHUNK - 1;
     const file: ChunkFile = { fromBlock: from, toBlock: to, fromTime: null, toTime: null, fills: 0, buckets: [] };
-    const all: Parameters<typeof flowBuckets>[0] = [];
+    const merged = new Map<string, FlowBucket>();
+    let fills = 0;
     let cursor = from;
     while (cursor <= to) {
       const r = await streamFills(cursor, to, whales);
@@ -69,7 +70,16 @@ async function main(): Promise<void> {
         await sleep(wait);
         continue;
       }
-      all.push(...r.chunk.fills);
+      fills += r.chunk.fills.length;
+      for (const b of flowBuckets(r.chunk.fills, null)) {
+        const k = `${b.coin}|${b.minute}`;
+        const m = merged.get(k);
+        if (m) {
+          m.buy += b.buy;
+          m.sell += b.sell;
+          m.n += b.n;
+        } else merged.set(k, b);
+      }
       if (r.chunk.lastTime !== null) {
         file.toTime = r.chunk.lastTime;
         file.fromTime ??= r.chunk.fills[0]?.time ?? r.chunk.lastTime;
@@ -78,11 +88,11 @@ async function main(): Promise<void> {
       cursor = r.chunk.lastBlock + 1;
       await sleep(1_000);
     }
-    file.fills = all.length;
-    file.buckets = flowBuckets(all, null);
+    file.fills = fills;
+    file.buckets = [...merged.values()];
     writeFileSync(join(DIR, 'chunks', `${from}.json`), JSON.stringify(file));
     if (process.argv.includes('--db')) saveFlow(file.buckets, 'sqd');
-    out(`chunk ${from}: ${all.length} fills${file.toTime ? `, up to ${new Date(file.toTime).toISOString()}` : ''}`);
+    out(`chunk ${from}: ${fills} fills${file.toTime ? `, up to ${new Date(file.toTime).toISOString()}` : ''}`);
     await sleep(2_000);
   }
   out('done');

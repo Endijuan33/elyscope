@@ -228,3 +228,17 @@ export function kvPerps(): { heartbeat: number | null; lastHour: number | null; 
   const lh = g('perps:last_hour');
   return { heartbeat: hb ? Number(hb) : null, lastHour: lh ? Number(lh) : null, lastError: g('perps:last_error') ?? null };
 }
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** The total of closed positions per mode (for the website and /status). Results not known yet are counted apart, never as 0. */
+export function perpsTotals(dryRun: boolean): { closed: number; wins: number; losses: number; unknown: number; pnlUsd: number | null } {
+  const r = db()
+    .prepare(
+      `select count(*) n, sum(case when pnl_usd > 0 then 1 else 0 end) w, sum(case when pnl_usd <= 0 then 1 else 0 end) l,
+         sum(case when pnl_usd is null then 1 else 0 end) u, sum(pnl_usd) s
+       from perps_positions where status = 'closed' and dry_run = ?`,
+    )
+    .get(dryRun ? 1 : 0) as { n: number; w: number | null; l: number | null; u: number | null; s: number | null };
+  return { closed: r.n, wins: r.w ?? 0, losses: r.l ?? 0, unknown: r.u ?? 0, pnlUsd: r.s === null ? null : round2(r.s) };
+}

@@ -937,7 +937,7 @@ describe('the web code never reaches secrets, the sender or the posting clients'
 
   it('the import graph of the web server stays away from the sender and the posting clients', () => {
     const files = [...graph(join(ROOT, 'src', 'services', 'web.ts'))].map((f) => f.slice(ROOT.length + 1));
-    for (const banned of ['src/sender.ts', 'src/posting/telegram.ts', 'src/posting/x.ts', 'src/posting/index.ts', 'src/posting/commands.ts']) {
+    for (const banned of ['src/sender.ts', 'src/posting/telegram.ts', 'src/posting/x.ts', 'src/posting/index.ts', 'src/posting/commands.ts', 'src/perps/exchange.ts', 'src/perps/sign.ts', 'src/perps/trader.ts']) {
       expect(files).not.toContain(banned);
     }
     expect(files).toContain('src/web/server.ts');
