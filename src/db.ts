@@ -681,6 +681,18 @@ create table if not exists perps_whale_pos (
 );
 create index if not exists perps_whale_pos_coin on perps_whale_pos(coin);
 
+-- fills of the tracked whales per coin and minute: 'sqd' (SQD portal, hyperliquid-fills) or 'ws' (the public trade stream)
+create table if not exists perps_whale_flow (
+  coin text not null,
+  minute integer not null,
+  source text not null,
+  buy_ntl real not null,                 -- USD the tracked wallets bought
+  sell_ntl real not null,                -- USD they sold
+  n integer not null,
+  primary key (coin, minute, source)
+);
+create index if not exists perps_whale_flow_minute on perps_whale_flow(minute);
+
 -- context recorded every scoring hour for every scored coin (to measure later whether it has an edge)
 create table if not exists perps_context_hist (
   hour_at integer not null,
