@@ -150,7 +150,7 @@ function seed(): void {
   launch.run(T.lowScore, t - 3 * 86400, t - 3 * 86400 + 60);
 }
 
-const ENDPOINTS = ['/state.json', '/pulse.json', '/signals.json', '/signals.json?status=all', '/signals.json?status=signal','/trades.json', '/trades.json?mode=all', '/decisions.json', '/burns.json', '/settlements.json'];
+const ENDPOINTS = ['/state.json', '/pulse.json', '/signals.json', '/signals.json?status=all', '/signals.json?status=signal', '/signals.json?status=trending', '/signals.json?status=safe', '/trades.json', '/trades.json?mode=all', '/decisions.json', '/burns.json', '/settlements.json'];
 
 let srv: { port: number; close: () => Promise<void> };
 

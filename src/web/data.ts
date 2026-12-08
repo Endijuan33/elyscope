@@ -371,8 +371,13 @@ export function lastScanAt(): number | null {
  * status 'signal': the owner rule for what the site shows as a signal (no GitHub link,
  * no signal): an on-chain pass whose builder check is stored, with a GitHub link and
  * no builder red flag. 'pass': every on-chain pass. 'all': every scanned launch.
+ * 'trending': launches running right now (see TRENDING_RULE). 'safe': signals with a
+ * confirmed builder (see isConfirmedBuilderRow), what the agent buys.
  */
-export type SignalsStatus = 'signal' | 'pass' | 'all';
+export type SignalsStatus = BaseSignalsStatus | 'trending' | 'safe';
+
+/** The statuses read straight from the stored scans. */
+type BaseSignalsStatus = 'signal' | 'pass' | 'all';
 
 /** Which chains /signals.json lists: 'elysium' (Montra), 'hyperliquid' (HyperEVM and HyperCore spot, signals only) or both. */
 export type SignalsChain = 'all' | 'elysium' | 'hyperliquid';
@@ -399,6 +404,81 @@ export function isSiteSignal(row: SignalFacts): boolean {
   const verdict = asVerdict(row.builder_verdict);
   if (row.list_status === 'removed') return false;
   return row.onchain_status === 'pass' && verdict !== null && verdict !== 'red_flag' && safeGithubUrl(row.github_url) !== null;
+}
+
+/**
+ * The terminal's Trending column: a launch of the last `windowSec` with a live market cap,
+ * at least `minMultiple` times its market cap at the call (else at the scan), and not more
+ * than `maxOffPeak` under the highest multiple seen (still running, not fading). Ranked by
+ * that multiple. Unknown numbers are never ranked.
+ */
+export const TRENDING_RULE = { windowSec: 86_400, minMultiple: 1.05, maxOffPeak: 0.3 } as const;
+
+/** How many of the newest passes and of the newest launches Trending ranks. */
+const TRENDING_POOL = 100;
+
+export interface TrendingFacts {
+  token: string;
+  launchedAt: unknown;
+  scannedAt: unknown;
+  numbers: { marketCapNowUsd: unknown; multiple: unknown; peakMultiple: unknown };
+}
+
+/** The multiple a row is ranked by in Trending, or null when it is not trending (see TRENDING_RULE). */
+export function trendingMultiple(r: TrendingFacts, at: number): number | null {
+  const born = num(r.launchedAt) ?? num(r.scannedAt);
+  if (born === null || at - born > TRENDING_RULE.windowSec) return null;
+  const cap = num(r.numbers.marketCapNowUsd);
+  if (cap === null || cap <= 0) return null;
+  const m = num(r.numbers.multiple);
+  if (m === null || m < TRENDING_RULE.minMultiple) return null;
+  const peak = num(r.numbers.peakMultiple);
+  if (peak !== null && peak > 0 && m < peak * (1 - TRENDING_RULE.maxOffPeak)) return null;
+  return m;
+}
+
+/** The trending rows, each token once, highest multiple first (newer launch first on a tie). */
+export function rankTrending<T extends TrendingFacts>(rows: T[], at: number, limit: number): T[] {
+  const seen = new Set<string>();
+  const out: Array<{ r: T; m: number; born: number }> = [];
+  for (const r of rows) {
+    const key = r.token.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const m = trendingMultiple(r, at);
+    if (m !== null) out.push({ r, m, born: num(r.launchedAt) ?? num(r.scannedAt) ?? 0 });
+  }
+  out.sort((a, b) => b.m - a.m || b.born - a.born || a.r.token.localeCompare(b.r.token));
+  return out.slice(0, limit).map((x) => x.r);
+}
+
+/** The least builder score of the terminal's Safe column (the owner's "confirmed builders"). */
+export const SAFE_MIN_BUILDER_SCORE = 70;
+
+export interface SafeFacts {
+  isSignal: boolean;
+  onchain: { status: unknown };
+  builder: { verdict: unknown; score: unknown; confirmation?: unknown; listStatus?: unknown };
+}
+
+/**
+ * The terminal's Safe column: a signal (on-chain pass, GitHub link, no red flag) whose builder
+ * check is ok with a score of SAFE_MIN_BUILDER_SCORE or more, confirmed by the project itself,
+ * and neither flagged nor removed on the Builders List since.
+ */
+export function isConfirmedBuilderRow(r: SafeFacts): boolean {
+  const b = r.builder;
+  const score = num(b.score);
+  return (
+    r.isSignal === true &&
+    r.onchain.status === 'pass' &&
+    b.verdict === 'ok' &&
+    score !== null &&
+    score >= SAFE_MIN_BUILDER_SCORE &&
+    b.confirmation === 'confirmed' &&
+    b.listStatus !== 'removed' &&
+    b.listStatus !== 'flagged'
+  );
 }
 
 /** "2 h", "40 min": a short duration for the confirmation lines. */
@@ -499,7 +579,7 @@ export function signalCounts(): SignalCounts {
   return { scanned, passed, signals, removed, noGithub, redFlag, pending, refused, skipped: scanned - passed - refused };
 }
 
-const STATUS_WHERE: Record<SignalsStatus, string> = {
+const STATUS_WHERE: Record<BaseSignalsStatus, string> = {
   all: '',
   pass: "where s.onchain_status = 'pass'",
   signal: `where s.onchain_status = 'pass' and s.builder_verdict is not null and s.builder_verdict <> 'red_flag'
@@ -519,17 +599,15 @@ export function shownOnchainScore(status: string, score: number | null, firstRea
 
 export function signalsJson(q: SignalsQuery) {
   const chain: SignalsChain = q.chain ?? 'all';
-  const elysium = chain === 'hyperliquid' ? [] : elysiumSignalRows(q);
-  // Hyperliquid rows (src/hl): signals only, the agent never trades them. Their post links by "hl:<chain>:<address>".
-  const hlRows = chain === 'elysium' ? [] : hlSignalRows(q.status, q.limit);
-  const hlPosts = postLinks(
-    'signal',
-    hlRows.map((r) => r.ref),
-  );
-  const hyperliquid = hlRows.map(({ ref, ...r }) => ({ ...r, post: hlPosts.get(ref) ?? null }));
-  const when = (r: { launchedAt: unknown; scannedAt: unknown }): number => num(r.launchedAt) ?? num(r.scannedAt) ?? 0;
-  // Merged newest launch first; with one chain the rows keep their own order.
-  const signals = elysium.length && hyperliquid.length ? [...elysium, ...hyperliquid].sort((a, b) => when(b) - when(a)) : [...elysium, ...hyperliquid];
+  let signals;
+  if (q.status === 'trending') {
+    // Only Elysium rows carry a live market cap (the Hyperliquid rows have no "now" figures).
+    const pool = chain === 'hyperliquid' ? [] : [...elysiumSignalRows({ status: 'pass', limit: TRENDING_POOL }), ...elysiumSignalRows({ status: 'all', limit: TRENDING_POOL })];
+    signals = rankTrending(pool, now(), q.limit);
+  } else if (q.status === 'safe') {
+    // What the agent buys: Elysium only, the agent never trades a Hyperliquid token.
+    signals = chain === 'hyperliquid' ? [] : elysiumSignalRows({ status: 'signal', limit: 100 }).filter(isConfirmedBuilderRow).slice(0, q.limit);
+  } else signals = mergedSignalRows(q.status, q.limit, chain);
   const elyCounts = signalCounts();
   return {
     generatedAt: now(),
@@ -544,7 +622,22 @@ export function signalsJson(q: SignalsQuery) {
   };
 }
 
-function elysiumSignalRows(q: SignalsQuery) {
+/** The rows of one stored status on the chosen chains, newest launch first. */
+function mergedSignalRows(status: BaseSignalsStatus, limit: number, chain: SignalsChain) {
+  const elysium = chain === 'hyperliquid' ? [] : elysiumSignalRows({ status, limit });
+  // Hyperliquid rows (src/hl): signals only, the agent never trades them. Their post links by "hl:<chain>:<address>".
+  const hlRows = chain === 'elysium' ? [] : hlSignalRows(status, limit);
+  const hlPosts = postLinks(
+    'signal',
+    hlRows.map((r) => r.ref),
+  );
+  const hyperliquid = hlRows.map(({ ref, ...r }) => ({ ...r, post: hlPosts.get(ref) ?? null }));
+  const when = (r: { launchedAt: unknown; scannedAt: unknown }): number => num(r.launchedAt) ?? num(r.scannedAt) ?? 0;
+  // Merged newest launch first; with one chain the rows keep their own order.
+  return elysium.length && hyperliquid.length ? [...elysium, ...hyperliquid].sort((a, b) => when(b) - when(a)) : [...elysium, ...hyperliquid];
+}
+
+function elysiumSignalRows(q: { status: BaseSignalsStatus; limit: number }) {
   // Newest launch first: the launch time Montra reported, else when the watcher first saw
   // it, else the scan. Never the time of the latest re-scan, which moves old launches up.
   const rows = (
