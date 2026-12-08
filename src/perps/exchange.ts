@@ -178,8 +178,11 @@ function check(req: PerpsRequest, pos: PositionRow, cfg: PerpsConfig, dryRun: bo
       if (call.coin !== pos.coin || call.direction !== pos.direction) return no('position does not match its call');
       if (!bandTraded(cfg, call.direction, call.band)) return no(`${call.direction} ${call.band} is not a traded band`);
       if (nowSec - call.entry_at > MAX_CALL_AGE_SEC) return no('the call is too old to open now');
-      const posted = db().prepare(`select id from posts where kind = 'perps' and ref = ? and channel = 'telegram' limit 1`).get(`perps:call:${call.id}`);
-      if (!posted) return no('the call was not posted yet: the call goes out first');
+      // A live order needs a real (not printed) post of its call; a simulated one any post.
+      const posted = db()
+        .prepare(`select id from posts where kind = 'perps' and ref = ? and channel = 'telegram' ${dryRun ? '' : 'and dry_run = 0'} limit 1`)
+        .get(`perps:call:${call.id}`);
+      if (!posted) return no(dryRun ? 'the call was not posted yet: the call goes out first' : 'no live post of the call: the call must go out before the order');
       const ctx = freshCtx(pos.coin, nowSec);
       if (typeof ctx === 'string') return no(ctx);
       if (req.kind === 'leverage') {
