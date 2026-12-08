@@ -257,3 +257,23 @@ describe('the live path (network replaced)', () => {
     expect(closed.pnl_usd).toBeCloseTo(-1.4916 - 0.0261 - 0.002, 4);
   });
 });
+
+describe('restart safety', () => {
+  it('a live position left in opening is adopted from the exchange and gets its stop at once', async () => {
+    const callId = seedCall('BTC');
+    const pos = seedPosition(callId, 0);
+    db().prepare('update perps_positions set created_at = ? where id = ?').run(NOW - 900, pos);
+    api.clearinghouseState.mockResolvedValue({ withdrawable: '20', marginSummary: { accountValue: '30', totalNtlPos: '30', totalMarginUsed: '10' }, assetPositions: [{ type: 'oneWay', position: { coin: 'BTC', szi: '0.00063', entryPx: '47600', leverage: { type: 'isolated', value: 3 }, positionValue: '30', unrealizedPnl: '0', liquidationPx: '32000', marginUsed: '10' } }], time: 0 });
+    api.frontendOpenOrders.mockResolvedValue([]);
+    const sent: string[] = [];
+    const post = async (_u: string, body: unknown) => {
+      const o = (body as { action: { orders: Array<{ t: { trigger?: { tpsl: string } } }> } }).action.orders[0]!;
+      sent.push(o.t.trigger!.tpsl);
+      return { status: 'ok', response: { type: 'order', data: { statuses: [{ resting: { oid: sent.length } }] } } };
+    };
+    const w = await watchPositions({ post, live: true, key: KEY, account: ACCOUNT, nowSec: NOW });
+    expect(w.restoredStops).toBe(1);
+    expect(sent).toEqual(['sl', 'tp']);
+    expect(getPosition(pos)).toMatchObject({ status: 'open', entry_px: 47600, size: 0.00063, sl_px: 45220, sl_oid: 1, tp_oid: 2 });
+  });
+});

@@ -184,12 +184,34 @@ export async function watchPositions(deps: TraderDeps = {}): Promise<WatchResult
     return res;
   }
   const at = deps.nowSec ?? now();
+  // A live position left in 'opening' for 10 minutes (the process stopped between the order and its record).
+  const stuck = openPositions(false).filter((p) => p.status === 'opening' && at - p.created_at > 600);
   const positions = openPositions().filter((p) => p.status === 'open');
-  if (!positions.length) return res;
+  if (!positions.length && !stuck.length) return res;
   const account = deps.account ?? config.perps.account;
-  const liveOnes = positions.filter((p) => p.dry_run === 0);
+  const liveOnes = [...positions.filter((p) => p.dry_run === 0), ...stuck];
   const state = liveOnes.length && account ? await (deps.state ?? clearinghouseState)(account) : null;
   const orders = liveOnes.length && account ? await (deps.orders ?? frontendOpenOrders)(account) : null;
+
+  for (const p of stuck) {
+    if (!state) break;
+    const ex = state.assetPositions.find((a) => a.position.coin === p.coin && Number(a.position.szi) !== 0);
+    if (!ex || (Number(ex.position.szi) > 0) !== (p.direction === 'long')) {
+      updatePosition(p.id, { status: 'failed', note: 'not filled (no position on the exchange)' });
+      continue;
+    }
+    // It filled: adopt it and protect it at once.
+    const entry = Number(ex.position.entryPx);
+    const ctx = getCtx(p.coin);
+    const pp = protectivePrices(p.direction, entry, cfg.trading, ctx?.sz_decimals ?? 0);
+    updatePosition(p.id, { status: 'open', size: Math.abs(Number(ex.position.szi)), entry_px: entry, opened_at: at, sl_px: pp.stop, tp_px: pp.take, note: 'recovered from the exchange after a restart' });
+    const stop = await sendPerps({ kind: 'stop', positionId: p.id }, deps);
+    if (stop.ok) updatePosition(p.id, { sl_oid: stop.oid ?? null });
+    else res.errors++;
+    const take = await sendPerps({ kind: 'take_profit', positionId: p.id }, deps);
+    if (take.ok) updatePosition(p.id, { tp_oid: take.oid ?? null });
+    res.restoredStops++;
+  }
 
   for (const p of positions) {
     res.checked++;
