@@ -11,6 +11,7 @@
 <link rel="apple-touch-icon" href="/icon-192.png">
 <link rel="stylesheet" href="/app.css">
 <script src="/common.js" defer></script>
+<script src="/perps.js" defer></script>
 <script src="/terminal.js" defer></script>
 </head>
 <body class="term mt-holdings">
@@ -32,6 +33,7 @@
     <div class="m-tabs" id="m-tabs" role="tablist" aria-label="Terminal sections">
       <button type="button" role="tab" class="m-tab" id="mtab-holdings" data-mtab="holdings" aria-controls="tab-holdings" aria-selected="true">Holdings <span class="m-count num" id="m-count-holdings"></span></button>
       <button type="button" role="tab" class="m-tab" id="mtab-signals" data-mtab="signals" aria-controls="tab-signals" aria-selected="false" tabindex="-1">Signals <span class="m-count num" id="m-count-signals"></span></button>
+      <button type="button" role="tab" class="m-tab" id="mtab-perps" data-mtab="perps" aria-controls="tab-perps" aria-selected="false" tabindex="-1">Perps <span class="m-count num" id="m-count-perps"></span></button>
       <button type="button" role="tab" class="m-tab" id="mtab-feed" data-mtab="feed" aria-controls="tab-feed" aria-selected="false" tabindex="-1">Feed</button>
       <button type="button" role="tab" class="m-tab" id="mtab-decisions" data-mtab="decisions" aria-controls="tab-decisions" aria-selected="false" tabindex="-1">Decisions</button>
       <button type="button" role="tab" class="m-tab" id="mtab-builders" data-mtab="builders" aria-controls="tab-builders" aria-selected="false" tabindex="-1">Builders <span class="m-count num" id="m-count-builders"></span></button>
@@ -116,6 +118,113 @@
           <div class="sg-list" id="msig-pass"></div>
         </div>
         <p class="p-more"><a href="/signals">All signals and every scanned launch</a></p>
+      </section>
+    </section>
+
+    <!-- Hyperliquid perps: calls on the largest perps, the perps account, outcomes, liquidations, whales, the backtest -->
+    <section class="tab-panel" id="tab-perps" data-tab-panel="perps" role="tabpanel" aria-labelledby="mtab-perps" hidden>
+      <section class="panel lite pp-intro" aria-labelledby="h-perps">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-perps">Hyperliquid perps</h2>
+            <p class="p-sub">Every hour Elyscope scores the 30 largest perpetual futures on Hyperliquid: trading activity against its daily average, funding and the 24 hour move. A high score with a clear direction becomes a long or short call, posted here and in the Telegram bot. A separate perps account trades only the calls that held up in the backtest: $10 margin at 3x, with the stop loss and take profit placed on Hyperliquid right after the entry. Its results are kept apart from the Elysium agent.</p>
+          </div>
+        </div>
+        <p class="t-note" id="pp-mode"></p>
+      </section>
+
+      <div class="t-grid two">
+        <section class="panel lite" aria-labelledby="h-pp-open">
+          <div class="p-head">
+            <div>
+              <h2 class="p-label" id="h-pp-open">Open calls</h2>
+              <p class="p-sub">Calls of the last 24 hours, with the move since the call in the direction of the call.</p>
+            </div>
+            <span class="p-count num" id="pp-open-count"></span>
+          </div>
+          <div class="sg-list" id="pp-open"><p class="p-empty">Loading</p></div>
+        </section>
+
+        <section class="panel lite" aria-labelledby="h-pp-acc">
+          <div class="p-head">
+            <div>
+              <h2 class="p-label" id="h-pp-acc">Perps account</h2>
+              <p class="p-sub">Positions of the perps account, live or simulated, with fees and funding. Not part of the Elysium agent wallet or the weekly settlement.</p>
+            </div>
+          </div>
+          <div class="p-body" id="pp-account"><p class="p-empty">Loading</p></div>
+        </section>
+      </div>
+
+      <section class="panel lite" aria-labelledby="h-pp-past">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-pp-past">Past calls and the record</h2>
+            <p class="p-sub">Every finished call: the move after 1, 4 and 24 hours, the best and the worst move within 24 hours, and whether it reached +5%. Moves are in the direction of the call.</p>
+          </div>
+        </div>
+        <dl class="facts compact p-body" id="pp-record"></dl>
+        <div class="pp-table-box">
+          <table class="pp-table">
+            <thead>
+              <tr>
+                <th scope="col">Call</th>
+                <th scope="col">Called</th>
+                <th scope="col" class="r">Entry</th>
+                <th scope="col" class="r">+1 h</th>
+                <th scope="col" class="r">+4 h</th>
+                <th scope="col" class="r">+24 h</th>
+                <th scope="col" class="r">Best</th>
+                <th scope="col" class="r">Worst</th>
+                <th scope="col" class="r">Hit</th>
+              </tr>
+            </thead>
+            <tbody id="pp-past"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="t-grid two">
+        <section class="panel lite" aria-labelledby="h-pp-liq">
+          <div class="p-head">
+            <div>
+              <h2 class="p-label" id="h-pp-liq">Liquidations</h2>
+              <p class="p-sub">Long and short positions forced closed on Binance, Bybit and OKX for the scored coins. <span id="pp-liq-src"></span></p>
+            </div>
+          </div>
+          <div class="p-body" id="pp-liqs"></div>
+        </section>
+
+        <section class="panel lite" aria-labelledby="h-pp-whales">
+          <div class="p-head">
+            <div>
+              <h2 class="p-label" id="h-pp-whales">Whales near liquidation</h2>
+              <p class="p-sub">Large positions of the biggest Hyperliquid accounts that are within 5% of their liquidation price.</p>
+            </div>
+          </div>
+          <div class="t-list" id="pp-whales"></div>
+        </section>
+      </div>
+
+      <section class="panel lite" aria-labelledby="h-pp-maps">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-pp-maps">Hyperliquid liquidation map</h2>
+            <p class="p-sub">Where the real open positions of the biggest Hyperliquid accounts get liquidated, in 1% steps up to 10% below (longs) and above (shorts) the price. From their actual positions, not a model. <span id="pp-tracked"></span></p>
+          </div>
+        </div>
+        <div class="pp-maps p-body" id="pp-maps"></div>
+      </section>
+
+      <section class="panel lite" aria-labelledby="h-pp-bt">
+        <div class="p-head">
+          <div>
+            <h2 class="p-label" id="h-pp-bt">Backtest</h2>
+            <p class="p-sub">Which calls are posted and traded, and why. A call group is used only when its average move after 24 hours beat random entries and its trade result stayed above zero in both halves of the period.</p>
+          </div>
+        </div>
+        <div class="p-body" id="pp-bt"></div>
+        <p class="t-note">The liquidations, the liquidation map and the whale positions are recorded with every call and every scored hour, but they are not part of the score yet: there is no history of them to test on. They stay information until enough of it is recorded. Hit +5% rises with volatility alone, so the average move and the trade result decide, not the hit rate. Not financial advice. Public testing.</p>
       </section>
     </section>
 

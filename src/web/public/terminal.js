@@ -3,7 +3,9 @@
  * header always shows the status, the wallet and the open positions. The tabs:
  * Holdings (the summary, one card per token held, closed trades, every buy and
  * sell), Signals (signal cards), Feed (launch pulse and the launch feed),
- * Decisions (latest decisions, top wallets and the journal), Builders (the
+ * Perps (Hyperliquid perps calls, the perps account, outcomes, liquidations,
+ * whale positions and the backtest, drawn by perps.js), Decisions (latest
+ * decisions, top wallets and the journal), Builders (the
  * Builders List) and Wallet & rules (wallet, rules, capital, settlements, burns,
  * contracts). The tab is kept in the hash (#feed) and remembered per visitor.
  * Unknown stays "unknown". Refreshes every 12 seconds: the state each time, the
@@ -659,9 +661,9 @@
 
   // ---- the tabs under the header: one part of the terminal at a time, on every screen size
 
-  const TABS = ['holdings', 'signals', 'feed', 'decisions', 'builders', 'wallet'];
+  const TABS = ['holdings', 'signals', 'perps', 'feed', 'decisions', 'builders', 'wallet'];
   /** Other names a link may use for a tab. */
-  const TAB_ALIAS = { rules: 'wallet', 'wallet-rules': 'wallet', contracts: 'wallet', settlements: 'wallet', burns: 'wallet', journal: 'decisions', pulse: 'feed', launches: 'feed' };
+  const TAB_ALIAS = { rules: 'wallet', 'wallet-rules': 'wallet', contracts: 'wallet', settlements: 'wallet', burns: 'wallet', journal: 'decisions', pulse: 'feed', launches: 'feed', 'hyperliquid-perps': 'perps', liquidations: 'perps' };
   const M_KEY = 'elyscope.terminal.tab';
   const phone = window.matchMedia ? window.matchMedia('(max-width: 759px)') : null;
   let mtab = 'holdings';
@@ -1105,8 +1107,9 @@
     builders: ['/builders.json', renderBuilders],
     burns: ['/burns.json?limit=20', renderBurns],
     settlements: ['/settlements.json?limit=12', renderSettlements],
+    perps: ['/perps.json', (d) => window.ElyPerps && window.ElyPerps.render(d)],
   };
-  const TAB_SOURCES = { holdings: ['trades'], signals: [], feed: [], decisions: ['activity', 'wallets', 'decisions'], builders: ['builders'], wallet: ['burns', 'settlements'] };
+  const TAB_SOURCES = { holdings: ['trades'], signals: [], perps: ['perps'], feed: [], decisions: ['activity', 'wallets', 'decisions'], builders: ['builders'], wallet: ['burns', 'settlements'] };
   const SLOW_MS = 36000;
   const loadedAt = {};
 

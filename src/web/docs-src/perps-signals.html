@@ -1,0 +1,81 @@
+<!-- {"title": "Hyperliquid perps signals", "description": "How a Hyperliquid perps call is made, what is posted and traded and why, the trading rules, the data sources and how every call is tracked."} -->
+<p>Next to the Elysium launches, Elyscope watches the perpetual futures (perps) on Hyperliquid. Every hour it scores the 30 largest perps by trading volume. A strong score with a clear direction becomes a <strong>long</strong> or <strong>short</strong> call, posted in the <a href="/terminal#perps">terminal</a> and in the Telegram bot. A separate perps account trades only the calls that held up in the backtest.</p>
+
+<h2 id="the-score">How a call is made</h2>
+<p>The score is the one Elyscope's earlier signal engine used for Hyperliquid perps, kept as it was. It runs a minute after every hourly candle closes, on the closed hourly candles and the funding history.</p>
+<ul>
+  <li><strong>Gate:</strong> at least 50 trades in the last hour. Fewer trades, no score.</li>
+  <li><strong>Momentum (0 to 50):</strong> the trades of the last hour against the hourly average of the last 24 hours (up to 30 points, full at 16 times the average) plus the number of trades itself (up to 30 points), capped at 50.</li>
+  <li><strong>Flow (0 to 50):</strong> how often funding changed sign in the last 24 hours (8 points per change, up to 20) plus the size of the 24 hour price move (a 15% move gives the full 30), capped at 50.</li>
+  <li><strong>Direction:</strong> the 24 hour move decides. Up more than 0.3% is long, down more than 0.3% is short. When the price is flat, funding breaks the tie: negative funding (shorts pay longs) is long, positive funding is short. Still flat: no call.</li>
+  <li><strong>Handicap:</strong> both parts are multiplied by 0.7 for a long and by 1.1 for a short (at most 50 each), because the earlier engine's own record favoured shorts.</li>
+  <li><strong>Threshold:</strong> a total of 50 or more, out of 100.</li>
+</ul>
+<p>Calls are grouped by side and score range (50 to 59, 60 to 69, 70 to 79, 80 and up). A group is posted only if the backtest backs it (see below).</p>
+<p>A missing number never counts as zero: without the trade count, the funding or both prices, a coin is not scored at all.</p>
+
+<h2 id="caps">Limits on calls</h2>
+<ul>
+  <li>No second call on the same coin within 12 hours.</li>
+  <li>At most 2 calls an hour and 8 a day, all coins together, highest score first.</li>
+</ul>
+
+<h2 id="backtest">What is posted, what is traded, and why</h2>
+<p>The score was tested on real Hyperliquid history from 13 May to 8 December 2026: the hourly prices, trade counts and funding of the 50 largest perps, scored every hour on the 30 largest of that hour, with the same caps as live. Every call was followed for 24 hours. As a yardstick, the same coins and hours were taken in the direction the score gave without the threshold: those random entries hit +5% within 24 hours about 28% of the time for longs and 29% for shorts, and moved about zero after 24 hours.</p>
+<table>
+  <thead><tr><th>Calls</th><th>Count</th><th>Hit +5% in 24 h</th><th>Average move after 24 h</th><th>Used</th></tr></thead>
+  <tbody>
+    <tr><td>Long, score 50 to 59</td><td>155</td><td>91 (58.7%)</td><td>+2.04%</td><td>posted and traded</td></tr>
+    <tr><td>Long, score 60 to 69</td><td>19</td><td>12 (63.2%)</td><td>+1.41%</td><td>off: below zero in the second half (every hour: -0.89%)</td></tr>
+    <tr><td>Short, score 50 to 59</td><td>410</td><td>121 (29.5%)</td><td>+0.56%</td><td>off: below zero in the first half (every hour: -0.09%)</td></tr>
+    <tr><td>Short, score 60 to 69</td><td>588</td><td>182 (31.0%)</td><td>+0.28%</td><td>posted, not traded</td></tr>
+    <tr><td>Short, score 70 to 79</td><td>306</td><td>106 (34.6%)</td><td>+0.57%</td><td>off: below zero over every hour (-0.42%)</td></tr>
+    <tr><td>Short, score 80 and up</td><td>132</td><td>59 (44.7%)</td><td>+0.45%</td><td>off: below zero over every hour (-0.79%), trades lost money</td></tr>
+  </tbody>
+</table>
+<p>The table shows the calls after the limits above. The decision used every qualifying hour instead (many more of them, about 42,000 short and 2,400 long): a group is used only when, over all of them and in each half of the period on its own, its average move after 24 hours beat the random entries and stayed above zero, and a simulated trade with fees and funding made money. Two groups passed: long 50 to 59 and short 60 to 69.</p>
+<div class="hint"><p class="hint-title">Why the hit rate does not decide</p><p>A high score needs a big 24 hour move, so high scores pick the most volatile coins. Those reach +5% more often, but they also fall 5% more often. The hit rate rises with volatility alone; the average move and the trade result show whether a call is worth anything.</p></div>
+<p>Stop loss and take profit were chosen on the first half of the period only (13 May to 25 August) and then checked on the second half: a 5% stop, a 10% take profit and at most 48 hours. Per position, on its $10 margin, fees and funding included:</p>
+<ul>
+  <li>long 50 to 59: +7.8% on average in the first half (81 trades), +4.3% in the second half (72 trades);</li>
+  <li>short 60 to 69: +0.6% in the first half (308 trades), +1.5% in the second half (280 trades). The first half is not clearly above zero, so these calls are posted but not traded.</li>
+</ul>
+<p>The coin list is today's 50 largest perps, so coins that were big earlier and are gone now are missing from the test. A backtest is not a promise.</p>
+
+<h2 id="trading">How the perps account trades</h2>
+<ul>
+  <li>Only the calls of the traded groups (now: long, score 50 to 59). The call is posted first, the order follows.</li>
+  <li><strong>$10 margin at 3x isolated leverage</strong>, so a $30 position, at most 3 open at a time and one per coin.</li>
+  <li>The entry is a market order within 0.5% of the mark price.</li>
+  <li>Right after the entry fills, a <strong>stop loss 5% away</strong> and a <strong>take profit 10% away</strong> are placed on Hyperliquid as reduce-only trigger orders, so they work even if Elyscope is down. If the stop cannot be placed, the position is closed again at once.</li>
+  <li>Elyscope also watches every position each minute: a missing stop is placed again, a price past the stop with the position still open is closed, and after 48 hours the position is closed at the market.</li>
+  <li>No new position after a $20 loss in one day (UTC).</li>
+  <li>The kill switch blocks every new order but leaves the stop loss and take profit on Hyperliquid in place. Pause stops new positions; open positions are still managed.</li>
+  <li>The account trades through a Hyperliquid API wallet: it can place and cancel orders, it cannot withdraw. Its results are shown on their own, never mixed with the Elysium agent or the weekly settlement.</li>
+</ul>
+
+<h2 id="tracking">How every call is tracked</h2>
+<p>From the 5 minute candles after the call: the price after 1, 4 and 24 hours, the best and the worst move within 24 hours (in the direction of the call), and whether it reached +5% within 24 hours. The terminal shows the running calls with the move since the call, the finished ones with these outcomes, and the overall record. Open positions show an estimated result after fees; closed positions show the real result from the account's own fills, fees and funding.</p>
+
+<h2 id="context">Liquidations and whales</h2>
+<p>With every call and every scored hour, Elyscope records:</p>
+<ul>
+  <li>the long and short liquidations of the last hour on Binance, Bybit and OKX for that coin;</li>
+  <li>a Hyperliquid liquidation map: how much of the real open positions of the biggest Hyperliquid accounts gets liquidated within 5% below and above the price, from their actual positions, not a model;</li>
+  <li>large positions within 5% of their liquidation price;</li>
+  <li>what the biggest accounts bought and sold in the last hour.</li>
+</ul>
+<p>These are information only. They are not part of the score yet, because there is no history of them to test on. Hyperliquid itself publishes no liquidation flag, so liquidations on Hyperliquid are not counted; only its liquidation levels from real positions are shown.</p>
+
+<h2 id="sources">Data sources</h2>
+<ul>
+  <li>Hyperliquid public info API and websocket: prices, funding, open interest, volume, hourly candles with trade counts, trades, account positions and the public leaderboard.</li>
+  <li>SQD Network portal, dataset hyperliquid-fills: the fills of the tracked accounts, live and for history. The public trade stream is the fallback.</li>
+  <li>Binance, Bybit and OKX public liquidation streams.</li>
+</ul>
+<p>All of these are public and need no key. Requests stay well under the providers' limits.</p>
+
+<h2 id="telegram">In the Telegram bot</h2>
+<p>Perps calls arrive in the <a href="https://t.me/Elyscopebot" target="_blank" rel="noopener noreferrer">Elyscope bot</a> under the title "Hyperliquid perps", with the coin, long or short, the entry price, the reasons and whether a position is opened. A message follows when a position closes. Send <code>/perps off</code> to stop the perps messages and keep everything else, <code>/perps on</code> to get them again.</p>
+
+<div class="hint warning"><p class="hint-title">Not advice</p><p>Perps are leveraged and can lose fast. A call says the score passed its rules; it is not a recommendation to trade. Not financial advice. Public testing.</p></div>

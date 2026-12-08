@@ -117,6 +117,7 @@ const STATIC_ROUTES: Record<string, string> = {
   '/terminal.js': 'terminal.js',
   '/builders.js': 'builders.js',
   '/signals.js': 'signals.js',
+  '/perps.js': 'perps.js',
   '/logo.png': 'logo.png',
   '/hero-eye.png': 'hero-eye.png',
   '/favicon-32.png': 'favicon-32.png',
