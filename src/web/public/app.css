@@ -965,6 +965,8 @@ button.copy:disabled { opacity: 0.5; cursor: default; }
 .pp-reasons { margin: 8px 0 0; padding-left: 18px; font-size: var(--fs-small); color: var(--sub); }
 .pp-reasons li { margin: 2px 0; }
 .pp-intro .t-note { margin: 0; padding: 0 14px 12px; }
+#tab-perps > .panel + .panel, #tab-perps > .t-grid + .panel { margin-top: var(--s4); }
+.pp-maps .p-empty { grid-column: 1 / -1; }
 .pp-table-box { min-width: 0; overflow-x: auto; }
 .pp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .pp-table th { text-align: left; font-size: 10px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--sub); padding: 8px 10px; border-bottom: 1px solid var(--hair); white-space: nowrap; }
